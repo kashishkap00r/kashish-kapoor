@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import writings from '../data/writings.json';
 import curation from '../data/curation.json';
 import videos from '../data/videos.json';
+import linkedinPosts from '../data/linkedin.json';
 
 export interface Piece {
   title: string;
@@ -71,3 +72,12 @@ export const sinceLabel = pieces.length
 
 export const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 export const fmtMonthYear = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export interface LinkedInPost { date: string; url: string; title: string; excerpt: string }
+export const linkedin = (linkedinPosts as LinkedInPost[]).slice().sort((a, b) => b.date.localeCompare(a.date));
+export const linkedinByYear: [string, LinkedInPost[]][] = Object.entries(
+  linkedin.reduce<Record<string, LinkedInPost[]>>((acc, p) => {
+    (acc[p.date.slice(0, 4)] ||= []).push(p);
+    return acc;
+  }, {})
+).sort((a, b) => b[0].localeCompare(a[0]));

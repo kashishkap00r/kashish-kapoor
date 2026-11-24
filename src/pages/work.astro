@@ -4,7 +4,7 @@ import Ticker from '../components/Ticker.astro';
 import { getCollection } from 'astro:content';
 import {
   bestOf, allPieces, piecesByYear, coverFor, thumbFor, fmtDay,
-  docs, interviews, course, sinceLabel,
+  docs, interviews, course, sinceLabel, linkedin, linkedinByYear,
 } from '../lib/data';
 
 const posts = (await getCollection('writings', ({ data }) => !data.draft))
@@ -27,6 +27,9 @@ const topic = (t: string) => {
 
 const postYears = posts.map((p) => p.data.date.getUTCFullYear());
 const postSpan = posts.length ? `${Math.min(...postYears)} – ${Math.max(...postYears)}` : '';
+
+const hasLi = linkedin.length > 0;
+const num = (n: number) => String(hasLi ? n + 1 : n).padStart(2, '0');
 
 const ticker = [
   { label: 'Research pieces', value: allPieces.length },
@@ -56,6 +59,7 @@ const ticker = [
         <a href="#best">Best of <span>{bestOf.length}</span></a>
         <a href="#archive">Every research piece <span>{allPieces.length}</span></a>
         <a href="#personal">Personal writing <span>{posts.length}</span></a>
+        {hasLi && <a href="#linkedin">Notes on LinkedIn <span>{linkedin.length}</span></a>}
         <a href="#videos">Videos <span>{docs.length + interviews.length + (course ? 1 : 0)}</span></a>
         <a href="#built">Built <span>FinanceRadar</span></a>
       </nav>
@@ -114,8 +118,36 @@ const ticker = [
         <div class="boxfoot"><span class="k">{postSpan}</span><span class="k">{posts.length} posts</span></div>
       </section>
 
+      {hasLi && (
+        <>
+          <section class="cell span-8" id="linkedin">
+            <div class="head"><h2><span class="n">04</span>Notes on LinkedIn</h2><span class="k">Newest first</span></div>
+            <div class="box" tabindex="0" aria-label="LinkedIn posts, newest first">
+              {linkedinByYear.map(([y, list]) => (
+                <>
+                  <div class="yr"><span>{y}</span><span>{list.length} {list.length === 1 ? 'post' : 'posts'}</span></div>
+                  {list.map((p) => (
+                    <a class="it" href={p.url} target="_blank" rel="noopener">
+                      <span class="k">{fmtDay(p.date)}</span>
+                      <div><h4>{p.title}</h4>{p.excerpt && <p>{p.excerpt}</p>}</div>
+                    </a>
+                  ))}
+                </>
+              ))}
+            </div>
+            <div class="boxfoot"><span class="k">Scroll inside the box · opens on LinkedIn</span><span class="k">{linkedin.length} posts</span></div>
+          </section>
+          <section class="cell panel li-side span-4">
+            <span class="k">Think out loud</span>
+            <h3>Short notes on whatever I'm into</h3>
+            <p>What caught my eye this week, half-formed ideas, and the rabbit holes before they become research. Some grow up into full pieces.</p>
+            <p class="go"><a class="link" href="https://www.linkedin.com/in/kashishkap00r" target="_blank" rel="noopener">Follow on LinkedIn →</a></p>
+          </section>
+        </>
+      )}
+
       <div class="cell sec-k span-12" id="videos">
-        <h2><span class="n">04</span>Videos</h2><span class="k">Interviews, docs, explainers</span>
+        <h2><span class="n">{num(4)}</span>Videos</h2><span class="k">Interviews, docs, explainers</span>
       </div>
       <section class="cell ints span-8" aria-label="Interviews">
         <div class="vhead"><span class="k">Interviews · {interviews.length}</span><span class="k scroll-hint">Scroll inside the box</span></div>
@@ -162,14 +194,14 @@ const ticker = [
           <img src="/images/financeradar.jpg" srcset="/images/financeradar.jpg 1x, /images/financeradar@2x.jpg 2x" alt="FinanceRadar homepage" width="1280" height="800" loading="lazy" decoding="async" />
         </a>
         <div>
-          <span class="k"><b>05</b>&nbsp; Built</span>
+          <span class="k"><b>{num(5)}</b>&nbsp; Built</span>
           <h3>FinanceRadar</h3>
           <p>A bullshit detector for financial news. AI reads the firehose twice a day, so only the stories that matter get through.</p>
           <p class="go"><a class="link" href="/finance-radar/">More on FinanceRadar →</a></p>
         </div>
       </section>
       <section class="cell panel rm span-4">
-        <span class="k"><b>06</b>&nbsp; Investing</span>
+        <span class="k"><b>{num(6)}</b>&nbsp; Investing</span>
         <h3>Rainmatter</h3>
         <p>I help Zerodha's investment arm think through bets, especially in climate. Problem statements, solutions, all of it.</p>
       </section>
@@ -237,6 +269,10 @@ const ticker = [
   .vbox { flex: 1 1 0; min-height: 440px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 22px 18px; padding: 18px; border: 1px solid var(--rule); border-radius: 6px; scrollbar-width: thin; scrollbar-color: var(--rule-2) transparent; }
   .vbox:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .icard h4 { font-family: var(--font-serif); font-weight: 400; font-size: 16.5px; line-height: 1.3; margin-top: 10px; }
+
+  .li-side h3 { font-family: var(--font-serif); font-weight: 400; font-size: 26px; line-height: 1.15; margin-top: 12px; }
+  .li-side p { font-size: 15.5px; color: var(--text-2); margin-top: 10px; }
+  .li-side .go { margin-top: 16px; }
 
   .bl { display: grid; grid-template-columns: 1.2fr 1fr; gap: 32px; align-items: center; }
   .bl h3, .rm h3 { font-family: var(--font-serif); font-weight: 400; font-size: 34px; line-height: 1.05; margin-top: 10px; }

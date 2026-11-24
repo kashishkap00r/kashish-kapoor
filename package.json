@@ -9,7 +9,8 @@
     "sync:writings": "node scripts/sync-writings.mjs",
     "sync": "npm run sync:videos && npm run sync:writings && npm run sync:images",
     "sync:images": "node scripts/sync-images.mjs",
-    "check": "node scripts/check-site.mjs"
+    "check": "node scripts/check-site.mjs",
+    "import:linkedin": "node scripts/import-linkedin.mjs"
   },
   "dependencies": {
     "astro": "^4.0.0",
