@@ -79,22 +79,44 @@ async function scanPublication(pub, cache, firstName, budget) {
   let newHighWater = highWater;
   let scanned = 0;
   let reused = 0;
-  let offset = 0;
+  // Substack's archive API changed in Nov 2026: `offset` now returns HTTP 400,
+  // and the response is { posts, nextCursor } instead of a bare array. Pages
+  // are walked by passing nextCursor back as `cursor`. The old shape (array +
+  // offset) is still handled in case a publication serves it.
+  let offset = 0;           // posts seen so far (old-style paging + safety guard)
+  let cursor = null;        // new-style paging
+  let first = true;
   // `completed` stays true only if we walk the archive all the way down to the
   // previous high-water (or the end). If we bail early (cap / fetch error) there
   // is a gap, so we must NOT advance the high-water — the next run resumes.
   let completed = true;
 
   outer: while (offset < SAFETY_MAX) {
+    let url = `${pub.base}/api/v1/archive?sort=new&limit=${PAGE}`;
+    if (cursor) url += `&cursor=${encodeURIComponent(cursor)}`;
+    else if (!first) url += `&offset=${offset}`;
+    first = false;
+
     let page;
+    let nextCursor = null;
+    let oldShape = false;
     try {
-      page = await fetchJson(`${pub.base}/api/v1/archive?sort=new&limit=${PAGE}&offset=${offset}`);
+      const res = await fetchJson(url);
+      if (Array.isArray(res)) {
+        page = res;
+        oldShape = true;
+      } else if (res && Array.isArray(res.posts)) {
+        page = res.posts;
+        nextCursor = res.nextCursor || null;
+      } else {
+        throw new Error('unexpected archive response shape');
+      }
     } catch (err) {
-      console.warn(`! ${pub.name}: archive fetch failed at offset ${offset} (${err.message}) — keeping cache`);
+      console.warn(`! ${pub.name}: archive fetch failed after ${offset} posts (${err.message}) — keeping cache`);
       completed = false;
       break;
     }
-    if (!Array.isArray(page) || page.length === 0) break;
+    if (page.length === 0) break;
 
     for (const post of page) {
       if (highWater && post.post_date <= highWater) break outer; // reached known territory
@@ -143,6 +165,12 @@ async function scanPublication(pub, cache, firstName, budget) {
     // (pinned-post dedup), so never treat a short page as the end; only an
     // empty page (checked at the top of the loop) ends pagination.
     offset += page.length;
+
+    // Cursor-paged response: no nextCursor means this was the last page.
+    if (!oldShape) {
+      if (!nextCursor) break;
+      cursor = nextCursor;
+    }
   }
 
   // Only advance the high-water mark when the scan completed without a gap.
