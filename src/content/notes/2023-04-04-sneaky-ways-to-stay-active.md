@@ -1,9 +1,9 @@
 ---
 title: "Fitting Fitness In: Sneaky Ways to Stay Active Throughout the Day"
-date: 2023-04-04T09:14:49
-slug: "fitting-fitness-in-sneaky-ways-to-stay-active-throughout-the-day"
-draft: false
+date: "2023-04-04T09:14:49+05:30"
+topics: ["Personal","Fitness","Health"]
 ---
+
 Fitness is not a hobby, it's a lifestyle<br><br>It's a commitment to your health and well-being, a pledge to treat your body like the temple it is (even if it feels more like a construction site at times).<br><br>However, most people feel otherwise and view it as a mind-numbingly monotonous task that they have to drag themselves through especially when they are stuck in time-twisting, schedule-slamming frenzy.<br><br>From people trying to do push-ups in the office bathroom to sneaking in lunges while waiting in line at the grocery store, I've witnessed some pretty hilarious attempts at squeezing in exercise.<br><br>But the truth is, there are plenty of effective ways to incorporate fitness into even the busiest of schedules. So if you're ready to ditch the excuses and embrace a healthier, happier lifestyle, then let's get started!<br><br>And don't worry, I promise not to make you run a marathon before breakfast or do burpees in your cubicle (unless you're into that kind of thing)
 
 ---

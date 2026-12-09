@@ -1,9 +1,9 @@
 ---
 title: "Life is lived in the middle, not the extremes"
-date: 2024-10-27T18:26:40
-slug: "live-is-lived-in-the-middle-not-the-extremes"
-draft: false
+date: "2024-10-27T18:26:40+05:30"
+topics: ["Personal","Life"]
 ---
+
 So I joined Zerodha recently, which is the peak of what my professional career would have looked like to me 4 years ago, back in college.
 
 Now that I am working here, I realize it is just another company with equally flawed colleagues, who were just lucky enough to have been doing the right thing for a long enough time. This is not to take away anything from what Zerodha has achieved, but the more I learn about what led Zerodha to reach where it is today, the more I realize two secrets of their success:

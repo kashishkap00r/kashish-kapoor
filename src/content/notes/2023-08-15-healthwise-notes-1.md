@@ -1,9 +1,9 @@
 ---
 title: "Healthwise Notes #1"
-date: 2023-08-15T20:00:55
-slug: "healthwise-notes-1"
-draft: false
+date: "2023-08-15T20:00:55+05:30"
+topics: ["Personal","Health"]
 ---
+
 ## Physical Health 💪
 
 #### <strong>The Art of Distributing Daily Protein Intake</strong>

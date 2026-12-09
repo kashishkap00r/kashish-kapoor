@@ -1,9 +1,9 @@
 ---
 title: "The Silent Epidemic: Why Mental Health Is The Biggest Crisis Facing Our Generation"
-date: 2023-04-15T09:34:05
-slug: "the-silent-epidemic-why-mental-health-is-the-biggest-crisis-facing-our-generation"
-draft: false
+date: "2023-04-15T09:34:05+05:30"
+topics: ["Personal","Health"]
 ---
+
 As he sits alone in his small, dimly-lit apartment, surrounded by the deafening silence and feeling the weight of loneliness, he can't help but wonder if this is all there is to life. <br><br>He wakes up every morning to a job he despises, with colleagues who don't understand him, and no romantic partner to share his life with. <br><br>His high school friends, with whom he once shared everything, are now distant memories that only live on in his social media feed. <br><br>Even his parents, who live in a distant city, seem too far away to help him with his struggles. <br><br>It's a scenario that many young adults find themselves in today, and unfortunately, for some, it can lead to a dangerous path of mental depression and even suicide. <br><br>No doubt, suicide is the <a href="https://www.uclahealth.org/news/suicide-rate-highest-among-teens-and-young-adults" target="_blank" rel="noreferrer noopener">second-leading cause of death</a> among people aged 15 to 24. <br><br>But it was not always like this, so what happened? Why is this generation suffering?
 
 ---

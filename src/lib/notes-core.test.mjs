@@ -5,7 +5,7 @@ import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
   xText, xLength, linkedinText, cleanFrontmatter, jsonForScript,
-  proseText, teaser, readMinutes, LONG_NOTE_WORDS, TEASER_WORDS,
+  proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
 } from './notes-core.mjs';
 
 const good = (over = {}) => ({ title: 'Quick commerce is a real estate story', date: '2026-12-08T09:41:00+05:30', ...over });
@@ -162,9 +162,10 @@ test('proseText leaves picture descriptions out', () => {
   assert.equal(proseText('![A banana held like a gun](/notes/media/a/1.webp)\n\nGrowth can **hurt**.'), 'Growth can hurt.');
 });
 
-test('teaser: short notes show whole, long ones open with about 60 words', () => {
+test('teaser: short notes show whole, longer ones open with about 60 words', () => {
   const para = (n, w = 'word') => Array(n).fill(w).join(' ');
-  assert.equal(teaser(para(LONG_NOTE_WORDS)), null);
+  assert.equal(teaser(para(SHORT_NOTE_WORDS)), null);
+  assert.notEqual(teaser(para(SHORT_NOTE_WORDS + 1)), null);
   const long = `![cover](/notes/media/a/1.webp)\n\n${para(41, 'one')}\n\n${para(9, 'two')}\n\n${para(40, 'three')}\n\n${para(400)}`;
   const t = teaser(long);
   assert.equal(t.length, 2); // stops before the paragraph that would pass 60 words
@@ -180,4 +181,9 @@ test('teaser: short notes show whole, long ones open with about 60 words', () =>
 test('readMinutes rounds at 230 words a minute, at least 1', () => {
   assert.equal(readMinutes(10), 1);
   assert.equal(readMinutes(903), 4);
+});
+
+test('proseText keeps <br><br> paragraphs and drops figures', () => {
+  const md = 'First part.<br><br>Second part.\n\n---\n\n* * *\n\n<figure><img src="/a.jpg"><figcaption>A caption</figcaption></figure>';
+  assert.equal(proseText(md), 'First part.\n\nSecond part.');
 });

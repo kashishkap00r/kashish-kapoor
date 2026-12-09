@@ -1,31 +1,24 @@
 ---
 import Base from '../layouts/Base.astro';
 import Ticker from '../components/Ticker.astro';
-import { getCollection } from 'astro:content';
+import { getNotes } from '../lib/notes';
 import {
   bestOf, allPieces, piecesByYear, coverFor, thumbFor, fmtDay,
   docs, interviews, course, sinceLabel,
 } from '../lib/data';
 
-const posts = (await getCollection('writings', ({ data }) => !data.draft))
-  .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+// Personal posts live in Notes (tagged "Personal"); this panel is their index.
+const posts = (await getNotes()).filter((n) => n.topics.some((t) => t.slug === 'personal'));
+const year = (d: Date) => d.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric' });
 const postsByYear = Object.entries(
   posts.reduce<Record<string, typeof posts>>((acc, p) => {
-    (acc[String(p.data.date.getUTCFullYear())] ||= []).push(p);
+    (acc[year(p.date)] ||= []).push(p);
     return acc;
   }, {})
 ).sort((a, b) => b[0].localeCompare(a[0]));
+const topic = (p: (typeof posts)[number]) => p.topics.find((t) => t.slug !== 'personal')?.name ?? 'Life';
 
-const topic = (t: string) => {
-  t = t.toLowerCase();
-  if (/mma|martial|goggins|physique|fitness|healthwise|egg/.test(t)) return 'Body';
-  if (/money|investment/.test(t)) return 'Money';
-  if (/dating/.test(t)) return 'Dating';
-  if (/mental|art of living|habit/.test(t)) return 'Mind';
-  return 'Life';
-};
-
-const postYears = posts.map((p) => p.data.date.getUTCFullYear());
+const postYears = posts.map((p) => Number(year(p.date)));
 const postSpan = posts.length ? `${Math.min(...postYears)} – ${Math.max(...postYears)}` : '';
 
 const ticker = [
@@ -106,7 +99,7 @@ const ticker = [
             <>
               <div class="yr"><span>{y}</span></div>
               {list.map((p) => (
-                <a class="it" href={`/writings/${p.slug}/`}><h4>{p.data.title}</h4><span class="t">{topic(p.data.title)}</span></a>
+                <a class="it" href={p.url}><h4>{p.title}</h4><span class="t">{topic(p)}</span></a>
               ))}
             </>
           ))}

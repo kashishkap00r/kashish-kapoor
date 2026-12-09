@@ -1,9 +1,9 @@
 ---
 title: "What did I learn in 2024?"
-date: 2025-01-01T18:33:57
-slug: "what-did-i-learn-in-2024"
-draft: false
+date: "2025-01-01T18:33:57+05:30"
+topics: ["Personal","Life"]
 ---
+
 This post was originally written as an exercise we did at Zerodha. Check the video <a href="https://www.youtube.com/watch?v=kErosHy_T1w&amp;t">here</a>.
 
 ---

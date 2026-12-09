@@ -1,9 +1,9 @@
 ---
 title: "From Stress to Serenity: What I Learned from the Art of Living 4-day Course"
-date: 2023-04-12T10:53:01
-slug: "lessons-from-art-of-living-happiness-program"
-draft: false
+date: "2023-04-12T10:53:01+05:30"
+topics: ["Personal","Life","Health"]
 ---
+
 In this mind-bending stress overload world of endless deadlines and back-breaking schedules, we numb ourselves to our true inner conscience and get lost in the oblivion of midless chatter of the modern world.<br><br>Worried either about the byone past or the unknown future, we forget to cherish the beauty of the loving present.<br><br><a href="https://www.artofliving.org/in-en" target="_blank" rel="noreferrer noopener">Art of Living</a> by Gurudev Sri Sri Ravi Shankar is a network of elevated souls that help people like you and me break this monotony of life and I decided to attend its 4-day “<a href="https://www.artofliving.org/happiness-program" target="_blank" rel="noreferrer noopener">Happiness Program</a>” to experience all it had to offer.
 
 

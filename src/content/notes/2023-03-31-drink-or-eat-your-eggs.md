@@ -1,9 +1,9 @@
 ---
 title: "Crackin' the Case: To Drink or to Eat Your Eggs?"
-date: 2023-03-31T08:10:02
-slug: "crackin-the-case-to-drink-or-to-eat-your-eggs"
-draft: false
+date: "2023-03-31T08:10:02+05:30"
+topics: ["Personal","Health"]
 ---
+
 This question has been bothering me for quite some time<br><br>As a fellow fitness enthusiast, I know the struggle of trying to pack in as much protein as possible without resorting to bland chicken breasts all day long, supporting my bulk<br><br>Personally, I find drinking raw eggs in the morning to be a quick and easy way to get in a protein boost. But it seems that not everyone shares my enthusiasm for this unorthodox breakfast option<br><br>When I bring up the idea of slurping down raw eggs to my non-fitness friends, they look at me like I just suggested eating a live frog. And even some of my gym rat buddies are skeptical, insisting that cooked eggs are the way to go.<br><br>So, I decided to do some digging and settle this once and for all.<br><br>After some thorough research here is what I found -
 
 ---

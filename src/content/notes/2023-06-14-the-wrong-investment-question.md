@@ -1,9 +1,9 @@
 ---
 title: "You Are Asking the Wrong Investment Question and It Will Cost You A Fortune!"
-date: 2023-06-14T23:38:06
-slug: "you-are-asking-the-wrong-investment-question-and-it-will-cost-you-a-fortune"
-draft: false
+date: "2023-06-14T23:38:06+05:30"
+topics: ["Personal","Money","Markets"]
 ---
+
 As someone who regularly helps people with their <a href="https://kashishkapoor.com/financial-planning/" target="_blank" rel="noreferrer noopener">personal financial planning</a>, I've come to expect the <em>same old question</em> from my mentees, a question that seems sensible from their perspective but falls short of the mark.<br><br>Let me address this once and for all, <strong>personal finance</strong> is an intricate symphony of the <strong>personal</strong> and the <strong>financial</strong>. Personal finance is, in fact, <em>more personal than finance</em> itself.<br><br>It's no wonder that even in this day and age, where we are drowning in information overload, people still find themselves making <a href="/writings/non-obvious-money-mistakes-that-are-costing-you-a-fortune/" target="_blank" rel="noreferrer noopener">non-obvious money mistakes</a> that could cost them a fortune.<br><br>They cling to the belief that personal finance is all about <strong>crunching numbers</strong>, unaware that the real magic lies within the <em>enigmatic</em> realm of <strong>human behaviour</strong>.<br><br>Don’t take my word for it, but turn to the wisdom of <a href="https://www.morganhousel.com/" target="_blank" rel="noreferrer noopener">Morgan Housel</a>, the unparalleled maestro of finance writers in our generation-
 
 <figure><blockquote>

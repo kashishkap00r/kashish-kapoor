@@ -1,9 +1,9 @@
 ---
 title: "The Skinny Guy's Guide to Unlocking Captain America Physique, and the Tactics That Delivered Results For Me!"
-date: 2023-05-31T08:47:28
-slug: "the-skinny-guys-guide-to-unlocking-captain-america-physique-and-the-tactics-that-delivered-results-for-me"
-draft: false
+date: "2023-05-31T08:47:28+05:30"
+topics: ["Personal","Fitness"]
 ---
+
 As I strolled along the road, little did I know that a surprising encounter awaited me.<br><br>Spotting my friend across the bustling street at the <a href="https://www.gettyimages.in/photos/delhi-university-north-campus" target="_blank" rel="noreferrer noopener">university campus</a>, I was taken aback.<br><br>We had planned to meet tomorrow, but <em>fate</em> had different ideas.<br><br>It had been a staggering 16 months since we last saw each other in person, since our <em>prank-filled exploits</em> and <em>adrenaline-fueled</em> late-night drives.<br><br>This friend of mine held a <strong>special place</strong> in my life, but little did I realize that this meeting would mark the beginning of a <em>transformative journey</em>, as he became more than just a friend.<br><br>In fact, he would become a catalyst, a <strong>well-wisher</strong> who would ignite the <em>dormant spark</em> of self-improvement within me.<br><br>As we drew closer, I observed a <em>whirlwind</em> of emotions sweep across his face. <strong>Surprise</strong> swiftly morphed into <strong>concern</strong> and even a hint of <strong>disgust</strong>.<br><br>The first words that escaped his lips cut deep
 
 <figure><blockquote>

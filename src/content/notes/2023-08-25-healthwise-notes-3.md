@@ -1,9 +1,9 @@
 ---
 title: "Healthwise Notes #3"
-date: 2023-08-25T23:12:59
-slug: "healthwise-notes-3"
-draft: false
+date: "2023-08-25T23:12:59+05:30"
+topics: ["Personal","Health"]
 ---
+
 ## Physical Health 💪
 
 #### <strong>My New Fitness Goal</strong>

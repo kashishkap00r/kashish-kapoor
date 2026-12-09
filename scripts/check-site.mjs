@@ -6,8 +6,9 @@
 //   1. No third-party resource requests (fonts, images, scripts, styles).
 //      Plain <a href> links to other sites are fine; they are navigation.
 //   2. Every local resource referenced by HTML/CSS exists in dist/.
-//   3. All personal posts still build at /writings/<slug>/, RSS lists them,
-//      and /writings/ is served only by the 301 in _redirects.
+//   3. Personal posts moved into Notes (2026-12-09): no /writings/ pages are
+//      built, and every old /writings/<slug>/ address 301s to a note page
+//      that exists.
 //   4. _redirects carries the expected 301s.
 //   5. Curated picks render on / and /work/.
 //   6. Pages are never hidden until JavaScript runs.
@@ -87,19 +88,17 @@ async function main() {
     }
   }
 
-  // 3: personal posts, RSS, /writings/ index gone.
-  const mdDir = join(ROOT, 'src/content/writings');
-  const mds = [];
-  for (const f of (await readdir(mdDir)).filter((f) => f.endsWith('.md'))) {
-    const src = await readFile(join(mdDir, f), 'utf8');
-    if (!/^draft:\s*true\s*$/m.test(src.split('---')[1] || '')) mds.push(f.replace(/\.md$/, ''));
+  // 3: personal posts now live in Notes; old /writings/ addresses must land on a real note.
+  if (await exists(join(DIST, 'writings'))) fail('dist/writings/ exists; personal posts live in /notes/ now');
+  const movedPosts = [];
+  const redirectLines = (await exists(join(DIST, '_redirects'))) ? (await readFile(join(DIST, '_redirects'), 'utf8')).split('\n') : [];
+  for (const l of redirectLines) {
+    const [from, to] = l.trim().split(/\s+/);
+    if (!/^\/writings\/[^/]+\/$/.test(from || '')) continue;
+    movedPosts.push(from);
+    if (!/^\/notes\/[^/]+\/$/.test(to || '') || !(await exists(join(DIST, to, 'index.html')))) fail(`_redirects sends ${from} to ${to}, which is not a note page`);
   }
-  for (const slug of mds) {
-    if (!(await exists(join(DIST, 'writings', slug, 'index.html')))) fail(`missing post page /writings/${slug}/`);
-  }
-  if (await exists(join(DIST, 'writings', 'index.html'))) {
-    fail('dist/writings/index.html exists; /writings/ must be served only by the 301 in _redirects (remove src/pages/writings/index.astro)');
-  }
+  if (movedPosts.length < 22) fail(`_redirects covers ${movedPosts.length} old /writings/<slug>/ addresses, expected all 22`);
   // 7: notes.
   const notesDir = join(ROOT, 'src/content/notes');
   const notes = [];
@@ -124,14 +123,14 @@ async function main() {
   const rssPath = join(DIST, 'rss.xml');
   if (await exists(rssPath)) {
     const items = ((await readFile(rssPath, 'utf8')).match(/<item>/g) || []).length;
-    if (items !== mds.length + notes.length) fail(`rss.xml has ${items} items, expected ${mds.length} posts + ${notes.length} notes`);
+    if (items !== notes.length) fail(`rss.xml has ${items} items, expected ${notes.length} notes`);
   } else fail('rss.xml missing');
 
   // 4: redirects.
   const redirectsPath = join(DIST, '_redirects');
   if (await exists(redirectsPath)) {
     const r = await readFile(redirectsPath, 'utf8');
-    for (const [from, to] of [['/projects', '/work/'], ['/writings/', '/work/#personal']]) {
+    for (const [from, to] of [['/projects', '/work/'], ['/writings/', '/notes/topic/personal/']]) {
       const ok = r.split('\n').some((l) => { const [a, b, c] = l.trim().split(/\s+/); return a === from && b === to && c === '301'; });
       if (!ok) fail(`_redirects missing "${from} ${to} 301"`);
     }
@@ -153,7 +152,7 @@ async function main() {
     console.error(`check-site: ${errors.length} problem(s)\n  - ${errors.join('\n  - ')}`);
     process.exit(1);
   }
-  console.log(`check-site: OK (${texts.size} HTML/CSS files, ${mds.length} posts, ${notes.length} notes, ${(curation.home || []).length + (curation.bestOf || []).length} picks)`);
+  console.log(`check-site: OK (${texts.size} HTML/CSS files, ${notes.length} notes (${movedPosts.length} old post addresses redirected), ${(curation.home || []).length + (curation.bestOf || []).length} picks)`);
 }
 
 main().catch((err) => {

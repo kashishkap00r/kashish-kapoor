@@ -1,9 +1,9 @@
 ---
 title: "These 3 Costly Blunders Denied Me My First MMA Win"
-date: 2023-06-07T09:12:57
-slug: "these-3-costly-blunders-denied-me-my-first-mma-win"
-draft: false
+date: "2023-06-07T09:12:57+05:30"
+topics: ["Personal","MMA","Fitness"]
 ---
+
 In the realm of mixed martial arts, where victories are <span data-token-index="1" class="notion-enable-hover">hard-fought</span> and defeats are <span data-token-index="3" class="notion-enable-hover">humbling</span>, lies this indelible memory of my <span data-token-index="5" class="notion-enable-hover">first fight</span>. <br><br>My sparring mates were <span data-token-index="7" class="notion-enable-hover">cheering</span> on the sidelines and adrenaline was <span data-token-index="9" class="notion-enable-hover">pumping</span> through my veins like a rampant river as the referee's signal started the fight and unleashed a <span data-token-index="11" class="notion-enable-hover">surge of energy</span>. <br><br>Locked in a staredown with my opponent, I was filled with nervousness until my primal instinct kicked in as we started exchanging <span data-token-index="13" class="notion-enable-hover">blow</span> <span data-token-index="15" class="notion-enable-hover">after blow</span> in the ring.<br><br>Those three rounds, each lasting a mere two minutes, became a blur of <span data-token-index="17" class="notion-enable-hover">sweat-soaked intensity</span>.<br><br>Pain throbbed in my head, my temples pulsating with every heartbeat, while my lungs desperately gasped for the sweet sustenance of air, I stood waiting for the judges to announce the result after the bout ended. <br><br>While I was glad that I didn’t end up getting KO’ed against an opponent much <span data-token-index="19" class="notion-enable-hover">taller</span>, <span data-token-index="21" class="notion-enable-hover">heavier</span> and more <span data-token-index="23" class="notion-enable-hover">experienced</span> than me, yet also worried about losing the fight on account of lacking technique. <br><br>My fear metamorphosed into reality as the judges score the bout 1 point in favour of my opponent. His hand was raised, and the sweet <span data-token-index="25" class="notion-enable-hover">taste of triumph</span> eluded me.
 
 <figure><div>

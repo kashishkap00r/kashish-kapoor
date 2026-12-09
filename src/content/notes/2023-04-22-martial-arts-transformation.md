@@ -1,9 +1,9 @@
 ---
 title: "Beyond Kicks and Punches: How Martial Arts Training Can Ignite A Remarkable Transformation"
-date: 2023-04-22T23:46:42
-slug: "beyond-kicks-and-punches-how-martial-arts-training-can-ignite-a-remarkable-transformation"
-draft: false
+date: "2023-04-22T23:46:42+05:30"
+topics: ["Personal","Fitness","MMA"]
 ---
+
 Our primal ancestors were fierce cave dwellers, engaging in body-slamming brawls over food, mates, status, and territory.<br><br>It was their everyday drudgery, an instinctive part of their existence.<br><br>But fast forward to the 21st century, and we find ourselves in a world of modern science and convenience, where we no more have to fight over resources.<br><br>But that doesn't mean we should not embrace our primal instinct.<br><br>The excessive comfort coma of being hooked on the Netflix drug and sugar-loaded ice cream tubs has made us a generation of weaklings who can’t and won’t fight.
 
 <blockquote>
@@ -76,4 +76,3 @@ While bodybuilders may focus solely on increasing muscle mass, combat sports tak
 
 
 ![Embedded image](/images/writings/beyond-kicks-and-punches-how-martial-arts-training-can-ignite-a-remarkable-transformation/medium-04.png)
-

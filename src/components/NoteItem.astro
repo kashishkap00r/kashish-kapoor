@@ -2,13 +2,24 @@
 // One note, shown in full: in the /notes stream and on its own page.
 import type { Note } from '../lib/notes';
 import { noteDay, noteYear, hostOf, originLabel } from '../lib/notes';
+import { proseText } from '../lib/notes-core.mjs';
 
 interface Props { note: Note; full?: boolean }
 const { note, full = false } = Astro.props;
 const d = note.entry.data;
 const { Content } = await note.entry.render();
 const site = d.link ? (d.link.site || hostOf(d.link.url)) : '';
-const tease = full ? null : note.teaser;
+// In the /notes stream every note is short: at most ~60 words of text, no
+// pictures or link card. "Read on" leads to the note's page, which has it all.
+const bodyMedia = /!\[|<img|<figure/i.test(note.entry.body);
+const held = !full && !!(note.teaser || d.images?.length || d.link || bodyMedia);
+const paras = !held ? null : note.teaser ?? proseText(note.entry.body).split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+const n = d.images?.length ?? 0;
+const extras = [
+  `${note.readMin} min read`,
+  ...(n ? [`${n} picture${n > 1 ? 's' : ''}`] : []),
+  ...(d.link ? [`Link: ${site}`] : []),
+];
 ---
 <article class={full ? 'nt nt-full' : 'nt'}>
   {!full && <div class="when"><time datetime={d.date}><b>{noteDay(note.date)}</b> {noteYear(note.date)}</time></div>}
@@ -21,19 +32,19 @@ const tease = full ? null : note.teaser;
         {d.quote.by && <cite>{d.quote.url ? <a href={d.quote.url} rel="noopener">{d.quote.by}</a> : d.quote.by}</cite>}
       </blockquote>
     )}
-    {d.images?.map((img) => (
+    {full && d.images?.map((img) => (
       <figure class="nfig">
         <img src={img.src} alt={img.alt ?? ''} width={img.w} height={img.h} loading="lazy" decoding="async" />
         {img.caption && <figcaption>{img.caption}</figcaption>}
       </figure>
     ))}
-    {tease ? (
+    {held ? (
       <div class="take tease">
-        {tease.map((p) => <p>{p}</p>)}
-        <p class="more"><a href={note.url}>Read on <span aria-hidden="true">→</span></a><span>{note.readMin} min read</span></p>
+        {paras!.map((p) => <p>{p}</p>)}
+        <p class="more"><a href={note.url}>Read on <span aria-hidden="true">→</span></a><span>{extras.join(' · ')}</span></p>
       </div>
     ) : <div class="take"><Content /></div>}
-    {d.link && (
+    {full && d.link && (
       <a class={d.link.image ? 'src' : 'src noimg'} href={d.link.url} rel="noopener">
         <div><span class="dom">{site} ↗</span><span class="tt">{d.link.title || d.link.url}</span></div>
         {d.link.image && <img src={d.link.image} alt="" width={d.link.w} height={d.link.h} loading="lazy" decoding="async" />}

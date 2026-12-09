@@ -1,9 +1,9 @@
 ---
 title: "Two Epic Dating Mistakes I Made That Every Man Should Avoid"
-date: 2023-05-16T02:21:50
-slug: "dating-mistakes-to-avoid"
-draft: false
+date: "2023-05-16T02:21:50+05:30"
+topics: ["Personal","Dating"]
 ---
+
 In a world where the dating market is as cutthroat as ever, it's survival of the fittest when it comes to finding love.<br><br>We humans, driven by our <strong>primal instincts</strong>, yearn for both <em>reproduction</em> and <em>intimate connections</em>. But let's face it, there has been a tectonic shift in the playing field.<br><br>Gone are the days of limited options, where we focused on our immediate surroundings for potential partners.<br><br>Now, thanks to the internet, we're connected to a <strong>global network</strong> where even a millionaire halfway across the world can flaunt his yacht on Instagram or dating profiles.
 
 <figure><blockquote>

@@ -1,15 +1,5 @@
 import { defineCollection, z } from 'astro:content';
 
-const writings = defineCollection({
-  type: 'content',
-  schema: z.object({
-    title: z.string(),
-    date: z.coerce.date(),
-    draft: z.boolean().optional().default(false),
-    description: z.string().optional(),
-  }),
-});
-
 // Notes: the real rules live in src/lib/notes-core.mjs (validateNote), shared
 // with the admin and the publish Function; src/lib/notes.ts runs them at build
 // time. This schema only types the fields.
@@ -28,4 +18,4 @@ const notes = defineCollection({
   }),
 });
 
-export const collections = { writings, notes };
+export const collections = { notes };

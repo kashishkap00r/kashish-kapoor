@@ -1,9 +1,9 @@
 ---
 title: "One Habit, Thirty Days: The Experiment That Transformed My Physical, Mental and Financial Health"
-date: 2023-04-17T11:08:40
-slug: "one-habit-thirty-days-the-experiment-that-transformed-my-physical-mental-and-financial-health"
-draft: false
+date: "2023-04-17T11:08:40+05:30"
+topics: ["Personal","Life","Health","Money"]
 ---
+
 We all have that one soul-sucking addiction that we just can't seem to shake, no matter how hard we try.<br><br>It could be consuming life-destroying substances, booze binging, or mindlessly scrolling through social media for hours on end.<br><br>You've tried every trick in the book to break free from its grasp - from motivational speeches to guilt trips - but nothing seems to work.<br><br>Even though you are cognizant that your victory over this enslaving habit can be life-changing, it is like gum on your shoe, refusing to let go even after you've tried scraping them off with every tool in the box.<br><br>I too was suffering from the agonizing torment of my weakness until I defeated my demons.<br><br>Here is my story -
 
 ---

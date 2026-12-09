@@ -1,9 +1,9 @@
 ---
 title: "Evolution Of My Approach Towards Dating"
-date: 2024-01-17T14:47:04
-slug: "evolution-of-my-approach-towards-dating"
-draft: false
+date: "2024-01-17T14:47:04+05:30"
+topics: ["Personal","Dating","Life"]
 ---
+
 ## <strong>2012 - 2019 (Ignorance Leads to Abstinence)</strong>
 
 During my high school years in a boarding school, the prospect of engaging in dating-like activities seemed distant, especially given that I was a staff's child.

@@ -1,9 +1,9 @@
 ---
 title: "Healthwise Notes #4"
-date: 2023-09-12T16:29:54
-slug: "healtwise-notes-4"
-draft: false
+date: "2023-09-12T16:29:54+05:30"
+topics: ["Personal","Health"]
 ---
+
 ## Physical &amp; Financial Health 💪 💰
 
 #### <strong>Most supplements are superfluous - both in Diet and Finance!</strong>

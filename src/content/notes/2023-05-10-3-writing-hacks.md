@@ -1,9 +1,9 @@
 ---
 title: "3 Hacks That Will Make Your Writing Stand Out (Without Breaking a Sweat!)"
-date: 2023-05-10T10:32:56
-slug: "3-hacks-to-make-your-writing-better-without-effort"
-draft: false
+date: "2023-05-10T10:32:56+05:30"
+topics: ["Personal","Writing"]
 ---
+
 As a content creator, you are an artist wielding the expressive power of the written word.<br><br>Whether you're <em>crafting</em> a <a href="/writings/" target="_blank" rel="noreferrer noopener">blog post</a> or filming a <a href="https://www.youtube.com/channel/UC3XOWJ1HeDpO0pGG0efZxDQ" target="_blank" rel="noreferrer noopener">YouTube video</a>, your content is your canvas for <em>self-expression</em>.<br><br>And while some creators relish the cathartic act of writing, or use it as a tool for organizing their thoughts, many create with the audience in mind - a <strong>selfless pursuit</strong> of adding value and benefit to the lives of others.<br><br>This is what 99% of the creators aim for.
 
 <figure><blockquote>

@@ -1,9 +1,9 @@
 ---
 title: "The Movie That Changed Me in 2022"
-date: 2022-12-31T17:08:44
-slug: "the-movie-that-changed-me-in-2022"
-draft: false
+date: "2022-12-31T17:08:44+05:30"
+topics: ["Personal","Life"]
 ---
+
 I neither consider myself a cinephile nor take satisfaction in having
 seen enough movies to be able to suggest any. However, I strongly
 recommend that every man watches this film at least once in their

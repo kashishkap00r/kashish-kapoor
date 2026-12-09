@@ -1,9 +1,9 @@
 ---
 title: "6 Non Obvious Money Mistakes That Are Costing You a Fortune"
-date: 2023-05-01T18:33:18
-slug: "non-obvious-money-mistakes-that-are-costing-you-a-fortune"
-draft: false
+date: "2023-05-01T18:33:18+05:30"
+topics: ["Personal","Money"]
 ---
+
 Imagine this. You have bagged a <em>top-dollar profession</em> for yourself right out of college and are being paid the big bucks.<br><br>You also know the pivotal value of personal finance, so start delving into the subject to be your <strong>own financial boss</strong>.<br><br>You do everything right for your wallet - ace the financial game (<em>or you think so</em>) but a few decades down the line you find yourself still <em>chained to the grindstone of 9-to-5</em> to make sure your avocado toast doesn't break the bank.<br><br>You were a financially savvy person who devoured <strong>all financial literature</strong> from <em>Instagram reels</em> and <em>TikToks</em> but still ended up where you are.<br><br>This is true for most Indians.<br><br>As we take the lead in <a href="https://www.retirewise.in/are-you-a-financial-literate/#:~:text=Indians%20turn%20out%20to%20be%20the%20second%20out%20of%2010%20leading%20nations%20in%20the%20world%20to%20have%20a%20basic%20financial%20literacy%20level(55%25)%2C%20just%20behind%20Japan.)" target="_blank" rel="noreferrer noopener">financial literacy stats</a>, but still <strong>struggle</strong> to achieve financial contentment and success. It's like we have all the right ingredients for a <em>gourmet financial feast</em>, but we can't seem to get the recipe right.
 
 <figure><blockquote>

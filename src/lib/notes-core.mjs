@@ -232,20 +232,28 @@ export function plainText(md) {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** The note's own words: plain text without pictures (their descriptions aren't the take). */
-export const proseText = (md) => plainText(String(md ?? '').replace(/!\[[^\]]*\]\([^)]*\)/g, ''));
+/**
+ * The note's own words: plain text without pictures (their descriptions and
+ * captions aren't the take). <br> breaks count as line breaks, so posts
+ * written with <br><br> between paragraphs keep their paragraphs.
+ */
+export const proseText = (md) => plainText(String(md ?? '')
+  .replace(/<figure[\s\S]*?<\/figure>/gi, '')
+  .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+  .replace(/<br\s*\/?>/gi, '\n')
+  .replace(/^\s*(?:[-*_]\s*){3,}$/gm, '')); // horizontal rules
 
-export const LONG_NOTE_WORDS = 400; // longer notes show a teaser in the /notes stream
+export const SHORT_NOTE_WORDS = 80; // notes this short show whole in the /notes stream
 export const TEASER_WORDS = 60;
 const countWords = (s) => s.split(/\s+/).filter(Boolean).length;
 
 /**
- * Opening paragraphs of a long note for the /notes stream, about TEASER_WORDS
+ * Opening paragraphs of a note for the /notes stream, about TEASER_WORDS
  * long; null when the note is short enough to show whole.
  */
 export function teaser(md) {
   const text = proseText(md);
-  if (countWords(text) <= LONG_NOTE_WORDS) return null;
+  if (countWords(text) <= SHORT_NOTE_WORDS) return null;
   const out = [];
   let n = 0;
   for (const p of text.split(/\n\s*\n/).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)) {

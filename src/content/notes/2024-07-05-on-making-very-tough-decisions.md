@@ -1,9 +1,9 @@
 ---
 title: "On Making (Very) Tough Decisions"
-date: 2024-07-05T00:07:05
-slug: "on-making-very-tough-decisions"
-draft: false
+date: "2024-07-05T00:07:05+05:30"
+topics: ["Personal","Life"]
 ---
+
 "College A has an average placement CTC of ₹9.34 lakh, while College B only has ₹8.87 lakh."
 
 "Okay."

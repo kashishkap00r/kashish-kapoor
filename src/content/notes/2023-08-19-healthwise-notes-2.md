@@ -1,9 +1,9 @@
 ---
 title: "Healthwise Notes #2"
-date: 2023-08-19T16:17:42
-slug: "healthwise-notes-2"
-draft: false
+date: "2023-08-19T16:17:42+05:30"
+topics: ["Personal","Health"]
 ---
+
 ## Physical Health 💪
 
 #### <strong>Is CBum obese?</strong>
