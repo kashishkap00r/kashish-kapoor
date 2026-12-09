@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
-  xText, xLength, linkedinText, cleanFrontmatter, jsonForScript,
+  xText, xLength, linkedinText, linkedinPictures, cleanFrontmatter, jsonForScript,
   proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
 } from './notes-core.mjs';
 
@@ -130,6 +130,21 @@ test('a heading taken from the first line is not repeated in X or LinkedIn text'
   assert.equal(xText({ title: 'Astro keeps shipping', body, url: 'https://k.com/n/' }), 'Astro keeps shipping\n\nThe model is just files.\n\nhttps://k.com/n/');
   assert.equal(linkedinText({ title: 'Astro keeps shipping', body }), 'Astro keeps shipping\n\nThe model is just files.');
   assert.equal(linkedinText({ title: 'Other heading', body }), `Other heading\n\n${body}`);
+});
+
+test('linkedinPictures: photos first, else a link note\'s preview picture, else none', () => {
+  assert.deepEqual(linkedinPictures({ images: [{ src: '/a.webp', alt: 'A' }], link: { url: 'https://x.com', image: '/card.webp' } }), [{ src: '/a.webp', alt: 'A' }]);
+  assert.deepEqual(linkedinPictures({ title: 'T', link: { url: 'https://x.com', title: 'Story', image: '/card.webp' } }), [{ src: '/card.webp', alt: 'Story' }]);
+  assert.deepEqual(linkedinPictures({ title: 'T', link: { url: 'https://x.com' } }), []);
+  assert.deepEqual(linkedinPictures({ title: 'T' }), []);
+});
+
+test('linkedinText never carries a web address, not even one typed into the take', () => {
+  assert.equal(
+    linkedinText({ title: 'T', body: 'Read [this piece](https://the-ken.com/x) now. See https://example.com/a?b=1, www.foo.com and <https://bar.com>.\n\nhttps://youtu.be/abc\n\nEnd (https://x.com/y).' }),
+    'T\n\nRead this piece now. See, and.\n\nEnd.',
+  );
+  assert.equal(linkedinText({ title: 'Fees are 1.5% at www.bank.com.', body: '' }), 'Fees are 1.5% at.');
 });
 
 test('linkedinText puts heading, quote and take in order, with no link back (it costs reach)', () => {

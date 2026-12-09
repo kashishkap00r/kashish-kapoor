@@ -406,6 +406,18 @@ test('post: pictures go up as images, then the link is saved on the note, once',
   assert.equal(lin.posts.length, 1, 'never posted twice');
 });
 
+test('post: a link note posts its preview picture as an image, never the link', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: note({ frontmatter: { title: 'Gold auctions', link: { url: 'https://the-ken.com/story/gold/', title: 'Gold is not leaving vaults', site: 'The Ken', image: '/notes/media/quick-commerce/card.webp', w: 640, h: 398 } }, files: [{ name: 'card.webp', base64: WEBP_B64 }] }) });
+  assert.equal((await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'My take.' } })).status, 400, 'the picture must come along');
+  const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'My take.', pictures: [JPEG_B64] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const sent = lin.posts[0].body;
+  assert.deepEqual(sent.content, { media: { id: 'urn:li:image:I1', altText: 'Gold is not leaving vaults' } });
+  assert.doesNotMatch(JSON.stringify(sent), /the-ken\.com|kashishkapoor\.com/);
+});
+
 test('post: a note without pictures is plain text, with no link card (links cost reach)', async () => {
   const env = LI();
   await connected(env);

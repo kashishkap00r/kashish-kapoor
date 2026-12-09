@@ -5,7 +5,7 @@
 
 import {
   slugify, slugError, isoIST, mediaUrl, noteUrl, firstSentence, clipWords,
-  xText, xLength, linkedinText, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
+  xText, xLength, linkedinText, linkedinPictures, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
 } from './notes-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -477,7 +477,7 @@ async function postLinkedIn() {
   renderLinkedIn();
   try {
     const pictures = [];
-    for (const img of P.fm.images || []) pictures.push(await jpegBase64(img.src));
+    for (const img of linkedinPictures(P.fm)) pictures.push(await jpegBase64(img.src));
     const res = await api('linkedin/post', { slug: P.slug, text: $('#li-text').value, pictures });
     const fm = { ...P.fm, syndication: { ...(P.fm.syndication || {}), linkedin: res.url } };
     lastPublished = { ...P, fm, sha: res.sha ?? P.sha };

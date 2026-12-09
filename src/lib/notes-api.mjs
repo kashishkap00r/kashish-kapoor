@@ -19,7 +19,7 @@
 
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
-  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES,
+  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, linkedinPictures,
 } from './notes-core.mjs';
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -376,7 +376,7 @@ const MAX_LI_PICTURE = 5 * 1024 * 1024;
 
 /**
  * Post a published note to LinkedIn, then save the post's link on the note.
- * pictures: the note's pictures as JPEG base64, in the note's order (the
+ * pictures: linkedinPictures(note) as JPEG base64, in that order (the
  * browser converts them: LinkedIn takes no WebP). A note posts at most once.
  */
 export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
@@ -396,7 +396,7 @@ export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
 
   let url = await env.ADMIN_KV.get(linkedin.postedKey(slug));
   if (!url) {
-    const want = fm.images || [];
+    const want = linkedinPictures(fm);
     if (pictures.length !== want.length) throw new HttpError(400, `The note has ${want.length} picture(s) but ${pictures.length} came with the post. Reload and try again.`);
     const pics = pictures.map((b64, i) => {
       let bytes;

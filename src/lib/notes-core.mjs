@@ -319,5 +319,25 @@ export function linkedinText({ title, body, quote }) {
   if (quote?.text) parts.push(`“${quote.text.trim()}”${quote.by ? `\n— ${quote.by.trim()}` : ''}`);
   const take = takeAfterTitle(parts[0], plainText(body));
   if (take) parts.push(take);
-  return parts.filter(Boolean).join('\n\n');
+  return withoutLinks(parts.filter(Boolean).join('\n\n'));
 }
+
+/**
+ * The pictures a LinkedIn post carries: the note's photos, or for a link note
+ * without photos its preview picture (the post itself never carries the link).
+ */
+export function linkedinPictures(fm) {
+  if (fm?.images?.length) return fm.images.map((i) => ({ src: i.src, alt: i.alt || '' }));
+  if (fm?.link?.image) return [{ src: fm.link.image, alt: fm.link.title || fm.title || '' }];
+  return [];
+}
+
+/** Text with every web address taken out (LinkedIn posts carry none), tidied where they stood. */
+export const withoutLinks = (text) => String(text)
+  .replace(/<?\b(?:https?:\/\/|www\.)[^\s<>]*[^\s<>.,;:!?)'"”’]>?/gi, '')
+  .replace(/\(\s*\)|\[\s*\]/g, '')
+  .replace(/[ \t]+([.,;:!?])/g, '$1')
+  .replace(/[ \t]{2,}/g, ' ')
+  .replace(/[ \t]+$/gm, '')
+  .replace(/\n{3,}/g, '\n\n')
+  .trim();
