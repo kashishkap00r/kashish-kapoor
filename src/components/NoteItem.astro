@@ -1,7 +1,7 @@
 ---
 // One note, shown in full: in the /notes stream and on its own page.
 import type { Note } from '../lib/notes';
-import { noteDay, noteYear, hostOf } from '../lib/notes';
+import { noteDay, noteYear, hostOf, originLabel } from '../lib/notes';
 
 interface Props { note: Note; full?: boolean }
 const { note, full = false } = Astro.props;
@@ -36,7 +36,7 @@ const site = d.link ? (d.link.site || hostOf(d.link.url)) : '';
     {!full && (
       <div class="meta">
         {note.topics.map((t) => <a href={`/notes/topic/${t.slug}/`}>{t.name}</a>)}
-        {d.origin && <a href={d.origin.url} rel="noopener">First posted on {d.origin.site === 'linkedin' ? 'LinkedIn' : hostOf(d.origin.url)} ↗</a>}
+        {d.origin && <a href={d.origin.url} rel="noopener">First posted on {originLabel(d.origin)} ↗</a>}
         <a href={note.url}>Permalink</a>
       </div>
     )}

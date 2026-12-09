@@ -3,7 +3,7 @@
 import Base from '../../layouts/Base.astro';
 import Ticker from '../../components/Ticker.astro';
 import NoteItem from '../../components/NoteItem.astro';
-import { getNotes, noteFull, noteDay, hostOf, type Note } from '../../lib/notes';
+import { getNotes, noteFull, noteDay, hostOf, originLabel, type Note } from '../../lib/notes';
 import { SITE, jsonForScript } from '../../lib/notes-core.mjs';
 
 export async function getStaticPaths() {
@@ -60,7 +60,7 @@ const jsonLd = {
           {(synd.length > 0 || d.origin) && (
             <div class="blk"><span class="k">{d.origin ? 'First posted on' : 'Also posted on'}</span>
               <div class="n-list">
-                {d.origin && <a href={d.origin.url} rel="noopener">{d.origin.site === 'linkedin' ? 'LinkedIn' : hostOf(d.origin.url)} <span>{noteDay(note.date)} ↗</span></a>}
+                {d.origin && <a href={d.origin.url} rel="noopener">{originLabel(d.origin)} <span>{noteDay(note.date)} ↗</span></a>}
                 {synd.map(([k, u]) => <a href={u} rel="noopener">{k === 'x' ? 'X' : 'LinkedIn'} <span>↗</span></a>)}
               </div>
             </div>

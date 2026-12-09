@@ -78,3 +78,6 @@ export const noteDay = (d: Date) => d.toLocaleDateString('en-GB', { ...IST, day:
 export const noteYear = (d: Date) => d.toLocaleDateString('en-GB', { ...IST, year: 'numeric' });
 export const noteFull = (d: Date) => d.toLocaleDateString('en-GB', { ...IST, day: 'numeric', month: 'short', year: 'numeric' });
 export const hostOf = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+// Where an imported note first appeared, in words ("LinkedIn", "Rainmatter forum"), else the bare host.
+const ORIGIN_LABEL: Record<string, string> = { linkedin: 'LinkedIn', rainmatter: 'Rainmatter forum' };
+export const originLabel = (o: { site?: string; url: string }) => ORIGIN_LABEL[o.site ?? ''] || hostOf(o.url);
