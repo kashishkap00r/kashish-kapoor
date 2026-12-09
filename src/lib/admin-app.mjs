@@ -1,0 +1,600 @@
+// The /admin/ page's script (bundled by Astro). Three screens: compose,
+// published (share to LinkedIn/X) and all notes. Drafts live on this device:
+// text in localStorage, photos in IndexedDB. A draft is removed only after the
+// server confirms the publish.
+
+import {
+  slugify, slugError, isoIST, mediaUrl, noteUrl, firstSentence, clipWords,
+  xText, xLength, linkedinText, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
+} from './notes-core.mjs';
+
+const $ = (s, el = document) => el.querySelector(s);
+const API = '/admin/api/';
+const DRAFTS = 'notes-admin:drafts';
+const CURRENT = 'notes-admin:current';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const dayLabel = (iso) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+
+/* ─── Photos in IndexedDB ─── */
+const idb = (() => {
+  let dbp;
+  const open = () => (dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open('notes-admin', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('blobs');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('blobs', mode);
+      const req = fn(t.objectStore('blobs'));
+      t.oncomplete = () => res(req?.result);
+      t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    get: (k) => tx('readonly', (s) => s.get(k)),
+    put: (k, v) => tx('readwrite', (s) => s.put(v, k)),
+    delPrefix: (p) => tx('readwrite', (s) => s.delete(IDBKeyRange.bound(p, `${p}￿`))),
+  };
+})();
+
+/* ─── Pictures: resize in the browser to WebP (JPEG where WebP can't be made, e.g. iPhone) ─── */
+async function resize(blob, maxSide) {
+  let src;
+  try { src = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
+  catch {
+    src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('That file is not a picture this browser can read.')); i.src = URL.createObjectURL(blob); });
+  }
+  const sw = src.width, sh = src.height;
+  let scale = Math.min(1, maxSide / Math.max(sw, sh));
+  for (let tries = 0; tries < 4; tries++) {
+    const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(src, 0, 0, w, h);
+    const enc = (type, q) => new Promise((r) => c.toBlob(r, type, q));
+    let out = await enc('image/webp', 0.82);
+    if (!out || out.type !== 'image/webp') out = await enc('image/jpeg', 0.85);
+    if (out.size <= 1.9 * 1024 * 1024) return { blob: out, w, h, ext: out.type === 'image/webp' ? 'webp' : 'jpg' };
+    scale *= 0.75;
+  }
+  throw new Error('That picture is too large even after shrinking it.');
+}
+const toBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+
+/* ─── API ─── */
+async function api(route, body) {
+  let r;
+  try {
+    r = await fetch(API + route, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('No connection. Your draft is safe on this device; try again when you are online.');
+  }
+  const type = r.headers.get('Content-Type') || '';
+  const data = type.includes('json') ? await r.json().catch(() => ({})) : null;
+  if (!r.ok) {
+    if (r.status === 401 || (!data && r.redirected)) throw Object.assign(new Error('Your login ran out. Reload the page to sign in again (your draft is kept).'), { status: 401 });
+    throw Object.assign(new Error(data?.error || `Server error ${r.status}.`), { status: r.status, data });
+  }
+  if (!data) throw new Error('Unexpected answer from the server. Reload and sign in again.');
+  return data;
+}
+
+/* ─── State ─── */
+const blank = () => ({
+  id: uid(), mode: 'create', updated: Date.now(),
+  url: '', linkTitle: '', linkSite: '', linkImage: null, linkW: null, linkH: null, card: null, // card: {ext,w,h} with blob in IDB
+  take: '', quote: null, photos: [],
+  title: '', titleEdited: false, topics: [],
+  date: '', dateEdited: false, slug: '', slugEdited: false,
+  sha: null, extra: {}, // extra: syndication/origin kept on edits
+});
+let S = blank();
+const urls = new Map(); // idb key -> object URL for previews
+let topicsKnown = [...SEED_TOPICS];
+let lastPublished = null; // { slug, fm, body, sha, commit }
+
+const drafts = () => { try { return JSON.parse(localStorage.getItem(DRAFTS) || '{}'); } catch { return {}; } };
+const hasContent = (s) => !!(s.url || s.take.trim() || s.title.trim() || s.quote?.text || s.photos.length);
+let saveTimer;
+function saveDraft(now = false) {
+  clearTimeout(saveTimer);
+  const run = () => {
+    const all = drafts();
+    if (hasContent(S)) { S.updated = Date.now(); all[S.id] = S; } else delete all[S.id];
+    try { localStorage.setItem(DRAFTS, JSON.stringify(all)); localStorage.setItem(CURRENT, S.id); }
+    catch { showError('This device is out of space for drafts. Publish or delete some drafts.'); }
+  };
+  if (now) run(); else saveTimer = setTimeout(run, 500);
+}
+async function dropDraft(id) {
+  const all = drafts();
+  delete all[id];
+  localStorage.setItem(DRAFTS, JSON.stringify(all));
+  await idb.delPrefix(`${id}/`).catch(() => {});
+}
+
+/* ─── Messages ─── */
+function showError(msg, good = false) {
+  const b = $('#banner');
+  $('span', b).textContent = msg;
+  b.classList.toggle('good', good);
+  b.hidden = false;
+  if (!good) b.scrollIntoView({ block: 'nearest' });
+}
+const hideError = () => { $('#banner').hidden = true; };
+
+/* ─── Screens ─── */
+function show(screen) {
+  document.body.dataset.s = screen;
+  document.querySelectorAll('[data-nav]').forEach((a) => a.toggleAttribute('aria-current', a.dataset.nav === screen));
+  if (screen === 'list') renderList();
+  window.scrollTo(0, 0);
+}
+function route() {
+  const s = location.hash.slice(1);
+  if (s === 'list') show('list');
+  else if (s === 'done' && lastPublished) show('done');
+  else show('compose');
+}
+
+/* ─── Compose: fill + read the form ─── */
+const F = {};
+function fill() {
+  F.url.value = S.url;
+  F.take.value = S.take;
+  F.title.value = S.title;
+  F.qtext.value = S.quote?.text || '';
+  F.qby.value = S.quote?.by || '';
+  F.qurl.value = S.quote?.url || '';
+  $('#quote').hidden = !S.quote;
+  $('#add-quote').hidden = !!S.quote;
+  F.date.value = (S.date || isoIST()).slice(0, 16);
+  F.slug.value = S.slug;
+  F.slug.readOnly = S.mode === 'update';
+  $('#delete').hidden = S.mode !== 'update';
+  const mode = $('#mode');
+  mode.hidden = S.mode !== 'update';
+  mode.textContent = S.mode === 'update' ? `Editing /notes/${S.slug}/` : '';
+  $('#publish').textContent = S.mode === 'update' ? 'Save changes' : 'Publish';
+  $('#url-status').textContent = '';
+  renderCard(); renderPhotos(); renderTopics(); suggest();
+}
+
+function suggest() {
+  if (!S.titleEdited) {
+    S.title = clipWords(firstSentence(S.take, 120) || S.linkTitle || (S.quote?.text ? firstSentence(S.quote.text, 120) : ''), 120);
+    F.title.value = S.title;
+  }
+  if (S.mode === 'create' && !S.slugEdited) {
+    S.slug = slugify(S.title).split('-').slice(0, 8).join('-');
+    F.slug.value = S.slug;
+  }
+  const err = S.slug ? slugError(S.slug) : null;
+  const hint = $('#slug-hint');
+  hint.textContent = err || (S.slug ? noteUrl(S.slug).replace('https://', '') : '');
+  hint.className = `hint ${err ? 'bad' : ''}`;
+}
+
+async function blobURL(key) {
+  if (urls.has(key)) return urls.get(key);
+  const b = await idb.get(key);
+  if (!b) return null;
+  const u = URL.createObjectURL(b);
+  urls.set(key, u);
+  return u;
+}
+
+async function renderCard() {
+  const el = $('#card');
+  if (!S.url) { el.innerHTML = ''; return; }
+  const img = S.card ? await blobURL(`${S.id}/card`) : S.linkImage;
+  let site = S.linkSite;
+  try { site ||= new URL(S.url).hostname.replace(/^www\./, ''); } catch {}
+  el.innerHTML = `<div class="acard ${img ? '' : 'noimg'}"><div><span class="dom">${esc(site)} ↗</span><span class="tt">${esc(S.linkTitle || S.url)}</span></div>${img ? `<img src="${esc(img)}" alt="">` : ''}</div>
+    <details class="cardedit"><summary>Edit card</summary>
+      <input data-c="title" value="${esc(S.linkTitle)}" placeholder="Title of the article" aria-label="Title of the article">
+      <input data-c="site" value="${esc(S.linkSite)}" placeholder="Site name" aria-label="Site name">
+      ${img ? '<button type="button" class="ghost" data-c="noimg">Remove picture</button>' : ''}
+    </details>`;
+  el.querySelectorAll('input[data-c]').forEach((i) => i.addEventListener('input', () => {
+    if (i.dataset.c === 'title') S.linkTitle = i.value; else S.linkSite = i.value;
+    $('.tt', el).textContent = S.linkTitle || S.url;
+    $('.dom', el).textContent = `${S.linkSite || site} ↗`;
+    suggest(); saveDraft();
+  }));
+  $('[data-c=noimg]', el)?.addEventListener('click', () => { S.card = null; S.linkImage = null; renderCard(); saveDraft(); });
+}
+
+async function renderPhotos() {
+  const el = $('#photos');
+  const items = await Promise.all(S.photos.map(async (p) => ({ p, src: p.src || (await blobURL(`${S.id}/${p.name}`)) })));
+  el.innerHTML = items.map(({ p, src }, i) => `<div class="ph" data-i="${i}">
+      ${src ? `<img src="${esc(src)}" alt="">` : '<span></span>'}
+      <div><input data-p="alt" value="${esc(p.alt)}" placeholder="Describe it (needed, for screen readers)" aria-label="Photo ${i + 1} description">
+      <input data-p="caption" value="${esc(p.caption)}" placeholder="Caption (optional)" aria-label="Photo ${i + 1} caption">
+      <button type="button" class="ghost" data-p="remove">Remove photo</button></div></div>`).join('');
+  el.querySelectorAll('.ph').forEach((row) => {
+    const p = S.photos[Number(row.dataset.i)];
+    row.querySelectorAll('input').forEach((i) => i.addEventListener('input', () => { p[i.dataset.p] = i.value; saveDraft(); }));
+    $('[data-p=remove]', row).addEventListener('click', () => { S.photos = S.photos.filter((x) => x !== p); renderPhotos(); saveDraft(); });
+  });
+}
+
+function renderTopics() {
+  const el = $('#topics');
+  const all = [...new Set([...topicsKnown, ...S.topics])];
+  el.innerHTML = all.map((t) => `<button type="button" class="chip" aria-pressed="${S.topics.includes(t)}">${esc(t)}</button>`).join('')
+    + '<button type="button" class="chip" data-new>+ New</button>';
+  el.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+    if (b.hasAttribute('data-new')) {
+      const t = (prompt('New topic (one or two words)') || '').trim().replace(/\s+/g, ' ').slice(0, MAX_TOPIC_LEN);
+      if (!t) return;
+      const known = all.find((x) => x.toLowerCase() === t.toLowerCase()) || t;
+      if (!S.topics.includes(known) && S.topics.length < MAX_TOPICS) S.topics.push(known);
+    } else {
+      const t = b.textContent;
+      if (S.topics.includes(t)) S.topics = S.topics.filter((x) => x !== t);
+      else if (S.topics.length < MAX_TOPICS) S.topics.push(t);
+      else return showError(`At most ${MAX_TOPICS} topics.`);
+    }
+    renderTopics(); saveDraft();
+  }));
+}
+
+/* ─── Link preview ─── */
+let previewFor = '';
+async function preview() {
+  const url = S.url.trim();
+  const status = $('#url-status');
+  if (!url || url === previewFor) return;
+  try { if (!/^https?:$/.test(new URL(url).protocol)) throw 0; } catch { status.textContent = 'That does not look like a web link.'; status.className = 'hint bad'; return; }
+  previewFor = url;
+  status.textContent = 'Fetching the title and picture…';
+  status.className = 'hint';
+  try {
+    const p = await api(`preview?url=${encodeURIComponent(url)}`);
+    if (S.url.trim() !== url) return;
+    S.linkTitle = p.title || S.linkTitle;
+    S.linkSite = p.site || S.linkSite;
+    S.card = null; S.linkImage = null;
+    if (p.image) {
+      try {
+        const r = await fetch(`${API}preview-image?url=${encodeURIComponent(p.image)}`, { cache: 'no-store' });
+        if (r.ok && /^image\//.test(r.headers.get('Content-Type') || '')) {
+          const img = await resize(await r.blob(), 640);
+          await idb.put(`${S.id}/card`, img.blob);
+          urls.delete(`${S.id}/card`);
+          S.card = { ext: img.ext, w: img.w, h: img.h };
+        }
+      } catch { /* the card works without a picture */ }
+    }
+    status.textContent = `✓ Pulled the title${S.linkSite ? ', site' : ''}${S.card ? ' and picture' : ''} from the link`;
+    status.className = 'hint ok';
+    renderCard(); suggest(); saveDraft();
+  } catch (e) {
+    previewFor = '';
+    status.textContent = `${e.message} You can still publish; fill the card by hand under "Edit card".`;
+    status.className = 'hint bad';
+    renderCard();
+  }
+}
+
+/* ─── Formatting toolbar ─── */
+function format(kind) {
+  const t = F.take;
+  const [a, b] = [t.selectionStart, t.selectionEnd];
+  const v = t.value, sel = v.slice(a, b);
+  const lineStart = v.lastIndexOf('\n', a - 1) + 1;
+  let out, caret;
+  const prefixLines = (p) => {
+    const block = v.slice(lineStart, b) || '';
+    const done = block.split('\n').map((l) => (l.startsWith(p) ? l : p + l)).join('\n');
+    out = v.slice(0, lineStart) + done + v.slice(b); caret = lineStart + done.length;
+  };
+  if (kind === 'b' || kind === 'i') {
+    const m = kind === 'b' ? '**' : '_';
+    const inner = sel || (kind === 'b' ? 'bold' : 'italic');
+    out = v.slice(0, a) + m + inner + m + v.slice(b); caret = a + m.length + inner.length + m.length;
+  } else if (kind === 'a') {
+    const href = (prompt('Link address (https://…)') || '').trim();
+    if (!href) return;
+    const label = sel || 'link';
+    out = `${v.slice(0, a)}[${label}](${href})${v.slice(b)}`; caret = a + label.length + href.length + 4;
+  } else prefixLines(kind === 'h' ? '## ' : kind === 'q' ? '> ' : '- ');
+  t.value = out;
+  t.focus();
+  t.setSelectionRange(caret, caret);
+  t.dispatchEvent(new Event('input'));
+}
+
+/* ─── Build the note ─── */
+function buildNote() {
+  const slug = S.slug;
+  const fm = { title: S.title.trim(), topics: S.topics, ...S.extra };
+  if (S.url.trim()) {
+    fm.link = { url: S.url.trim(), title: S.linkTitle.trim(), site: S.linkSite.trim() };
+    if (S.card) Object.assign(fm.link, { image: mediaUrl(slug, `card.${S.card.ext}`), w: S.card.w, h: S.card.h });
+    else if (S.linkImage) Object.assign(fm.link, { image: S.linkImage, w: S.linkW, h: S.linkH });
+  }
+  if (S.quote?.text?.trim()) fm.quote = { text: S.quote.text.trim(), by: S.quote.by?.trim(), url: S.quote.url?.trim() };
+  if (S.photos.length) fm.images = S.photos.map((p) => ({ src: p.src || mediaUrl(slug, p.name), alt: p.alt.trim(), caption: p.caption?.trim(), w: p.w, h: p.h }));
+  return { fm, body: S.take.trim() };
+}
+
+async function publish() {
+  hideError();
+  if (S.mode === 'create' && !S.dateEdited) S.date = isoIST();
+  suggest();
+  const { fm, body } = buildNote();
+  if (!fm.title) return showError('Add a heading (or write a take and one is suggested).');
+  if (!body && !fm.link && !fm.quote && !fm.images) return showError('The note is empty. Add a link, a take, a quote or a photo.');
+  const missingAlt = S.photos.findIndex((p) => !p.alt.trim());
+  if (missingAlt >= 0) return showError(`Photo ${missingAlt + 1} needs a short description.`);
+  const se = slugError(S.slug);
+  if (se) { $('#more').open = true; return showError(se); }
+
+  const btn = $('#publish');
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = 'Publishing…';
+  saveDraft(true);
+  try {
+    const files = [];
+    if (S.card) {
+      const b = await idb.get(`${S.id}/card`);
+      if (!b) throw new Error('The link picture is missing on this device. Fetch the link again or remove the picture.');
+      files.push({ name: `card.${S.card.ext}`, base64: await toBase64(b) });
+    }
+    for (const p of S.photos.filter((x) => !x.src)) {
+      const b = await idb.get(`${S.id}/${p.name}`);
+      if (!b) throw new Error(`Photo ${p.name} is missing on this device. Remove it and add it again.`);
+      files.push({ name: p.name, base64: await toBase64(b) });
+    }
+    const res = await api('publish', { mode: S.mode, slug: S.slug, date: S.date, frontmatter: fm, body, files, sha: S.sha });
+    lastPublished = { slug: S.slug, date: S.date, fm, body, sha: res.sha, commit: res.commit, unchanged: !!res.unchanged };
+    await dropDraft(S.id);
+    localStorage.removeItem(CURRENT);
+    showDone();
+  } catch (e) {
+    showError(e.data?.errors?.length > 1 ? `${e.message} (+${e.data.errors.length - 1} more: ${e.data.errors.slice(1).join(' ')})` : e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+/* ─── Published screen ─── */
+let pollTimer;
+function setLive(state, text, href) {
+  const el = $('#live');
+  el.dataset.state = state;
+  $('span', el).innerHTML = href ? `${esc(text)} · <a href="${esc(href)}" target="_blank" rel="noopener">see log</a>` : esc(text);
+}
+function showDone() {
+  const P = lastPublished;
+  const url = noteUrl(P.slug);
+  const link = $('#done-url');
+  link.href = url;
+  link.textContent = url.replace('https://', '');
+  $('#li-text').value = linkedinText({ title: P.fm.title, body: P.body, url, quote: P.fm.quote });
+  $('#x-text').value = xText({ title: P.fm.title, body: P.body, url });
+  countX();
+  $('#s-li').value = P.fm.syndication?.linkedin || '';
+  $('#s-x').value = P.fm.syndication?.x || '';
+  location.hash = 'done';
+  show('done');
+  clearTimeout(pollTimer);
+  if (P.unchanged || !P.commit) return setLive('live', 'No changes; already live');
+  setLive('queued', 'Publishing… live in a minute or two');
+  const started = Date.now();
+  const poll = async () => {
+    try {
+      const s = await api(`status?sha=${P.commit}`);
+      if (s.state === 'live') return setLive('live', 'Live on the site');
+      if (s.state === 'failed') return setLive('failed', 'The site build failed. Nothing changed on the site', s.url);
+      if (s.state === 'superseded') return setLive('live', 'Bundled into a newer publish; it goes live with that one');
+      setLive('building', s.state === 'building' ? 'Building the site…' : 'Waiting for the build to start…');
+    } catch { /* keep trying */ }
+    if (Date.now() - started < 5 * 60 * 1000) pollTimer = setTimeout(poll, 10000);
+    else setLive('failed', 'Still not live after 5 minutes. Check the build log on GitHub');
+  };
+  pollTimer = setTimeout(poll, 6000);
+}
+function countX() {
+  const n = xLength($('#x-text').value);
+  const el = $('#x-count');
+  el.textContent = `· ${n} / ${X_LIMIT}`;
+  el.classList.toggle('over', n > X_LIMIT);
+}
+function copyOpen(text, href) {
+  navigator.clipboard?.writeText(text).catch(() => {});
+  window.open(href, '_blank', 'noopener');
+}
+async function saveSyndication() {
+  const P = lastPublished;
+  const syndication = { linkedin: $('#s-li').value.trim() || undefined, x: $('#s-x').value.trim() || undefined };
+  const btn = $('#s-save');
+  btn.disabled = true;
+  try {
+    const fm = { ...P.fm, syndication };
+    const res = await api('publish', { mode: 'update', slug: P.slug, date: P.date, frontmatter: fm, body: P.body, files: [], sha: P.sha });
+    lastPublished = { ...P, fm, sha: res.sha, commit: res.commit, unchanged: !!res.unchanged };
+    showError(res.unchanged ? 'Nothing changed.' : 'Saved. The note shows the links after the next build.', true);
+    if (res.commit) showDone();
+  } catch (e) {
+    showError(e.message);
+  } finally { btn.disabled = false; }
+}
+
+/* ─── All notes ─── */
+let siteIndex = null;
+async function loadIndex() {
+  if (siteIndex) return siteIndex;
+  try {
+    const r = await fetch('/notes/list.json', { cache: 'no-store' });
+    siteIndex = r.ok ? await r.json() : { notes: [], topics: [] };
+  } catch { siteIndex = { notes: [], topics: [] }; }
+  topicsKnown = [...new Set([...SEED_TOPICS, ...(siteIndex.topics || [])])];
+  return siteIndex;
+}
+async function renderList() {
+  const el = $('#list');
+  const ds = Object.values(drafts()).sort((a, b) => b.updated - a.updated);
+  const draftRow = (d) => `<div class="li"><div><span class="k dr">${d.mode === 'update' ? 'Unsaved edit' : 'Draft'} · ${dayLabel(new Date(d.updated).toISOString())}</span><h4>${esc(d.title || d.linkTitle || d.url || 'Untitled')}</h4></div><button type="button" data-draft="${esc(d.id)}">Edit</button></div>`;
+  el.innerHTML = ds.map(draftRow).join('') + '<p class="empty" id="loading">Loading your notes…</p>';
+  const bind = () => {
+    el.querySelectorAll('[data-draft]').forEach((b) => b.addEventListener('click', () => openDraft(b.dataset.draft)));
+    el.querySelectorAll('[data-slug]').forEach((b) => b.addEventListener('click', () => openNote(b.dataset.slug)));
+    filterList();
+  };
+  bind();
+  try {
+    const [{ notes }, index] = await Promise.all([api('notes'), loadIndex()]);
+    const meta = new Map(index.notes.map((n) => [n.slug, n]));
+    el.innerHTML = ds.map(draftRow).join('') + (notes.length ? notes.map((n) => {
+      const m = meta.get(n.slug);
+      return `<div class="li"><div><span class="k">${m ? `${KIND_LABEL[m.kind]} · ${dayLabel(m.date)}` : `${n.ymd} · not live yet`}</span><h4>${esc(m?.title || n.slug)}</h4></div><button type="button" data-slug="${esc(n.slug)}">Edit</button></div>`;
+    }).join('') : '<p class="empty">No published notes yet.</p>');
+    bind();
+  } catch (e) {
+    $('#loading', el)?.remove();
+    showError(e.message);
+  }
+}
+function filterList() {
+  const q = $('#search').value.trim().toLowerCase();
+  document.querySelectorAll('#list .li').forEach((li) => { li.hidden = !!q && !li.textContent.toLowerCase().includes(q); });
+}
+
+function loadState(s) {
+  S = { ...blank(), ...s };
+  previewFor = S.url;
+  fill();
+  location.hash = 'compose';
+  show('compose');
+}
+function openDraft(id) {
+  const d = drafts()[id];
+  if (d) loadState(d);
+}
+async function openNote(slug) {
+  hideError();
+  const existing = Object.values(drafts()).find((d) => d.mode === 'update' && d.slug === slug);
+  if (existing && confirm('You have unsaved edits to this note on this device. Open those?')) return loadState(existing);
+  try {
+    const n = await api(`note?slug=${encodeURIComponent(slug)}`);
+    if (existing) await dropDraft(existing.id); // declined: the site's copy replaces it, one draft per note
+    const fm = n.frontmatter;
+    loadState({
+      id: uid(), mode: 'update', sha: n.sha, slug, date: fm.date, dateEdited: true, slugEdited: true, titleEdited: true,
+      title: fm.title || '', take: n.body || '', topics: fm.topics || [],
+      url: fm.link?.url || '', linkTitle: fm.link?.title || '', linkSite: fm.link?.site || '',
+      linkImage: fm.link?.image || null, linkW: fm.link?.w || null, linkH: fm.link?.h || null,
+      quote: fm.quote ? { text: fm.quote.text || '', by: fm.quote.by || '', url: fm.quote.url || '' } : null,
+      photos: (fm.images || []).map((i) => ({ name: i.src.split('/').pop(), src: i.src, alt: i.alt || '', caption: i.caption || '', w: i.w, h: i.h })),
+      extra: Object.fromEntries(Object.entries(fm).filter(([k]) => ['syndication', 'origin'].includes(k))),
+    });
+  } catch (e) { showError(e.message); }
+}
+async function deleteNote() {
+  if (!confirm(`Delete /notes/${S.slug}/ from the site? This removes the note and its pictures.`)) return;
+  try {
+    await api('delete', { slug: S.slug, sha: S.sha });
+    await dropDraft(S.id);
+    S = blank(); fill();
+    showError('Deleted. It disappears from the site after the next build (a minute or two).', true);
+    location.hash = 'list';
+  } catch (e) { showError(e.message); }
+}
+
+/* ─── Photos added ─── */
+async function addPhotos(files) {
+  const used = new Set(S.photos.map((p) => parseInt(p.name, 10)));
+  for (const file of files) {
+    if (S.photos.length >= MAX_IMAGES) { showError(`At most ${MAX_IMAGES} photos per note.`); break; }
+    try {
+      const img = await resize(file, 1600);
+      let n = 1;
+      while (used.has(n)) n++;
+      used.add(n);
+      const name = `${n}.${img.ext}`;
+      await idb.put(`${S.id}/${name}`, img.blob);
+      urls.delete(`${S.id}/${name}`);
+      S.photos.push({ name, alt: '', caption: '', w: img.w, h: img.h });
+    } catch (e) { showError(e.message); }
+  }
+  renderPhotos(); suggest(); saveDraft();
+}
+
+/* ─── Start ─── */
+export function start() {
+  Object.assign(F, { url: $('#f-url'), take: $('#f-take'), title: $('#f-title'), qtext: $('#f-qtext'), qby: $('#f-qby'), qurl: $('#f-qurl'), date: $('#f-date'), slug: $('#f-slug') });
+
+  // Restore the draft in progress, or start fresh.
+  const cur = drafts()[localStorage.getItem(CURRENT) || ''];
+  if (cur) S = { ...blank(), ...cur };
+
+  // Opened from the share menu (Android) or an iOS Shortcut: /admin/?url=…&text=…&title=…
+  const q = new URLSearchParams(location.search);
+  if (q.has('url') || q.has('text') || q.has('title')) {
+    const text = q.get('text') || '';
+    const shared = q.get('url') || (/(https?:\/\/\S+)/.exec(text) || [])[1] || '';
+    const rest = text.replace(shared, '').trim();
+    if (hasContent(S)) saveDraft(true);
+    S = blank();
+    S.url = shared;
+    S.linkTitle = (q.get('title') || '').trim();
+    if (rest && rest !== S.linkTitle) S.take = rest;
+    history.replaceState(null, '', '/admin/');
+  }
+  fill();
+  route();
+  addEventListener('hashchange', route);
+  if (S.url && !S.linkSite && !S.card) preview();
+
+  // Field events
+  F.url.addEventListener('input', () => { S.url = F.url.value; saveDraft(); clearTimeout(F.url._t); F.url._t = setTimeout(preview, 800); if (!S.url) renderCard(); });
+  F.url.addEventListener('change', preview);
+  F.take.addEventListener('input', () => { S.take = F.take.value; suggest(); saveDraft(); });
+  F.title.addEventListener('input', () => { S.title = F.title.value; S.titleEdited = !!F.title.value.trim(); suggest(); saveDraft(); });
+  F.qtext.addEventListener('input', () => { S.quote.text = F.qtext.value; suggest(); saveDraft(); });
+  F.qby.addEventListener('input', () => { S.quote.by = F.qby.value; saveDraft(); });
+  F.qurl.addEventListener('input', () => { S.quote.url = F.qurl.value; saveDraft(); });
+  F.date.addEventListener('input', () => { if (F.date.value) { S.date = `${F.date.value.slice(0, 16)}:00+05:30`; S.dateEdited = true; saveDraft(); } });
+  F.slug.addEventListener('input', () => { S.slug = F.slug.value.trim().toLowerCase(); S.slugEdited = !!S.slug; suggest(); saveDraft(); });
+  document.querySelectorAll('[data-fmt]').forEach((b) => b.addEventListener('click', () => format(b.dataset.fmt)));
+  $('#add-quote').addEventListener('click', () => { S.quote = { text: '', by: '', url: '' }; fill(); F.qtext.focus(); });
+  $('#quote-remove').addEventListener('click', () => { S.quote = null; fill(); saveDraft(); });
+  $('#f-photo').addEventListener('change', (e) => { addPhotos([...e.target.files]); e.target.value = ''; });
+  $('#save').addEventListener('click', () => { saveDraft(true); showError(hasContent(S) ? 'Draft saved on this device.' : 'Nothing to save yet.', true); });
+  $('#publish').addEventListener('click', publish);
+  $('#delete').addEventListener('click', deleteNote);
+  $('#form').addEventListener('submit', (e) => e.preventDefault());
+  $('#banner button').addEventListener('click', hideError);
+  $('#nav-new').addEventListener('click', (e) => {
+    if (document.body.dataset.s === 'compose' && hasContent(S)) {
+      e.preventDefault();
+      saveDraft(true);
+      S = blank(); previewFor = ''; fill();
+      showError('Saved your draft (find it under All notes). Starting a new note.', true);
+    } else if (document.body.dataset.s === 'done') { S = blank(); previewFor = ''; fill(); }
+  });
+  $('#done-new').addEventListener('click', () => { S = blank(); previewFor = ''; fill(); location.hash = 'compose'; });
+  $('#x-text').addEventListener('input', countX);
+  $('#copy-li').addEventListener('click', () => copyOpen($('#li-text').value, `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent($('#li-text').value)}`));
+  $('#copy-x').addEventListener('click', () => copyOpen($('#x-text').value, `https://x.com/intent/post?text=${encodeURIComponent($('#x-text').value)}`));
+  $('#s-save').addEventListener('click', saveSyndication);
+  $('#search').addEventListener('input', filterList);
+
+  loadIndex().then(() => renderTopics());
+  api('me').catch((e) => showError(e.status === 500 ? e.message : `Can't reach the admin server: ${e.message}`));
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).catch(() => {});
+}
+

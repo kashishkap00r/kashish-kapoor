@@ -1,0 +1,435 @@
+// The admin's private API, served by functions/admin/api/[[route]].js at /admin/api/*.
+//
+// Every request passes one gate first (checkAccess): a valid Cloudflare Access
+// login token for the owner. Writes also need a same-origin JSON request.
+// Then it publishes notes as commits on GitHub (one commit per action); the
+// normal deploy workflow builds and checks the site from there.
+//
+// Env (Cloudflare Pages → Settings → Variables):
+//   CF_ACCESS_TEAM   team name, as in <team>.cloudflareaccess.com
+//   CF_ACCESS_AUD    the Access application's AUD tag
+//   OWNER_EMAIL      the one login allowed to use the admin (required)
+//   GITHUB_TOKEN     fine-grained token, this repo only: Contents read/write, Actions read
+//   GITHUB_REPO      e.g. kashishkap00r/kashish-kapoor
+//   GITHUB_BRANCH    optional, default main
+//
+// Server rules: paths are built here from the slug and date, never taken
+// from the request; every note passes validateNote() before any commit.
+
+import {
+  NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
+  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES,
+} from './notes-core.mjs';
+
+export class HttpError extends Error {
+  constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
+}
+
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });
+
+/* ─── Login gate: Cloudflare Access JWT ─── */
+
+const b64urlBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+const b64urlJson = (s) => JSON.parse(new TextDecoder().decode(b64urlBytes(s)));
+
+let jwksCache = { team: '', at: 0, keys: [] };
+async function accessKeys(team, refresh = false) {
+  const age = jwksCache.team === team ? Date.now() - jwksCache.at : Infinity;
+  // Unknown key ids force a refetch (keys rotate), at most once a minute so
+  // junk tokens can't turn every request into a call to Cloudflare Access.
+  if (age < (refresh ? 60 * 1000 : 10 * 60 * 1000)) return jwksCache.keys;
+  const r = await fetch(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`);
+  if (!r.ok) throw new HttpError(503, 'Could not reach Cloudflare Access to check the login.');
+  jwksCache = { team, at: Date.now(), keys: (await r.json()).keys || [] };
+  return jwksCache.keys;
+}
+export const _resetAccessCache = () => { jwksCache = { team: '', at: 0, keys: [] }; };
+
+/** Returns the login's email, or throws 401/500. Fails closed. */
+export async function checkAccess(request, env) {
+  if (!env.CF_ACCESS_TEAM || !env.CF_ACCESS_AUD || !env.OWNER_EMAIL || !env.GITHUB_TOKEN || !env.GITHUB_REPO) {
+    throw new HttpError(500, 'The admin is not set up yet (missing settings on Cloudflare).');
+  }
+  const token = request.headers.get('Cf-Access-Jwt-Assertion');
+  if (!token) throw new HttpError(401, 'Not signed in. Reload the page to sign in again.');
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new HttpError(401, 'Login token is malformed.');
+  let header, payload;
+  try { header = b64urlJson(parts[0]); payload = b64urlJson(parts[1]); } catch { throw new HttpError(401, 'Login token is malformed.'); }
+  if (header.alg !== 'RS256') throw new HttpError(401, 'Login token uses an unexpected signature.');
+  let jwk = (await accessKeys(env.CF_ACCESS_TEAM)).find((k) => k.kid === header.kid);
+  if (!jwk) jwk = (await accessKeys(env.CF_ACCESS_TEAM, true)).find((k) => k.kid === header.kid); // keys rotate
+  if (!jwk) throw new HttpError(401, 'Login token was signed by an unknown key.');
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  if (!ok) throw new HttpError(401, 'Login token signature is not valid.');
+  const now = Math.floor(Date.now() / 1000);
+  const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (!aud.includes(env.CF_ACCESS_AUD)) throw new HttpError(401, 'Login token is for a different app.');
+  if (payload.iss !== `https://${env.CF_ACCESS_TEAM}.cloudflareaccess.com`) throw new HttpError(401, 'Login token has the wrong issuer.');
+  if (typeof payload.exp !== 'number' || payload.exp < now - 30) throw new HttpError(401, 'Login expired. Reload the page to sign in again.');
+  if (typeof payload.nbf === 'number' && payload.nbf > now + 30) throw new HttpError(401, 'Login token is not valid yet.');
+  if (String(payload.email || '').toLowerCase() !== env.OWNER_EMAIL.trim().toLowerCase()) {
+    throw new HttpError(403, 'This login is not allowed to use the admin.');
+  }
+  return payload.email || '';
+}
+
+/** Writes must come from the admin page itself (blocks cross-site form posts). */
+function checkSameOrigin(request) {
+  const url = new URL(request.url);
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== url.origin) throw new HttpError(403, 'Request came from another site.');
+  if (!/^application\/json\b/i.test(request.headers.get('Content-Type') || '')) throw new HttpError(415, 'Send JSON.');
+}
+
+/* ─── Guarded fetch for link previews ─── */
+
+const BLOCKED_HOST = /(^|\.)(localhost|local|internal|lan|home|corp|intranet)$/i;
+export function blockedHost(hostname) {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  if (!h || BLOCKED_HOST.test(h) || !h.includes('.') && !h.includes(':')) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
+  }
+  if (h.includes(':')) {
+    // ::/96 (loopback, v4-compatible), NAT64, unique-local and link-local: never a public site.
+    if (h.startsWith('::') && !h.startsWith('::ffff:') || /^64:ff9b:/.test(h) || /^f[cd]/.test(h) || /^fe[89ab]/.test(h)) return true;
+    const mapped = /^::ffff:(.+)$/.exec(h);
+    if (mapped) return mapped[1].includes('.') ? blockedHost(mapped[1]) : true;
+  }
+  return false;
+}
+
+/**
+ * Fetch an outside page or picture for a preview. http(s) only, no private
+ * addresses, at most 3 redirects (each checked again), 8 s, size cap.
+ * Cloudflare also refuses Worker subrequests to private networks.
+ */
+export async function guardedFetch(raw, { maxBytes, accept }) {
+  let url;
+  for (let hop = 0; hop <= 3; hop++) {
+    try { url = new URL(raw, url); } catch { throw new HttpError(400, 'That is not a web address.'); }
+    if (!['http:', 'https:'].includes(url.protocol)) throw new HttpError(400, 'Only http and https links can be previewed.');
+    if (url.username || url.password) throw new HttpError(400, 'Links with a login in them cannot be previewed.');
+    if (blockedHost(url.hostname)) throw new HttpError(400, 'That address is private, so it cannot be previewed.');
+    const r = await fetch(url.href, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(8000),
+      headers: { Accept: accept, 'User-Agent': 'Mozilla/5.0 (compatible; kashishkapoor.com link preview)' },
+    });
+    if ([301, 302, 303, 307, 308].includes(r.status)) {
+      raw = r.headers.get('Location');
+      if (!raw) throw new HttpError(502, 'The site sent a broken redirect.');
+      continue;
+    }
+    if (!r.ok) throw new HttpError(502, `The site answered ${r.status}.`);
+    const declared = Number(r.headers.get('Content-Length') || 0);
+    if (declared > maxBytes) throw new HttpError(413, 'That page is too large to preview.');
+    if (!r.body) throw new HttpError(502, 'The site sent an empty answer.');
+    const reader = r.body.getReader();
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) { await reader.cancel(); throw new HttpError(413, 'That page is too large to preview.'); }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+    return { url: url.href, type: (r.headers.get('Content-Type') || '').toLowerCase(), bytes };
+  }
+  throw new HttpError(502, 'Too many redirects.');
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+const decodeEntities = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+|#39);/gi, (m, e) => {
+  if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) ? String.fromCodePoint(n) : m; }
+  return ENTITIES[e.toLowerCase()] ?? m;
+});
+
+/** Title, site name and picture of a page, from its og/twitter tags. */
+export function readPreview(html, pageUrl) {
+  const head = html.slice(0, 300000);
+  const meta = {};
+  for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = m[0];
+    const key = (/\b(?:property|name)\s*=\s*["']([^"']+)["']/i.exec(tag) || [])[1]?.toLowerCase();
+    const content = (/\bcontent\s*=\s*"([^"]*)"/i.exec(tag) || /\bcontent\s*=\s*'([^']*)'/i.exec(tag) || [])[1];
+    if (key && content !== undefined && !(key in meta)) meta[key] = decodeEntities(content).trim();
+  }
+  const titleTag = decodeEntities((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(head) || [])[1] || '').replace(/\s+/g, ' ').trim();
+  const img = meta['og:image:secure_url'] || meta['og:image'] || meta['twitter:image'] || meta['twitter:image:src'];
+  let image;
+  try { image = img ? new URL(img, pageUrl).href : undefined; } catch { image = undefined; }
+  if (image && !/^https?:/.test(image)) image = undefined;
+  return {
+    url: meta['og:url'] && /^https?:\/\//.test(meta['og:url']) ? meta['og:url'] : pageUrl,
+    title: (meta['og:title'] || meta['twitter:title'] || titleTag || '').slice(0, 300),
+    site: (meta['og:site_name'] || new URL(pageUrl).hostname.replace(/^www\./, '')).slice(0, 80),
+    description: (meta['og:description'] || meta.description || '').slice(0, 500),
+    image,
+  };
+}
+
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+/* ─── GitHub ─── */
+
+function github(env) {
+  const base = `https://api.github.com/repos/${env.GITHUB_REPO}`;
+  const branch = env.GITHUB_BRANCH || 'main';
+  async function call(method, path, body, okStatuses = []) {
+    const r = await fetch(base + path, {
+      method,
+      headers: {
+        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'kashishkapoor-notes-admin',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (r.ok || okStatuses.includes(r.status)) return { status: r.status, data: r.status === 204 ? null : await r.json().catch(() => null) };
+    const msg = (await r.json().catch(() => ({}))).message || r.statusText;
+    if (r.status === 401) throw new HttpError(502, 'GitHub refused the token (expired or revoked?). Make a new one and update GITHUB_TOKEN.');
+    if (r.status === 403 || r.status === 429) throw new HttpError(503, `GitHub said no: ${msg}. Try again in a minute.`);
+    throw new HttpError(r.status >= 500 ? 503 : 502, `GitHub error ${r.status}: ${msg}`, { github: r.status, path });
+  }
+  const enc = encodeURIComponent;
+  return {
+    branch,
+    call,
+    async head() {
+      const ref = (await call('GET', `/git/ref/heads/${enc(branch)}`)).data;
+      const commit = (await call('GET', `/git/commits/${ref.object.sha}`)).data;
+      return { sha: ref.object.sha, tree: commit.tree.sha };
+    },
+    /** Directory listing ([] if the folder doesn't exist yet). */
+    async list(dir, ref = branch) {
+      const r = await call('GET', `/contents/${dir.split('/').map(enc).join('/')}?ref=${enc(ref)}`, null, [404]);
+      return r.status === 404 || !Array.isArray(r.data) ? [] : r.data;
+    },
+    async file(path, ref = branch) {
+      const r = await call('GET', `/contents/${path.split('/').map(enc).join('/')}?ref=${enc(ref)}`, null, [404]);
+      if (r.status === 404) return null;
+      const bin = atob(r.data.content.replace(/\n/g, ''));
+      return { path: r.data.path, sha: r.data.sha, text: new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))) };
+    },
+    async blob(content, encoding) {
+      return (await call('POST', '/git/blobs', { content, encoding })).data.sha;
+    },
+    /** One commit on the branch with these tree entries. false when the branch moved (retry). */
+    async commit(head, entries, message) {
+      const tree = (await call('POST', '/git/trees', { base_tree: head.tree, tree: entries })).data.sha;
+      const commit = (await call('POST', '/git/commits', { message, tree, parents: [head.sha] })).data.sha;
+      const r = await call('PATCH', `/git/refs/heads/${enc(branch)}`, { sha: commit, force: false }, [409, 422]);
+      return r.status === 200 ? commit : false;
+    },
+  };
+}
+
+/** The note file for a slug, from the notes folder listing. */
+async function findNote(gh, slug, ref) {
+  return (await gh.list(NOTES_DIR, ref)).find((f) => parseNoteFile(f.name)?.slug === slug) || null;
+}
+
+/* ─── Publish ─── */
+
+const WEBP = (b) => b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+const JPEG = (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+const MAX_FILE = 2 * 1024 * 1024;
+
+function checkFiles(files) {
+  if (!Array.isArray(files)) throw new HttpError(400, 'files must be a list.');
+  if (files.length > MAX_IMAGES + 1) throw new HttpError(400, `Too many pictures (${MAX_IMAGES} plus a link picture at most).`);
+  const seen = new Set();
+  return files.map((f) => {
+    const err = fileNameError(f?.name);
+    if (err) throw new HttpError(400, err);
+    if (seen.has(f.name)) throw new HttpError(400, `Picture ${f.name} is sent twice.`);
+    seen.add(f.name);
+    let bytes;
+    try { bytes = Uint8Array.from(atob(String(f.base64 || '')), (c) => c.charCodeAt(0)); } catch { throw new HttpError(400, `Picture ${f.name} is not valid base64.`); }
+    if (!bytes.length || bytes.length > MAX_FILE) throw new HttpError(400, `Picture ${f.name} must be under 2 MB.`);
+    const ok = f.name.endsWith('.webp') ? WEBP(bytes) : JPEG(bytes);
+    if (!ok) throw new HttpError(400, `Picture ${f.name} is not a real ${f.name.endsWith('.webp') ? 'WebP' : 'JPEG'} file.`);
+    return { name: f.name, base64: f.base64 };
+  });
+}
+
+/** Picture file names a note's front matter points at. */
+function referencedMedia(fm, slug) {
+  const prefix = mediaUrl(slug, '');
+  return [fm.link?.image, ...(fm.images || []).map((i) => i?.src)]
+    .filter((s) => typeof s === 'string' && s.startsWith(prefix))
+    .map((s) => s.slice(prefix.length));
+}
+
+export async function publish(env, input) {
+  const { mode, slug, date, frontmatter, body = '', sha } = input || {};
+  if (mode !== 'create' && mode !== 'update') throw new HttpError(400, 'mode must be create or update.');
+  const se = slugError(slug);
+  if (se) throw new HttpError(400, se);
+  if (typeof date !== 'string' || Number.isNaN(Date.parse(date))) throw new HttpError(400, 'date is missing or not a date.');
+  if (typeof body !== 'string' || body.length > 20000) throw new HttpError(400, 'The take is longer than 20,000 characters.');
+  if (!frontmatter || typeof frontmatter !== 'object') throw new HttpError(400, 'frontmatter is missing.');
+  const files = checkFiles(input.files ?? []);
+  const fm = cleanFrontmatter({ ...frontmatter, date }); // empty fields mean "not set"
+  const errors = validateNote(fm, slug);
+  if (errors.length) throw new HttpError(422, errors[0], { errors });
+  const markdown = toMarkdown(fm, body);
+
+  const gh = github(env);
+  const wanted = referencedMedia(fm, slug);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // Every read is pinned to this commit, and the commit is built on it: if
+    // anything lands in between, the non-force ref update refuses and we retry.
+    const head = await gh.head();
+    const existing = await findNote(gh, slug, head.sha);
+    let path;
+    let stale = [];
+    const have = new Set(files.map((f) => f.name));
+    if (mode === 'create') {
+      path = notePath(date, slug);
+      if (existing) {
+        const cur = await gh.file(existing.path, head.sha);
+        if (existing.path === path && cur?.text === markdown) return { status: 200, commit: null, path, sha: existing.sha, unchanged: true };
+        throw new HttpError(409, `A note at /notes/${slug}/ already exists. Change the web address.`);
+      }
+    } else {
+      if (!existing) throw new HttpError(404, 'That note no longer exists.');
+      if (existing.sha !== sha) throw new HttpError(409, 'This note changed since you opened it. Reload it, then edit again.');
+      path = existing.path;
+      const media = await gh.list(`${MEDIA_DIR}/${slug}`, head.sha);
+      // Pictures the note no longer uses (a removed photo, a replaced link card) come off the site too.
+      stale = media.filter((f) => !wanted.includes(f.name) && !files.some((x) => x.name === f.name));
+      if (!files.length && !stale.length) {
+        const cur = await gh.file(path, head.sha);
+        if (cur?.text === markdown) return { status: 200, commit: null, path, sha: existing.sha, unchanged: true };
+      }
+      for (const f of media) have.add(f.name);
+    }
+    const missing = wanted.filter((n) => !have.has(n));
+    if (missing.length) throw new HttpError(400, `Picture ${missing[0]} was not uploaded with the note.`);
+
+    const entries = [{ path, mode: '100644', type: 'blob', content: markdown }];
+    for (const f of stale) entries.push({ path: f.path, mode: '100644', type: 'blob', sha: null });
+    for (const f of files) entries.push({ path: `${MEDIA_DIR}/${slug}/${f.name}`, mode: '100644', type: 'blob', sha: await gh.blob(f.base64, 'base64') });
+    const verb = mode === 'create' ? 'Add' : 'Edit';
+    const commit = await gh.commit(head, entries, `${verb} note: ${String(fm.title).slice(0, 72)}`);
+    if (commit) {
+      const written = await gh.file(path);
+      return { status: 200, commit, path, sha: written?.sha ?? null };
+    }
+  }
+  throw new HttpError(503, 'The site changed while publishing. Try again.');
+}
+
+export async function removeNote(env, { slug, sha } = {}) {
+  const se = slugError(slug);
+  if (se) throw new HttpError(400, se);
+  const gh = github(env);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const head = await gh.head(); // reads pinned to this commit, as in publish()
+    const existing = await findNote(gh, slug, head.sha);
+    if (!existing) throw new HttpError(404, 'That note no longer exists.');
+    if (existing.sha !== sha) throw new HttpError(409, 'This note changed since you opened it. Reload, then delete again.');
+    const media = await gh.list(`${MEDIA_DIR}/${slug}`, head.sha);
+    const entries = [existing.path, ...media.map((f) => f.path)].map((path) => ({ path, mode: '100644', type: 'blob', sha: null }));
+    const commit = await gh.commit(head, entries, `Delete note: ${slug}`);
+    if (commit) return { commit };
+  }
+  throw new HttpError(503, 'The site changed while deleting. Try again.');
+}
+
+/* ─── Deploy status ─── */
+
+const DEPLOY_WORKFLOW = '.github/workflows/deploy.yml';
+export async function deployStatus(env, sha) {
+  if (!/^[0-9a-f]{40}$/.test(sha || '')) throw new HttpError(400, 'sha must be a commit id.');
+  const gh = github(env);
+  const runs = ((await gh.call('GET', `/actions/runs?head_sha=${sha}&per_page=20`)).data?.workflow_runs || [])
+    .filter((r) => r.path === DEPLOY_WORKFLOW || r.name === 'Deploy to Cloudflare Pages');
+  if (!runs.length) return { state: 'queued' };
+  const run = runs.sort((a, b) => b.run_attempt - a.run_attempt || b.id - a.id)[0];
+  const state = run.status !== 'completed'
+    ? (run.status === 'in_progress' ? 'building' : 'queued')
+    : run.conclusion === 'success' ? 'live'
+    : run.conclusion === 'cancelled' || run.conclusion === 'skipped' ? 'superseded'
+    : 'failed';
+  return { state, url: run.html_url };
+}
+
+/* ─── Router ─── */
+
+export async function handle(request, env, route) {
+  try {
+    await checkAccess(request, env);
+    const url = new URL(request.url);
+    const q = url.searchParams;
+    const gh = () => github(env);
+    const key = `${request.method} ${route}`;
+    if (request.method !== 'GET') checkSameOrigin(request);
+
+    switch (key) {
+      case 'GET me':
+        return json({ ok: true });
+      case 'GET preview': {
+        const page = await guardedFetch(q.get('url') || '', { maxBytes: 1.5 * 1024 * 1024, accept: 'text/html,application/xhtml+xml' });
+        if (!/html|xml/.test(page.type)) return json({ url: page.url, title: '', site: new URL(page.url).hostname.replace(/^www\./, '') });
+        return json(readPreview(new TextDecoder().decode(page.bytes), page.url));
+      }
+      case 'GET preview-image': {
+        const img = await guardedFetch(q.get('url') || '', { maxBytes: 5 * 1024 * 1024, accept: IMAGE_TYPES.join(',') });
+        const type = img.type.split(';')[0].trim();
+        if (!IMAGE_TYPES.includes(type)) throw new HttpError(415, 'That link is not a picture.');
+        return new Response(img.bytes, { headers: { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" } });
+      }
+      case 'GET notes': {
+        const files = (await gh().list(NOTES_DIR)).map((f) => ({ ...parseNoteFile(f.name), path: f.path, sha: f.sha })).filter((f) => f.slug);
+        return json({ notes: files.sort((a, b) => b.path.localeCompare(a.path)) });
+      }
+      case 'GET note': {
+        const slug = q.get('slug') || '';
+        if (slugError(slug)) throw new HttpError(400, slugError(slug));
+        const g = gh();
+        const f = await findNote(g, slug);
+        const file = f && (await g.file(f.path));
+        if (!file) throw new HttpError(404, 'That note no longer exists.');
+        const { fm, body } = parseMarkdown(file.text);
+        return json({ path: file.path, sha: file.sha, markdown: file.text, frontmatter: fm, body });
+      }
+      case 'GET status':
+        return json(await deployStatus(env, q.get('sha')));
+      case 'POST publish': {
+        const { status, ...rest } = await publish(env, await readJson(request));
+        return json(rest, status);
+      }
+      case 'POST delete':
+        return json(await removeNote(env, await readJson(request)));
+      default:
+        throw new HttpError(404, 'No such admin action.');
+    }
+  } catch (err) {
+    if (err instanceof HttpError) return json({ error: err.message, ...(err.extra || {}) }, err.status);
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return json({ error: 'The site took too long to answer.' }, 504);
+    console.error('admin api error', err);
+    return json({ error: 'Something went wrong on the server.' }, 500);
+  }
+}
+
+async function readJson(request) {
+  const text = await request.text();
+  // 13 pictures at the 2 MB cap are ~35 MB as base64 text; leave room for the note itself.
+  if (text.length > 40 * 1024 * 1024) throw new HttpError(413, 'Too much data in one publish.');
+  try { return JSON.parse(text); } catch { throw new HttpError(400, 'Request is not valid JSON.'); }
+}

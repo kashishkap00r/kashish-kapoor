@@ -1,0 +1,21 @@
+{
+  "name": "Notes · Kashish Kapoor",
+  "short_name": "Notes",
+  "description": "Write and publish notes to kashishkapoor.com.",
+  "id": "/admin/",
+  "start_url": "/admin/",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#FAF7F2",
+  "icons": [
+    { "src": "/notes-app/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/notes-app/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/notes-app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "share_target": {
+    "action": "/admin/",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
+}

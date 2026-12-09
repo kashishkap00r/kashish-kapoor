@@ -1,0 +1,233 @@
+---
+// /admin/: write and publish notes from a phone or laptop.
+// Behind Cloudflare Access (owner only); every API call is checked again by
+// functions/admin/api/[[route]].js. Never indexed (robots.txt + noindex).
+// Drafts stay on this device (the repo is public, so drafts are never committed).
+import '../../styles/global.css';
+---
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Notes admin</title>
+  <link rel="icon" type="image/png" href="/notes-app/icon-192.png" />
+  <link rel="apple-touch-icon" href="/notes-app/icon-192.png" />
+  <link rel="manifest" href="/notes-app/manifest.webmanifest" />
+  <meta name="theme-color" content="#FAF7F2" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Notes" />
+  <link rel="preload" href="/fonts/nunito-sans/nunito-sans-normal-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <script is:inline>
+    (function () {
+      var theme = null;
+      try { theme = localStorage.getItem('theme'); } catch (e) {}
+      document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+    })();
+  </script>
+</head>
+<body data-s="compose">
+  <div class="app">
+    <div class="bar">
+      <b>Notes</b>
+      <nav class="k" aria-label="Admin">
+        <a href="#compose" data-nav="compose" id="nav-new">New</a>
+        <a href="#list" data-nav="list">All notes</a>
+        <a href="/notes/" target="_blank" rel="noopener">Site ↗</a>
+      </nav>
+    </div>
+    <div class="banner" id="banner" role="alert" hidden><span></span><button type="button" aria-label="Dismiss">×</button></div>
+
+    <!-- 1. Compose -->
+    <form class="pad" data-v="compose" id="form" autocomplete="off" novalidate>
+      <p class="mode" id="mode" hidden></p>
+      <div>
+        <label class="k" for="f-url">Link (the source)</label>
+        <input id="f-url" type="url" inputmode="url" placeholder="Paste a link, or leave empty" />
+        <div id="card"></div>
+        <p class="hint" id="url-status"></p>
+      </div>
+
+      <div>
+        <label class="k" for="f-take">Your take</label>
+        <div class="tools" role="toolbar" aria-label="Formatting">
+          <button type="button" data-fmt="h" title="Heading">H</button>
+          <button type="button" data-fmt="b" title="Bold"><b>B</b></button>
+          <button type="button" data-fmt="i" title="Italic"><i>I</i></button>
+          <button type="button" data-fmt="q" title="Quote block">“ ”</button>
+          <button type="button" data-fmt="a" title="Link">Link</button>
+          <button type="button" data-fmt="l" title="List">• List</button>
+        </div>
+        <textarea id="f-take" placeholder="What do you think? A line is enough."></textarea>
+      </div>
+
+      <div id="photos" class="photos"></div>
+
+      <div class="q" id="quote" hidden>
+        <label class="k" for="f-qtext">Quote</label>
+        <textarea id="f-qtext" placeholder="The words, as said"></textarea>
+        <input id="f-qby" placeholder="Who said it" aria-label="Who said it" />
+        <input id="f-qurl" type="url" inputmode="url" placeholder="Where it's from (link, optional)" aria-label="Where the quote is from" />
+        <button type="button" class="ghost" id="quote-remove">Remove quote</button>
+      </div>
+
+      <div class="add">
+        <label class="pick" for="f-photo">+ Photo<input id="f-photo" type="file" accept="image/*" multiple hidden /></label>
+        <button type="button" id="add-quote">+ Quote</button>
+      </div>
+
+      <div>
+        <label class="k" for="f-title">Heading</label>
+        <input id="f-title" maxlength="200" />
+        <p class="hint" id="title-hint">Suggested from your take or the link. Change it if you like.</p>
+      </div>
+
+      <div>
+        <span class="k lbl">Topics</span>
+        <div class="row" id="topics"></div>
+      </div>
+
+      <details id="more">
+        <summary>More options</summary>
+        <div class="more">
+          <label class="k" for="f-date">Date and time (India)</label>
+          <input id="f-date" type="datetime-local" />
+          <label class="k" for="f-slug">Web address</label>
+          <div class="slug"><span>/notes/</span><input id="f-slug" autocapitalize="off" spellcheck="false" /></div>
+          <p class="hint" id="slug-hint"></p>
+          <button type="button" class="danger" id="delete" hidden>Delete this note</button>
+        </div>
+      </details>
+    </form>
+
+    <!-- 2. Published -->
+    <section class="pad done" data-v="done" aria-live="polite">
+      <span class="live" id="live" data-state="queued"><i></i> <span>Publishing…</span></span>
+      <h2>Published. Now share it.</h2>
+      <a class="hint url" id="done-url" target="_blank" rel="noopener"></a>
+      <div class="copy">
+        <header><span class="k">LinkedIn</span><button type="button" id="copy-li">Copy &amp; open</button></header>
+        <textarea id="li-text" rows="8" aria-label="LinkedIn post"></textarea>
+      </div>
+      <div class="copy">
+        <header><span class="k">X <span class="n" id="x-count"></span></span><button type="button" id="copy-x">Copy &amp; open</button></header>
+        <textarea id="x-text" rows="5" aria-label="X post"></textarea>
+      </div>
+      <div class="synd">
+        <span class="k lbl">Posted it? Paste the links</span>
+        <input id="s-li" type="url" inputmode="url" placeholder="LinkedIn post link" aria-label="LinkedIn post link" />
+        <input id="s-x" type="url" inputmode="url" placeholder="X post link" aria-label="X post link" />
+        <button type="button" id="s-save">Save links</button>
+        <p class="hint">The note then shows "Also posted on".</p>
+      </div>
+      <button type="button" class="ghost" id="done-new">Write another note</button>
+    </section>
+
+    <!-- 3. All notes -->
+    <section class="pad list" data-v="list">
+      <input class="search" id="search" type="search" placeholder="Search your notes" aria-label="Search your notes" />
+      <div id="list"></div>
+    </section>
+
+    <div class="dock" data-v="compose">
+      <button type="button" id="save">Save draft</button>
+      <button type="button" class="go" id="publish">Publish</button>
+    </div>
+  </div>
+  <script>
+    import { start } from '../../lib/admin-app.mjs';
+    start();
+  </script>
+</body>
+</html>
+
+<style is:global>
+  body { background: var(--panel); }
+  .app { width: 100%; max-width: 640px; margin: 0 auto; min-height: 100vh; background: var(--bg); border-left: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+  .bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; padding-top: max(14px, env(safe-area-inset-top)); background: var(--bg); border-bottom: 1px solid var(--rule); }
+  .bar b { font-family: var(--font-serif); font-weight: 500; font-size: 20px; }
+  .bar nav a { color: var(--muted); margin-left: 14px; padding: 13px 0; display: inline-block; }
+  .bar nav a[aria-current] { color: var(--text); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 5px; }
+  .banner { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; margin: 12px 16px 0; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 6px; color: var(--text); background: var(--panel); font-size: 15px; }
+  .banner[hidden] { display: none; }
+  .banner.good { border-color: var(--up); }
+  .banner button { border: 0; background: none; font-size: 22px; line-height: 1; color: var(--muted); min-width: 44px; min-height: 44px; margin: -10px -10px -10px 0; }
+  .pad { padding: 18px 16px 130px; display: flex; flex-direction: column; gap: 20px; }
+  .k.lbl, label.k { display: block; margin-bottom: 8px; }
+  .mode { font-family: var(--font-mono); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--accent); }
+  input, textarea { width: 100%; font: 16px/1.5 var(--font-sans); color: var(--text); background: var(--bg); border: 1px solid var(--rule-2); border-radius: 6px; padding: 12px 13px; }
+  textarea { min-height: 170px; resize: vertical; display: block; }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+  button, .pick { cursor: pointer; font: 600 14px var(--font-sans); color: var(--text-2); }
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .tools button { min-width: 44px; height: 44px; border: 1px solid var(--rule-2); background: var(--bg); border-radius: 6px; padding: 0 10px; }
+  .hint { font-size: 13.5px; color: var(--muted); margin-top: 6px; }
+  .hint:empty { display: none; }
+  .hint.ok { color: var(--up); }
+  .hint.bad { color: var(--accent); }
+  .acard { display: grid; grid-template-columns: minmax(0, 1fr) 96px; border: 1px solid var(--rule-2); border-radius: 6px; overflow: hidden; margin-top: 10px; }
+  .acard.noimg { grid-template-columns: minmax(0, 1fr); }
+  .acard > div { padding: 11px 13px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .acard .dom { font-family: var(--font-mono); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); overflow-wrap: anywhere; }
+  .acard .tt { font-family: var(--font-serif); font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+  .acard img { width: 96px; height: 100%; min-height: 72px; object-fit: cover; border-left: 1px solid var(--rule); }
+  .cardedit { margin-top: 8px; }
+  .cardedit summary, details summary { font: 600 14px var(--font-sans); color: var(--text-2); cursor: pointer; padding: 8px 0; }
+  .cardedit input, .cardedit button { margin-top: 8px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { font: 13px var(--font-mono); padding: 9px 13px; min-height: 44px; border: 1px solid var(--rule-2); border-radius: 999px; color: var(--text-2); background: var(--bg); }
+  .chip[aria-pressed=true] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .add button, .add .pick { height: 54px; display: grid; place-items: center; border: 1px dashed var(--rule-2); border-radius: 6px; background: transparent; }
+  .q { border-left: 3px solid var(--accent); padding-left: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .q[hidden] { display: none; }
+  .q textarea { min-height: 80px; font-family: var(--font-serif); font-size: 18px; }
+  .ghost { align-self: flex-start; border: 0; background: none; padding: 8px 0; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+  .danger { margin-top: 18px; height: 44px; padding: 0 16px; border: 1px solid var(--accent); border-radius: 6px; background: none; color: var(--accent); }
+  .photos { display: flex; flex-direction: column; gap: 14px; }
+  .photos:empty { display: none; }
+  .ph { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .ph img { width: 96px; height: 96px; object-fit: cover; border-radius: 6px; border: 1px solid var(--rule); }
+  .ph div { display: flex; flex-direction: column; gap: 6px; }
+  .ph input { padding: 9px 11px; font-size: 15px; }
+  .ph .ghost { padding: 2px 0; }
+  .more { display: flex; flex-direction: column; padding-top: 8px; }
+  .more label.k { margin-top: 12px; }
+  .slug { display: flex; align-items: center; border: 1px solid var(--rule-2); border-radius: 6px; padding-left: 12px; font-family: var(--font-mono); font-size: 13px; color: var(--muted); }
+  .slug input { border: 0; padding-left: 2px; font-family: var(--font-mono); font-size: 14px; }
+  .slug input[readonly] { color: var(--muted); }
+  .dock { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 640px; z-index: 3; display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--rule); }
+  .dock button { height: 50px; border-radius: 6px; font: 700 16px var(--font-sans); border: 1.5px solid var(--text); background: var(--bg); color: var(--text); }
+  .dock .go { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .dock button:disabled { opacity: .55; cursor: progress; }
+  .done h2 { font-family: var(--font-serif); font-weight: 400; font-size: 34px; line-height: 1.1; }
+  .done .url { color: var(--accent); overflow-wrap: anywhere; }
+  .live { display: flex; gap: 8px; align-items: center; font: 13px var(--font-mono); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .live i { width: 9px; height: 9px; border-radius: 50%; background: var(--rule-2); }
+  .live[data-state=building] i { background: var(--accent-display); animation: pulse 1.2s ease-in-out infinite; }
+  .live[data-state=live] { color: var(--up); } .live[data-state=live] i { background: var(--up); }
+  .live[data-state=failed] { color: var(--accent); } .live[data-state=failed] i { background: var(--accent); }
+  .live a { color: inherit; text-decoration: underline; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .live i { animation: none !important; } }
+  .copy { border: 1px solid var(--rule-2); border-radius: 6px; }
+  .copy header { display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 8px 13px; border-bottom: 1px solid var(--rule); }
+  .copy header button { height: 44px; padding: 0 14px; border-radius: 6px; border: 0; background: var(--text); color: var(--bg); font-weight: 700; }
+  .copy textarea { border: 0; min-height: 0; font-size: 15px; }
+  .copy .n { color: var(--muted); }
+  .copy .n.over { color: var(--accent); }
+  .synd { display: flex; flex-direction: column; gap: 8px; }
+  .synd button { align-self: flex-start; height: 44px; padding: 0 16px; border: 1.5px solid var(--text); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .list { gap: 0; }
+  .search { margin-bottom: 6px; }
+  .li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--rule); align-items: center; }
+  .li h4 { font-family: var(--font-serif); font-weight: 400; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+  .li .k { font-size: 11px; }
+  .li .dr { color: var(--accent); }
+  .li button { height: 44px; min-width: 58px; border: 1px solid var(--rule-2); background: var(--bg); border-radius: 6px; }
+  .empty { padding: 24px 0; color: var(--muted); }
+  [data-v] { display: none !important; }
+  body[data-s=compose] [data-v=compose], body[data-s=done] [data-v=done], body[data-s=list] [data-v=list] { display: flex !important; }
+  body[data-s=compose] .dock[data-v=compose] { display: grid !important; }
+</style>
