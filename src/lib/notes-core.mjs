@@ -311,16 +311,56 @@ function takeAfterTitle(title, take) {
  * The X version: title + take + link when it fits in 280, otherwise the title
  * alone (cut at a word with "…" if even that is too long), then the link.
  */
-export function xText({ title, body, url }) {
-  const t = String(title ?? '').trim();
-  const take = takeAfterTitle(t, plainText(body));
-  const tail = url ? `\n\n${url}` : '';
-  const budget = X_LIMIT - xLength(tail);
-  const full = take ? `${t}\n\n${take}` : t;
-  if (xLength(full) <= budget) return full + tail;
-  if (xLength(t) <= budget) return t + tail;
-  return clipWords(t, budget) + tail;
+export function xText({ title, body, quote }) {
+  const full = xFullText({ title, body, quote });
+  if (xLength(full) <= X_LIMIT) return full;
+  const t = withoutLinks(String(title ?? '').trim());
+  // Heading, then as much of the rest as fits, ending on a word with "…".
+  const rest = full.slice(t.length).trim();
+  const room = X_LIMIT - xLength(t) - 2;
+  if (rest && room > 40) return `${t}\n\n${clipWords(rest, room)}`;
+  return xLength(t) <= X_LIMIT ? t : clipWords(t, X_LIMIT);
 }
+
+/** The whole note as X text: heading, quote, take; never a link (X shows those less and bills them more). */
+export const xFullText = ({ title, body, quote }) => linkedinText({ title, body, quote });
+
+/**
+ * The note as a thread: posts of at most 280 characters, split at paragraphs,
+ * then sentences, then words. Joined with "\n\n---\n\n" for editing (splitThread reads it back).
+ */
+export function xThread(text) {
+  const fits = (s) => xLength(s) <= X_LIMIT;
+  const pieces = [];
+  for (const para of String(text).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)) {
+    if (fits(para)) { pieces.push(para); continue; }
+    let cur = '';
+    for (const sentence of para.match(/[^.!?…]+(?:[.!?…]+["”’)]*|$)\s*/g) || [para]) {
+      const s = sentence.trim();
+      if (!s) continue;
+      if (fits(cur ? `${cur} ${s}` : s)) { cur = cur ? `${cur} ${s}` : s; continue; }
+      if (cur) pieces.push(cur);
+      if (fits(s)) { cur = s; continue; }
+      cur = '';
+      for (const w of s.split(/\s+/)) {
+        if (fits(cur ? `${cur} ${w}` : w)) cur = cur ? `${cur} ${w}` : w;
+        else { if (cur) pieces.push(cur); cur = w.slice(0, X_LIMIT); }
+      }
+    }
+    if (cur) pieces.push(cur);
+  }
+  // Pack short neighbours back together, keeping paragraph breaks.
+  const posts = [];
+  for (const p of pieces) {
+    const last = posts[posts.length - 1];
+    if (last && fits(`${last}\n\n${p}`)) posts[posts.length - 1] = `${last}\n\n${p}`;
+    else posts.push(p);
+  }
+  return posts;
+}
+export const THREAD_BREAK = '\n\n---\n\n';
+export const splitThread = (text) => String(text).split(/\n[ \t]*---[ \t]*\n/).map((p) => p.trim()).filter(Boolean);
+export const hasLink = (text) => /\b(?:https?:\/\/|www\.)\S/i.test(String(text));
 
 /** The LinkedIn version: heading, the take as plain text, then the note link. */
 /** The LinkedIn post: heading, quote, take. No link back to the site: LinkedIn shows posts with outside links to fewer people. */

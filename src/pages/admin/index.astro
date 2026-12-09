@@ -114,8 +114,10 @@ import '../../styles/global.css';
         <p class="li-state" id="li-state" aria-live="polite"></p>
       </div>
       <div class="copy">
-        <header><span class="k">X <span class="n" id="x-count"></span></span><button type="button" id="copy-x">Copy &amp; open</button></header>
-        <textarea id="x-text" rows="5" aria-label="X post"></textarea>
+        <header><span class="k">X <span class="n" id="x-count"></span></span><span class="btns"><button type="button" class="alt" id="copy-x">Copy &amp; open</button><button type="button" id="post-x" disabled>Post</button></span></header>
+        <div class="xmode" role="group" aria-label="Post on X as"><button type="button" data-xm="thread" aria-pressed="false">Thread</button><button type="button" data-xm="one" aria-pressed="false">One post (280)</button></div>
+        <textarea id="x-text" rows="8" aria-label="X post"></textarea>
+        <p class="li-state" id="x-state" aria-live="polite"></p>
       </div>
       <div class="synd">
         <span class="k lbl">Posted it? Paste the links</span>
@@ -231,6 +233,9 @@ import '../../styles/global.css';
   .copy header button:disabled { opacity: .45; }
   .li-state { margin: 0; padding: 9px 13px; border-top: 1px solid var(--rule); font-size: 14px; color: var(--muted); }
   .li-state:empty { display: none; }
+  .xmode { display: flex; gap: 6px; padding: 8px 13px 0; }
+  .xmode button { height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--rule-2); background: var(--bg); color: var(--text-2); font: 600 13px var(--font-sans); }
+  .xmode button[aria-pressed=true] { background: var(--text); color: var(--bg); border-color: var(--text); }
   .li-state a { color: var(--accent); font-weight: 700; }
   .copy .n { color: var(--muted); }
   .copy .n.over { color: var(--accent); }

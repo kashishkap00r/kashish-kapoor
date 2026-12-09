@@ -5,7 +5,7 @@
 
 import {
   slugify, slugError, isoIST, mediaUrl, noteUrl, firstSentence, clipWords,
-  xText, xLength, linkedinText, linkedinPictures, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
+  xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
 } from './notes-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -406,6 +406,7 @@ let siteLive = false; // the published version is on the site (LinkedIn posting 
 function setLive(state, text, href) {
   siteLive = state === 'live';
   renderLinkedIn();
+  renderX();
   const el = $('#live');
   el.dataset.state = state;
   $('span', el).innerHTML = href ? `${esc(text)} · <a href="${esc(href)}" target="_blank" rel="noopener">see log</a>` : esc(text);
@@ -419,8 +420,7 @@ function showDone() {
   $('#li-text').value = linkedinText({ title: P.fm.title, body: P.body, quote: P.fm.quote });
   countLi();
   loadLinkedIn();
-  $('#x-text').value = xText({ title: P.fm.title, body: P.body, url });
-  countX();
+  setupX(P);
   $('#s-li').value = P.fm.syndication?.linkedin || '';
   $('#s-x').value = P.fm.syndication?.x || '';
   location.hash = 'done';
@@ -526,11 +526,88 @@ async function postLinkedIn() {
   }
 }
 
+/* ─── X: one post or a thread, posted from here (server holds the login) ─── */
+let xs = null; // X login status
+let xBusy = false;
+const xDraft = { mode: 'one', one: '', thread: '' };
+function setupX(P) {
+  const src = { title: P.fm.title, body: P.body, quote: P.fm.quote };
+  const full = xFullText(src);
+  xDraft.one = xText(src);
+  xDraft.thread = xThread(full).join(THREAD_BREAK);
+  // Long notes start as a thread; switch to "One post" to write a 280-character version instead.
+  setXMode(xLength(full) > X_LIMIT ? 'thread' : 'one');
+  loadX();
+}
+function setXMode(mode) {
+  xDraft.mode = mode;
+  $('#x-text').value = xDraft[mode];
+  document.querySelectorAll('[data-xm]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.xm === mode)));
+  countX();
+}
+const xParts = () => (xDraft.mode === 'thread' ? splitThread($('#x-text').value) : [$('#x-text').value.trim()].filter(Boolean));
+async function loadX() {
+  try { xs = await api('x/status'); } catch { xs = null; }
+  renderX();
+}
 function countX() {
-  const n = xLength($('#x-text').value);
+  xDraft[xDraft.mode] = $('#x-text').value;
+  const parts = xParts();
+  const longest = Math.max(0, ...parts.map(xLength));
   const el = $('#x-count');
-  el.textContent = `· ${n} / ${X_LIMIT}`;
-  el.classList.toggle('over', n > X_LIMIT);
+  el.textContent = xDraft.mode === 'thread' ? `· ${parts.length} post${parts.length === 1 ? '' : 's'} · longest ${longest} / ${X_LIMIT}` : `· ${longest} / ${X_LIMIT}`;
+  el.classList.toggle('over', longest > X_LIMIT);
+  renderX();
+}
+function renderX() {
+  const btn = $('#post-x');
+  const st = $('#x-state');
+  if (!btn || !lastPublished) return;
+  const posted = lastPublished.fm.syndication?.x;
+  const parts = xParts();
+  const connect = (word) => `<a href="${API}x/connect" target="_blank" rel="noopener">${word} X ↗</a>`;
+  let msg = '';
+  let ready = false;
+  if (posted) msg = `On X ✓ <a href="${esc(posted)}" target="_blank" rel="noopener">See the post ↗</a>`;
+  else if (xBusy) msg = 'Posting to X…';
+  else if (!xs) msg = 'Checking X…';
+  else if (!xs.setup) msg = 'Direct posting is not set up yet. Use Copy &amp; open.';
+  else if (!xs.connected) msg = `${connect(xs.username ? 'Reconnect' : 'Connect')}, then come back here to post.`;
+  else if (parts.some(hasLink)) msg = 'Take the web address out: posts from here never carry links.';
+  else if (parts.some((p) => xLength(p) > X_LIMIT)) msg = xDraft.mode === 'thread' ? `A post is over ${X_LIMIT}. Split it with a line holding only ---.` : `Over ${X_LIMIT}: shorten it, or switch to Thread.`;
+  else {
+    msg = `Posts as @${esc(xs.username || 'you')}${xDraft.mode === 'thread' ? `: a thread of ${parts.length}, split where the --- lines are` : ''}${!siteLive ? ', once the note is live' : ''}.`;
+    ready = siteLive && parts.length > 0;
+  }
+  st.innerHTML = msg;
+  btn.disabled = !ready || xBusy;
+  btn.textContent = posted ? 'Posted' : 'Post';
+}
+async function postX() {
+  const P = lastPublished;
+  const parts = xParts();
+  if (!P || xBusy || !parts.length) return;
+  if (!confirm(parts.length > 1 ? `Post this thread of ${parts.length} to X now? Everyone can see it.` : 'Post this to X now? Everyone can see it.')) return;
+  xBusy = true;
+  renderX();
+  try {
+    const pictures = [];
+    for (const img of linkedinPictures(P.fm).slice(0, 4)) pictures.push(await jpegBase64(img.src));
+    const res = await api('x/post', { slug: P.slug, parts, pictures });
+    lastPublished = { ...P, fm: { ...P.fm, syndication: { ...(P.fm.syndication || {}), x: res.url } }, sha: res.sha ?? P.sha };
+    $('#s-x').value = res.url;
+    showError(`Posted on X${res.posts > 1 ? ` (a thread of ${res.posts})` : ''}. The note shows the link after the next build.`, true);
+  } catch (e) {
+    if (e.data?.url) {
+      lastPublished = { ...P, fm: { ...P.fm, syndication: { ...(P.fm.syndication || {}), x: e.data.url } } };
+      $('#s-x').value = e.data.url;
+    }
+    if (e.data?.x === 'reconnect') xs = { ...(xs || {}), connected: false };
+    showError(e.message);
+  } finally {
+    xBusy = false;
+    renderX();
+  }
 }
 function copyOpen(text, href) {
   navigator.clipboard?.writeText(text).catch(() => {});
@@ -714,10 +791,12 @@ export function start() {
   $('#li-text').addEventListener('input', countLi);
   // After connecting in the other tab, coming back here re-checks the login.
   // (Phones often skip 'focus' when switching back from another app or tab; visibility covers that.)
-  const recheckLi = () => { if (document.body.dataset.s === 'done' && document.visibilityState === 'visible') loadLinkedIn(); };
+  const recheckLi = () => { if (document.body.dataset.s === 'done' && document.visibilityState === 'visible') { loadLinkedIn(); loadX(); } };
   window.addEventListener('focus', recheckLi);
   document.addEventListener('visibilitychange', recheckLi);
-  $('#copy-x').addEventListener('click', () => copyOpen($('#x-text').value, `https://x.com/intent/post?text=${encodeURIComponent($('#x-text').value)}`));
+  $('#copy-x').addEventListener('click', () => { const first = xParts()[0] || ''; copyOpen(first, `https://x.com/intent/post?text=${encodeURIComponent(first)}`); });
+  $('#post-x').addEventListener('click', postX);
+  document.querySelectorAll('[data-xm]').forEach((b) => b.addEventListener('click', () => setXMode(b.dataset.xm)));
   $('#s-save').addEventListener('click', saveSyndication);
   $('#search').addEventListener('input', filterList);
 

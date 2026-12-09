@@ -20,9 +20,11 @@
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
   validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, linkedinPictures, youtubeId, MAX_PDF,
+  xLength, X_LIMIT, hasLink,
 } from './notes-core.mjs';
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
+import * as xapi from './x.mjs';
 
 export { HttpError };
 
@@ -432,14 +434,7 @@ export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
 
   let url = await env.ADMIN_KV.get(linkedin.postedKey(slug));
   if (!url) {
-    const want = linkedinPictures(fm);
-    if (pictures.length !== want.length) throw new HttpError(400, `The note has ${want.length} picture(s) but ${pictures.length} came with the post. Reload and try again.`);
-    const pics = pictures.map((b64, i) => {
-      let bytes;
-      try { bytes = Uint8Array.from(atob(String(b64 || '')), (c) => c.charCodeAt(0)); } catch { bytes = new Uint8Array(); }
-      if (!JPEG(bytes) || bytes.length > MAX_LI_PICTURE) throw new HttpError(400, `Picture ${i + 1} is not a JPEG under 5 MB.`);
-      return { bytes, alt: want[i]?.alt };
-    });
+    const pics = jpegs(pictures, linkedinPictures(fm));
     // A PDF goes up as a LinkedIn document (a swipeable carousel); it is read from the repo, not resent.
     const document = fm.doc ? { bytes: await gh.raw(`public${fm.doc.src}`), title: fm.doc.title } : null;
     // No link card to the site: LinkedIn shows posts with outside links to fewer people.
@@ -452,6 +447,54 @@ export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
     frontmatter: { ...fm, syndication: { ...(fm.syndication || {}), linkedin: url } },
   });
   return { url, commit: res.commit, sha: res.sha, unchanged: !!res.unchanged };
+}
+
+/** JPEG pictures from the browser, checked. */
+function jpegs(pictures, want) {
+  if (!Array.isArray(pictures)) throw new HttpError(400, 'pictures must be a list.');
+  if (pictures.length !== want.length) throw new HttpError(400, `The note has ${want.length} picture(s) but ${pictures.length} came with the post. Reload and try again.`);
+  return pictures.map((b64, i) => {
+    let bytes;
+    try { bytes = Uint8Array.from(atob(String(b64 || '')), (c) => c.charCodeAt(0)); } catch { bytes = new Uint8Array(); }
+    if (!JPEG(bytes) || bytes.length > MAX_LI_PICTURE) throw new HttpError(400, `Picture ${i + 1} is not a JPEG under 5 MB.`);
+    return { bytes, alt: want[i]?.alt };
+  });
+}
+
+/**
+ * Post a published note to X as one post or a thread (parts), pictures on the
+ * first post, then save the first post's link on the note. A retry carries on
+ * from the last post that went up, so nothing is posted twice.
+ */
+export async function shareOnX(env, { slug, parts, pictures = [] } = {}) {
+  const se = slugError(slug);
+  if (se) throw new HttpError(400, se);
+  if (!Array.isArray(parts) || !parts.length || parts.some((p) => typeof p !== 'string' || !p.trim())) throw new HttpError(400, 'The X post is empty.');
+  if (parts.length > 25) throw new HttpError(400, 'That thread is over 25 posts. Shorten it, or post one summary instead.');
+  const long = parts.findIndex((p) => xLength(p) > X_LIMIT);
+  if (long >= 0) throw new HttpError(400, `Post ${long + 1} is ${xLength(parts[long])} characters; X stops at ${X_LIMIT}.`);
+  const linked = parts.findIndex(hasLink);
+  if (linked >= 0) throw new HttpError(400, `Post ${linked + 1} has a web address in it. Take it out: X posts from here never carry links.`);
+  const login = await xapi.requireLogin(env);
+
+  const gh = github(env);
+  const found = await findNote(gh, slug);
+  const file = found && (await gh.file(found.path));
+  if (!file) throw new HttpError(404, 'That note no longer exists.');
+  const { fm, body } = parseMarkdown(file.text);
+  if (fm.syndication?.x) throw new HttpError(409, 'This note is already on X.', { url: fm.syndication.x });
+
+  const key = xapi.progressKey(slug);
+  let progress = [];
+  try { progress = JSON.parse((await env.ADMIN_KV.get(key)) || '[]'); } catch { progress = []; }
+  const pics = progress.length ? [] : jpegs(pictures, linkedinPictures(fm).slice(0, xapi.MAX_X_PICTURES));
+  const ids = await xapi.postThread(env, login, { parts, pictures: pics }, { progress, save: (done) => env.ADMIN_KV.put(key, JSON.stringify(done)) });
+  const url = xapi.postUrl(login, ids[0]);
+  const res = await publish(env, {
+    mode: 'update', slug, date: fm.date, body, files: [], sha: found.sha,
+    frontmatter: { ...fm, syndication: { ...(fm.syndication || {}), x: url } },
+  });
+  return { url, posts: ids.length, commit: res.commit, sha: res.sha, unchanged: !!res.unchanged };
 }
 
 const page = (title, text, status = 200) => new Response(
@@ -525,6 +568,20 @@ export async function handle(request, env, route) {
         }
       case 'POST linkedin/post':
         return json(await shareOnLinkedIn(env, await readJson(request)));
+      case 'GET x/status':
+        return json(await xapi.loginStatus(env));
+      case 'GET x/connect':
+        return new Response(null, { status: 302, headers: { Location: await xapi.connectUrl(env), 'Cache-Control': 'no-store' } });
+      case 'GET x/callback':
+        try {
+          const who = await xapi.finishConnect(env, q);
+          return page('X connected', `Posting as @${escHtml(who.username || 'you')}. The login renews itself. You can close this tab.`);
+        } catch (e) {
+          if (!(e instanceof HttpError)) throw e;
+          return page('X did not connect', escHtml(e.message), e.status);
+        }
+      case 'POST x/post':
+        return json(await shareOnX(env, await readJson(request)));
       default:
         throw new HttpError(404, 'No such admin action.');
     }

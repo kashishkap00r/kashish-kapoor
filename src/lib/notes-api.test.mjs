@@ -74,6 +74,7 @@ beforeEach(() => {
     const s = String(url);
     if (s === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') { certs.fetches++; return new Response(JSON.stringify({ keys: certs.keys })); }
     if (s.startsWith('https://api.github.com/')) return fakeGitHub(s, init);
+    if (s.startsWith('https://api.x.com/')) return fakeX(s, init);
     if (s.startsWith('https://api.linkedin.com/') || s.startsWith('https://www.linkedin.com/oauth/') || s.startsWith('https://upload.linkedin.test/')) return fakeLinkedIn(s, init);
     if (web[s]) return web[s]();
     throw new Error(`unexpected fetch ${s}`);
@@ -528,4 +529,118 @@ test('LinkedIn text escaping and API version', () => {
   assert.equal(apiVersion({}, new Date('2026-12-09T00:00:00Z')), '202610');
   assert.equal(apiVersion({}, new Date('2026-01-15T00:00:00Z')), '202511');
   assert.equal(apiVersion({ LINKEDIN_VERSION: '202608' }), '202608');
+});
+
+/* ─── X ─── */
+
+let xf; // what fake X saw
+beforeEach(() => { xf = { tweets: [], media: 0, tokenForms: [], failAt: -1, n: 100 }; });
+async function fakeX(url, init = {}) {
+  const u = new URL(url);
+  const method = init.method || 'GET';
+  const res = (data, status = 200) => new Response(JSON.stringify(data), { status });
+  if (u.pathname === '/2/oauth2/token') {
+    const f = new URLSearchParams(init.body);
+    xf.tokenForms.push(f);
+    assert.equal(init.headers.Authorization, `Basic ${btoa('xid:xsecret')}`);
+    if (f.get('grant_type') === 'authorization_code') return f.get('code') === 'good' && f.get('code_verifier') ? res({ access_token: 'x-token', refresh_token: 'r1', expires_in: 7200 }) : res({ error: 'invalid_request' }, 400);
+    if (f.get('grant_type') === 'refresh_token') return f.get('refresh_token') === 'r1' ? res({ access_token: 'x-token', refresh_token: 'r2', expires_in: 7200 }) : res({ error: 'invalid_grant' }, 400);
+  }
+  if (init.headers?.Authorization !== 'Bearer x-token') return res({ title: 'Unauthorized' }, 401);
+  if (u.pathname === '/2/users/me') return res({ data: { id: '42', username: 'kashishkap00r', name: 'Kashish Kapoor' } });
+  if (method === 'POST' && u.pathname === '/2/media/upload') { assert.ok(init.body instanceof FormData); return res({ data: { id: `m${++xf.media}` } }); }
+  if (method === 'POST' && u.pathname === '/2/tweets') {
+    const body = JSON.parse(init.body);
+    if (xf.tweets.length === xf.failAt) { xf.failAt = -1; return res({ title: 'Service Unavailable' }, 503); }
+    if (xf.credits === 0) return res({ title: 'Payment Required' }, 402);
+    xf.tweets.push(body);
+    return res({ data: { id: String(++xf.n), text: body.text } }, 201);
+  }
+  throw new Error(`fake X: unhandled ${method} ${url}`);
+}
+const XE = () => ({ ...ENV, X_CLIENT_ID: 'xid', X_CLIENT_SECRET: 'xsecret', ADMIN_KV: kv() });
+async function xConnected(env) {
+  const go = await call('x/connect', { env });
+  const to = new URL(go.headers.get('Location'));
+  return { to, done: await call(`x/callback?code=good&state=${to.searchParams.get('state')}`, { env }) };
+}
+
+test('X connect: PKCE + state from here; the login is stored, never shown', async () => {
+  const env = XE();
+  assert.deepEqual((await call('x/status', { env })).data, { setup: true, connected: false });
+  const { to, done } = await xConnected(env);
+  assert.equal(to.origin + to.pathname, 'https://x.com/i/oauth2/authorize');
+  assert.equal(to.searchParams.get('code_challenge_method'), 'S256');
+  assert.match(to.searchParams.get('scope'), /tweet\.write.*media\.write.*offline\.access/);
+  assert.equal(to.searchParams.get('redirect_uri'), 'https://kashishkapoor.com/admin/api/x/callback');
+  assert.equal(done.status, 200);
+  assert.match(new TextDecoder().decode(done.data), /Posting as @kashishkap00r/);
+  const st = (await call('x/status', { env })).data;
+  assert.deepEqual(st, { setup: true, connected: true, name: 'Kashish Kapoor', username: 'kashishkap00r' });
+  assert.equal((await call('x/callback?code=good&state=forged', { env })).status, 400);
+  assert.equal((await call('x/status', { env, auth: false })).status, 401);
+});
+
+test('X thread: pictures on the first post, replies chained, link saved on the note', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: note({ frontmatter: { title: 'Chart', images: [1, 2, 3, 4, 5].map((n) => ({ src: `/notes/media/quick-commerce/${n}.webp`, alt: `P${n}`, w: 2, h: 1 })) }, files: [1, 2, 3, 4, 5].map((n) => ({ name: `${n}.webp`, base64: WEBP_B64 })) }) });
+  const r = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['One.', 'Two.', 'Three.'], pictures: [JPEG_B64, JPEG_B64, JPEG_B64, JPEG_B64] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.url, 'https://x.com/kashishkap00r/status/101');
+  assert.equal(r.data.posts, 3);
+  assert.deepEqual(xf.tweets[0], { text: 'One.', media: { media_ids: ['m1', 'm2', 'm3', 'm4'] } });
+  assert.deepEqual(xf.tweets[1], { text: 'Two.', reply: { in_reply_to_tweet_id: '101' } });
+  assert.deepEqual(xf.tweets[2], { text: 'Three.', reply: { in_reply_to_tweet_id: '102' } });
+  const saved = [...gh.files.entries()].find(([k]) => k.endsWith('-quick-commerce.md'))[1].text;
+  assert.match(saved, /"x":"https:\/\/x\.com\/kashishkap00r\/status\/101"/);
+  const again = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['One.'], pictures: [] } });
+  assert.equal(again.status, 409);
+  assert.equal(xf.tweets.length, 3);
+});
+
+test('X thread that breaks halfway carries on from where it stopped', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  xf.failAt = 1;
+  const first = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['A.', 'B.', 'C.'] } });
+  assert.equal(first.status, 502);
+  assert.equal(xf.tweets.length, 1);
+  const retry = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['A.', 'B.', 'C.'] } });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(xf.tweets.map((t) => t.text), ['A.', 'B.', 'C.']);
+  assert.equal(xf.tweets[1].reply.in_reply_to_tweet_id, '101');
+});
+
+test('X refuses links, posts over 280 and bad pictures before posting anything', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const bad = async (body) => (await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['ok'], ...body } }));
+  const linked = await bad({ parts: ['fine', 'see https://example.com'] });
+  assert.equal(linked.status, 400);
+  assert.match(linked.data.error, /Post 2 has a web address/);
+  assert.equal((await bad({ parts: ['x'.repeat(281)] })).status, 400);
+  assert.equal((await bad({ parts: [] })).status, 400);
+  assert.equal((await bad({ parts: Array(26).fill('a') })).status, 400);
+  assert.equal((await bad({ pictures: [JPEG_B64] })).status, 400, 'a note with no pictures takes none');
+  assert.equal(xf.tweets.length, 0);
+});
+
+test('X renews an expired login with the refresh token (which rotates); credits running out says so', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const login = JSON.parse(env.ADMIN_KV.m.get('x:login'));
+  env.ADMIN_KV.m.set('x:login', JSON.stringify({ ...login, expiresAt: Date.now() - 1 }));
+  xf.credits = 0;
+  const broke = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['hi'] } });
+  assert.equal(broke.status, 402);
+  assert.match(broke.data.error, /credits ran out/);
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get('x:login')).refresh, 'r2', 'the new refresh token is kept');
+  env.ADMIN_KV.m.set('x:login', JSON.stringify({ ...login, refresh: 'dead', expiresAt: Date.now() - 1 }));
+  const gone = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['hi'] } });
+  assert.equal(gone.status, 409);
+  assert.equal(gone.data.x, 'reconnect');
 });

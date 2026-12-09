@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
-  xText, xLength, linkedinText, linkedinPictures, youtubeId, cleanFrontmatter, jsonForScript,
+  xText, xLength, xThread, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, youtubeId, cleanFrontmatter, jsonForScript,
   proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
 } from './notes-core.mjs';
 
@@ -108,26 +108,41 @@ test('plainText strips markdown for X, LinkedIn and RSS', () => {
   assert.equal(firstSentence('The moat is real estate. More words here.'), 'The moat is real estate');
 });
 
-test('xText fits 280 with links counted as 23', () => {
-  const url = 'https://kashishkapoor.com/notes/show-me-the-incentive/';
-  const short = xText({ title: 'Show me the incentive', body: 'Came back to this.', url });
-  assert.equal(short, `Show me the incentive\n\nCame back to this.\n\n${url}`);
-
-  const long = xText({ title: 'A heading', body: 'word '.repeat(80), url });
-  assert.equal(long, `A heading\n\n${url}`, 'take dropped when it does not fit');
-
-  const huge = xText({ title: 'word '.repeat(80), body: '', url });
-  assert.ok(xLength(huge) <= 280, `length ${xLength(huge)}`);
-  assert.match(huge, /…\n\nhttps:/);
-
+test('xText: one post of at most 280, never a link', () => {
+  assert.equal(xText({ title: 'Show me the incentive', body: 'Came back to this.' }), 'Show me the incentive\n\nCame back to this.');
+  const long = xText({ title: 'A heading', body: 'word '.repeat(80) });
+  assert.ok(xLength(long) <= 280, `length ${xLength(long)}`);
+  assert.match(long, /^A heading\n\nword word .*…$/s);
+  const huge = xText({ title: 'word '.repeat(80), body: '' });
+  assert.ok(xLength(huge) <= 280 && huge.endsWith('…'));
+  assert.equal(xText({ title: 'T', body: 'See https://example.com/x now.' }), 'T\n\nSee now.');
   assert.equal(xLength(`a https://example.com/${'x'.repeat(200)}`), 2 + 23);
-  const withLink = xText({ title: 'T', body: `See https://example.com/${'y'.repeat(300)} now`, url });
-  assert.ok(xLength(withLink) <= 280 && withLink.includes('See https://example.com/'), 'links inside the take count as 23');
+});
+
+test('xThread splits at paragraphs, then sentences, then words; every post fits; splitThread reads it back', () => {
+  const para = (n) => `Sentence ${n} has a handful of plain words in it.`;
+  const text = [Array.from({ length: 4 }, (_, i) => para(i)).join(' '), Array.from({ length: 9 }, (_, i) => para(i + 10)).join(' '), 'Short end.'].join('\n\n');
+  const posts = xThread(text);
+  assert.ok(posts.length >= 3, `${posts.length} posts`);
+  for (const p of posts) assert.ok(xLength(p) <= 280, `post of ${xLength(p)}`);
+  assert.equal(posts.join(' ').replace(/\s+/g, ' '), text.replace(/\s+/g, ' '), 'no words lost or reordered');
+  assert.ok(posts.every((p) => /[.…]$/.test(p)), 'long paragraphs break at sentence ends');
+  assert.deepEqual(xThread('Tiny.\n\nAlso tiny.'), ['Tiny.\n\nAlso tiny.'], 'short paragraphs share a post');
+  const oneWord = xThread('x'.repeat(600));
+  assert.ok(oneWord.every((p) => p.length <= 280));
+  assert.deepEqual(splitThread(posts.join(THREAD_BREAK)), posts);
+  assert.deepEqual(splitThread('a\n---\nb\n\n  ---  \n\nc'), ['a', 'b', 'c']);
+});
+
+test('hasLink spots web addresses', () => {
+  assert.equal(hasLink('see https://x.com/a'), true);
+  assert.equal(hasLink('www.example.com'), true);
+  assert.equal(hasLink('no links, 1.5% and e.g. this'), false);
 });
 
 test('a heading taken from the first line is not repeated in X or LinkedIn text', () => {
   const body = 'Astro keeps shipping. The model is just files.';
-  assert.equal(xText({ title: 'Astro keeps shipping', body, url: 'https://k.com/n/' }), 'Astro keeps shipping\n\nThe model is just files.\n\nhttps://k.com/n/');
+  assert.equal(xText({ title: 'Astro keeps shipping', body }), 'Astro keeps shipping\n\nThe model is just files.');
   assert.equal(linkedinText({ title: 'Astro keeps shipping', body }), 'Astro keeps shipping\n\nThe model is just files.');
   assert.equal(linkedinText({ title: 'Other heading', body }), `Other heading\n\n${body}`);
 });
