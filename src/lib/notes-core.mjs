@@ -1,0 +1,287 @@
+// Notes: the one set of rules for what a note is.
+//
+// Shared by the admin page (bundled by Astro), the publish Function
+// (src/lib/notes-api.mjs), the build (src/content/config.ts + pages) and the
+// deploy gate (scripts/check-site.mjs), so a note the admin accepts is a note
+// the build accepts. Plain ESM, no Node or browser-only APIs, no dependencies.
+//
+// A note on disk:  src/content/notes/<yyyy-mm-dd>-<slug>.md
+// Its pictures:    public/notes/media/<slug>/<card|1..99>.<webp|jpg>  (served at /notes/media/...)
+// Its page:        /notes/<slug>/
+//
+// Front matter is written one `key: <JSON>` per line. YAML reads JSON values
+// as-is, so Astro parses it, and parseMarkdown() below reads it back without
+// a YAML library.
+
+export const SITE = 'https://kashishkapoor.com';
+export const NOTES_DIR = 'src/content/notes';
+export const MEDIA_DIR = 'public/notes/media';
+export const RESERVED_SLUGS = new Set(['kind', 'topic', 'rss', 'topics', 'page', 'media', 'admin', 'index']);
+export const KINDS = ['note', 'link', 'quote', 'image'];
+export const KIND_LABEL = { note: 'Note', link: 'Link', quote: 'Quote', image: 'Image' };
+export const KIND_PLURAL = { note: 'Notes', link: 'Links', quote: 'Quotes', image: 'Images' };
+export const SEED_TOPICS = ['Markets', 'Business', 'Energy', 'Pharma', 'Policy', 'Tech', 'Life'];
+export const MAX_TOPICS = 5;
+export const X_LIMIT = 280;
+export const X_URL_LEN = 23; // X counts every link as 23 characters
+
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,11}$/;
+const FILE_RE = /^(card|[1-9][0-9]?)\.(webp|jpg)$/;
+const NOTE_FILE_RE = /^(\d{4}-\d{2}-\d{2})-([a-z0-9-]+)\.md$/;
+const IST_OFFSET_MIN = 330;
+const FM_ORDER = ['title', 'date', 'topics', 'link', 'quote', 'images', 'syndication', 'origin'];
+export const MAX_IMAGES = 12;
+export const MAX_TOPIC_LEN = 30;
+
+/* ─── Slugs and paths ─── */
+
+export function slugify(text) {
+  const words = String(text ?? '')
+    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim().split(/\s+/).filter(Boolean);
+  let slug = words.slice(0, 12).join('-');
+  while (slug.length > 80 && slug.includes('-')) slug = slug.replace(/-[^-]*$/, '');
+  slug = slug.slice(0, 80).replace(/-+$/, ''); // one long word has no dash to trim at
+  if (slug && !/[a-z]/.test(slug)) slug = `note-${slug}`;
+  if (RESERVED_SLUGS.has(slug)) slug = `${slug}-note`;
+  return slug;
+}
+
+/** Why a slug can't be used, or null when it can. */
+export function slugError(slug) {
+  if (typeof slug !== 'string' || !slug) return 'Web address is empty.';
+  if (slug.length > 80) return 'Web address is longer than 80 characters.';
+  if (!SLUG_RE.test(slug)) return 'Web address can only use a-z, 0-9 and single dashes (max 12 words).';
+  if (!/[a-z]/.test(slug)) return 'Web address needs at least one letter.';
+  if (RESERVED_SLUGS.has(slug)) return `"${slug}" is reserved for the notes pages.`;
+  return null;
+}
+
+export const fileNameError = (name) => (FILE_RE.test(String(name)) ? null : `Bad picture name "${name}".`);
+
+/** yyyy-mm-dd of an ISO date, in India time (where the notes are written). */
+export function ymdIST(iso) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  return new Date(t + IST_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+}
+
+/** ISO string with the +05:30 offset, e.g. 2026-12-08T09:41:00+05:30. */
+export function isoIST(date = new Date()) {
+  const d = new Date(date.getTime() + IST_OFFSET_MIN * 60000);
+  return d.toISOString().slice(0, 19) + '+05:30';
+}
+
+export const notePath = (iso, slug) => `${NOTES_DIR}/${ymdIST(iso)}-${slug}.md`;
+export const mediaPath = (slug, name) => `${MEDIA_DIR}/${slug}/${name}`;
+export const mediaUrl = (slug, name) => `/notes/media/${slug}/${name}`;
+export const noteUrl = (slug) => `${SITE}/notes/${slug}/`;
+
+/** { ymd, slug } from a note file name, or null. */
+export function parseNoteFile(name) {
+  const m = NOTE_FILE_RE.exec(String(name).split('/').pop());
+  return m ? { ymd: m[1], slug: m[2] } : null;
+}
+
+/** Astro entry id/slug ("2026-12-08-foo" or "2026-12-08-foo.md") → "foo". */
+export const urlSlug = (id) => String(id).replace(/\.md$/, '').replace(/^\d{4}-\d{2}-\d{2}-/, '');
+
+export const topicSlug = (t) => slugify(t);
+
+/* ─── Kind ─── */
+
+export function deriveKind(fm) {
+  if (fm?.quote?.text) return 'quote';
+  if (Array.isArray(fm?.images) && fm.images.length) return 'image';
+  if (fm?.link?.url) return 'link';
+  return 'note';
+}
+
+/* ─── Validation ─── */
+
+const isHttp = (u) => { try { return ['http:', 'https:'].includes(new URL(u).protocol); } catch { return false; } };
+const SYND_HOSTS = { linkedin: /(^|\.)linkedin\.com$/, x: /(^|\.)(x|twitter)\.com$/ };
+const posInt = (n) => Number.isInteger(n) && n > 0 && n <= 10000;
+
+/**
+ * Every rule a note must meet. Returns a list of plain-English problems
+ * (empty when the note is fine). `slug` is the note's URL slug.
+ */
+export function validateNote(fm, slug) {
+  const errs = [];
+  const se = slugError(slug);
+  if (se) errs.push(se);
+  if (!fm || typeof fm !== 'object') return [...errs, 'Note has no front matter.'];
+
+  if (typeof fm.title !== 'string' || !fm.title.trim()) errs.push('Heading is empty.');
+  else if (fm.title.length > 200) errs.push('Heading is longer than 200 characters.');
+
+  if (typeof fm.date !== 'string' || Number.isNaN(Date.parse(fm.date))) errs.push('Date is missing or not a date.');
+
+  if (fm.topics !== undefined) {
+    if (!Array.isArray(fm.topics) || fm.topics.some((t) => typeof t !== 'string' || !t.trim() || t.length > MAX_TOPIC_LEN)) errs.push(`Topics must be short words (${MAX_TOPIC_LEN} characters max).`);
+    else if (fm.topics.length > MAX_TOPICS) errs.push(`At most ${MAX_TOPICS} topics.`);
+  }
+
+  const checkImage = (img, label) => {
+    if (typeof img?.src !== 'string') return errs.push(`${label} has no file.`);
+    const prefix = `/notes/media/${slug}/`;
+    if (!img.src.startsWith(prefix) || fileNameError(img.src.slice(prefix.length))) errs.push(`${label} must be uploaded with the note (no outside picture links).`);
+    if (!posInt(img.w) || !posInt(img.h)) errs.push(`${label} is missing its width and height.`);
+  };
+
+  if (fm.link !== undefined) {
+    if (!isHttp(fm.link?.url)) errs.push('Link must start with http:// or https://.');
+    if (fm.link?.image !== undefined) checkImage({ src: fm.link.image, w: fm.link.w, h: fm.link.h }, 'Link picture');
+  }
+  if (fm.quote !== undefined) {
+    if (typeof fm.quote?.text !== 'string' || !fm.quote.text.trim()) errs.push('Quote is empty.');
+    if (fm.quote?.url !== undefined && !isHttp(fm.quote.url)) errs.push('Quote link must start with http:// or https://.');
+  }
+  if (fm.images !== undefined) {
+    if (!Array.isArray(fm.images)) errs.push('Pictures must be a list.');
+    else {
+      if (fm.images.length > MAX_IMAGES) errs.push(`At most ${MAX_IMAGES} pictures.`);
+      fm.images.forEach((img, i) => {
+        checkImage(img, `Picture ${i + 1}`);
+        if (typeof img?.alt !== 'string' || !img.alt.trim()) errs.push(`Picture ${i + 1} needs a short description (for screen readers).`);
+      });
+    }
+  }
+  if (fm.syndication !== undefined) {
+    for (const [k, u] of Object.entries(fm.syndication || {})) {
+      if (!SYND_HOSTS[k]) errs.push(`Unknown cross-post "${k}".`);
+      else if (u && !(isHttp(u) && SYND_HOSTS[k].test(new URL(u).hostname))) errs.push(`${k === 'x' ? 'X' : 'LinkedIn'} link must be a ${k === 'x' ? 'x.com' : 'linkedin.com'} address.`);
+    }
+  }
+  if (fm.origin !== undefined && !isHttp(fm.origin?.url)) errs.push('Original post link must start with http:// or https://.');
+  return errs;
+}
+
+/* ─── Markdown file ─── */
+
+/** Drop empty values so the file only holds what the note has. */
+export function cleanFrontmatter(fm) {
+  const out = {};
+  const keep = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+  for (const [k, v] of Object.entries(fm || {})) {
+    if (!FM_ORDER.includes(k)) continue; // unknown keys never reach the file
+    let val = v;
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      val = Object.fromEntries(Object.entries(val).filter(([, x]) => keep(x)));
+    }
+    if (Array.isArray(val)) val = val.map((x) => (x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([, y]) => keep(y))) : x)).filter(keep);
+    if (keep(val)) out[k] = val;
+  }
+  return out;
+}
+
+/** JSON for an inline <script> (JSON-LD): no character in it can end the tag. */
+export const jsonForScript = (value) =>
+  JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+export function toMarkdown(fm, body) {
+  const clean = cleanFrontmatter(fm);
+  const keys = FM_ORDER.filter((k) => k in clean);
+  const lines = keys.map((k) => `${k}: ${JSON.stringify(clean[k])}`);
+  const text = String(body ?? '').replace(/\r\n?/g, '\n').trim();
+  return `---\n${lines.join('\n')}\n---\n\n${text}\n`;
+}
+
+/** Inverse of toMarkdown(). Plain YAML scalars (unquoted strings, numbers) are read too. */
+export function parseMarkdown(text) {
+  const src = String(text ?? '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(src);
+  if (!m) return { fm: {}, body: src.trim() };
+  const fm = {};
+  for (const line of m[1].split('\n')) {
+    const kv = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    const raw = kv[2].trim();
+    try { fm[kv[1]] = JSON.parse(raw); } catch { fm[kv[1]] = raw.replace(/^'(.*)'$/, '$1'); }
+  }
+  return { fm, body: m[2].replace(/^\n+/, '').replace(/\s+$/, '') };
+}
+
+/* ─── Plain text, for X, LinkedIn, RSS and excerpts ─── */
+
+export function plainText(md) {
+  const lines = String(md ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let list = [];
+  const flush = () => { if (list.length) { out.push(list.join(' · ')); list = []; } };
+  for (let l of lines) {
+    l = l
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+      .replace(/<[^>]+>/g, '')
+      .replace(/(\*\*|__)(.+?)\1/g, '$2')
+      .replace(/(^|[^\w*])[*_](\S(?:.*?\S)?)[*_](?=[^\w*]|$)/g, '$1$2')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^#{1,6}\s+/, '');
+    const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(l);
+    if (item) { list.push(item[1].trim()); continue; }
+    flush();
+    const quote = /^\s*>\s?(.*)$/.exec(l);
+    out.push(quote ? (quote[1].trim() ? `“${quote[1].trim()}”` : '') : l.trim());
+  }
+  flush();
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** First sentence-ish of a note body, for excerpts and suggested headings. */
+export function firstSentence(md, max = 90) {
+  const t = plainText(md).split('\n').find((l) => l.trim()) || '';
+  const s = (/^(.{12,}?[.?!])(\s|$)/.exec(t)?.[1] || t).trim();
+  return clipWords(s.replace(/[.]$/, ''), max);
+}
+
+export function clipWords(s, max) {
+  s = String(s ?? '').trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1).replace(/\s+\S*$/, '').replace(/[\s.,;:!?—-]+$/, '');
+  return `${cut || s.slice(0, max - 1)}…`;
+}
+
+/** Length as X counts it: every http(s) link is 23. */
+export function xLength(text) {
+  return String(text).replace(/https?:\/\/\S+/g, 'x'.repeat(X_URL_LEN)).length;
+}
+
+/** The take, minus its opening when that opening is the heading (auto-suggested headings). */
+function takeAfterTitle(title, take) {
+  const norm = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = norm(title);
+  if (!t) return take;
+  const first = /^(.+?[.?!:])(\s+|$)([\s\S]*)$/.exec(take) || [null, take, '', ''];
+  if (norm(first[1]) === t) return first[3].trim();
+  return take;
+}
+
+/**
+ * The X version: title + take + link when it fits in 280, otherwise the title
+ * alone (cut at a word with "…" if even that is too long), then the link.
+ */
+export function xText({ title, body, url }) {
+  const t = String(title ?? '').trim();
+  const take = takeAfterTitle(t, plainText(body));
+  const tail = url ? `\n\n${url}` : '';
+  const budget = X_LIMIT - xLength(tail);
+  const full = take ? `${t}\n\n${take}` : t;
+  if (xLength(full) <= budget) return full + tail;
+  if (xLength(t) <= budget) return t + tail;
+  return clipWords(t, budget) + tail;
+}
+
+/** The LinkedIn version: heading, the take as plain text, then the note link. */
+export function linkedinText({ title, body, url, quote }) {
+  const parts = [String(title ?? '').trim()];
+  if (quote?.text) parts.push(`“${quote.text.trim()}”${quote.by ? `\n— ${quote.by.trim()}` : ''}`);
+  const take = takeAfterTitle(parts[0], plainText(body));
+  if (take) parts.push(take);
+  if (url) parts.push(`My notes: ${url}`);
+  return parts.filter(Boolean).join('\n\n');
+}

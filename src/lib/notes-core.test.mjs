@@ -1,0 +1,158 @@
+// node --test: the rules every note must meet (shared by admin, publish and check-site).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
+  deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
+  xText, xLength, linkedinText, cleanFrontmatter, jsonForScript,
+} from './notes-core.mjs';
+
+const good = (over = {}) => ({ title: 'Quick commerce is a real estate story', date: '2026-12-08T09:41:00+05:30', ...over });
+
+test('slugify makes readable, safe web addresses', () => {
+  for (const [input, want] of [
+    ['Quick commerce is quietly becoming a real estate business', 'quick-commerce-is-quietly-becoming-a-real-estate-business'],
+    ['F&O losses: a product problem?', 'f-and-o-losses-a-product-problem'],
+    ['Café crème', 'cafe-creme'],
+    ['2026', 'note-2026'],
+    ['Topic', 'topic-note'],
+    ['one two three four five six seven eight nine ten eleven twelve thirteen', 'one-two-three-four-five-six-seven-eight-nine-ten-eleven-twelve'],
+    ['   ', ''],
+  ]) assert.equal(slugify(input), want, input);
+});
+
+test('slugError refuses addresses that clash with the notes pages', () => {
+  assert.equal(slugError('quick-commerce'), null);
+  for (const bad of ['', '2', '2026', 'kind', 'topic', 'rss', 'Bad', 'a--b', '-a', 'a_b', 'x'.repeat(81)]) {
+    assert.ok(slugError(bad), `expected "${bad}" to be refused`);
+  }
+});
+
+test('picture names are limited to card and numbered files', () => {
+  for (const ok of ['card.webp', 'card.jpg', '1.webp', '12.jpg']) assert.equal(fileNameError(ok), null, ok);
+  for (const bad of ['0.webp', '100.webp', 'card.png', '../x.webp', 'a.webp', '1.webp.js']) assert.ok(fileNameError(bad), bad);
+});
+
+test('dates and paths use India time', () => {
+  assert.equal(ymdIST('2026-12-08T23:30:00Z'), '2026-12-09');
+  assert.equal(ymdIST('2026-12-08T09:41:00+05:30'), '2026-12-08');
+  assert.equal(ymdIST('nope'), null);
+  assert.equal(notePath('2026-12-08T09:41:00+05:30', 'abc'), 'src/content/notes/2026-12-08-abc.md');
+  assert.deepEqual(parseNoteFile('src/content/notes/2026-12-08-abc-def.md'), { ymd: '2026-12-08', slug: 'abc-def' });
+  assert.equal(parseNoteFile('README.md'), null);
+  assert.equal(urlSlug('2026-12-08-abc-def'), 'abc-def');
+});
+
+test('kind is derived: quote > image > link > note', () => {
+  const img = [{ src: '/notes/media/a/1.webp', w: 1, h: 1, alt: 'x' }];
+  assert.equal(deriveKind({}), 'note');
+  assert.equal(deriveKind({ link: { url: 'https://a.com' } }), 'link');
+  assert.equal(deriveKind({ link: { url: 'https://a.com' }, images: img }), 'image');
+  assert.equal(deriveKind({ link: { url: 'https://a.com' }, images: img, quote: { text: 'q' } }), 'quote');
+  assert.equal(deriveKind({ quote: { text: '' } }), 'note');
+});
+
+test('validateNote accepts a full note and names every problem', () => {
+  const slug = 'quick-commerce';
+  assert.deepEqual(validateNote(good({
+    topics: ['Business'],
+    link: { url: 'https://www.livemint.com/x', title: 'T', site: 'Mint', image: '/notes/media/quick-commerce/card.webp', w: 640, h: 336 },
+    quote: { text: 'Words.', by: 'Someone' },
+    images: [{ src: '/notes/media/quick-commerce/1.webp', w: 1600, h: 900, alt: 'A chart' }],
+    syndication: { linkedin: 'https://www.linkedin.com/posts/abc', x: 'https://x.com/k/status/1' },
+  }), slug), []);
+
+  const cases = [
+    [{ title: '' }, /Heading is empty/],
+    [{ title: 'x'.repeat(201) }, /longer than 200/],
+    [{ date: 'yesterday' }, /Date/],
+    [{ topics: ['a', 'b', 'c', 'd', 'e', 'f'] }, /At most 5 topics/],
+    [{ link: { url: 'javascript:alert(1)' } }, /Link must start/],
+    [{ link: { url: 'https://a.com', image: 'https://evil.com/x.jpg', w: 1, h: 1 } }, /no outside picture links/],
+    [{ link: { url: 'https://a.com', image: '/notes/media/other-note/card.webp', w: 1, h: 1 } }, /no outside picture links/],
+    [{ images: [{ src: '/notes/media/quick-commerce/1.webp', alt: 'x' }] }, /width and height/],
+    [{ images: [{ src: '/notes/media/quick-commerce/1.webp', w: 10, h: 10 }] }, /short description/],
+    [{ quote: { text: ' ' } }, /Quote is empty/],
+    [{ syndication: { linkedin: 'https://evil.com/p' } }, /linkedin\.com address/],
+    [{ syndication: { x: 'https://twitter.com.evil.io/p' } }, /x\.com address/],
+    [{ origin: { url: 'ftp://x' } }, /Original post link/],
+  ];
+  for (const [over, re] of cases) {
+    const errs = validateNote(good(over), slug);
+    assert.ok(errs.some((e) => re.test(e)), `${JSON.stringify(over)} → ${JSON.stringify(errs)}`);
+  }
+  assert.ok(validateNote(good(), 'kind').length, 'reserved slug refused');
+  assert.ok(validateNote(null, slug).length);
+});
+
+test('markdown round-trips through toMarkdown/parseMarkdown', () => {
+  const fm = good({ topics: ['Markets', 'Policy'], link: { url: 'https://a.com/?q="x"', title: 'He said: "no"', site: '' }, syndication: {} });
+  const body = 'First line.\n\n> a quote\n\n- one\n- two';
+  const md = toMarkdown(fm, body);
+  assert.match(md, /^---\ntitle: "Quick commerce/);
+  assert.doesNotMatch(md, /syndication/, 'empty objects dropped');
+  assert.doesNotMatch(md, /"site"/, 'empty strings dropped');
+  const back = parseMarkdown(md);
+  assert.deepEqual(back.fm, { title: fm.title, date: fm.date, topics: fm.topics, link: { url: fm.link.url, title: fm.link.title } });
+  assert.equal(back.body, body);
+  assert.deepEqual(parseMarkdown('---\ntitle: Plain words\ncount: 3\n---\nbody').fm, { title: 'Plain words', count: 3 });
+  assert.deepEqual(parseMarkdown('no front matter'), { fm: {}, body: 'no front matter' });
+});
+
+test('plainText strips markdown for X, LinkedIn and RSS', () => {
+  assert.equal(
+    plainText('## Head\n\nRead **this** and _that_ at [Mint](https://mint.com).\n\n- one\n- two\n\n> quoted'),
+    'Head\n\nRead this and that at Mint.\n\none · two\n\n“quoted”',
+  );
+  assert.equal(firstSentence('The moat is real estate. More words here.'), 'The moat is real estate');
+});
+
+test('xText fits 280 with links counted as 23', () => {
+  const url = 'https://kashishkapoor.com/notes/show-me-the-incentive/';
+  const short = xText({ title: 'Show me the incentive', body: 'Came back to this.', url });
+  assert.equal(short, `Show me the incentive\n\nCame back to this.\n\n${url}`);
+
+  const long = xText({ title: 'A heading', body: 'word '.repeat(80), url });
+  assert.equal(long, `A heading\n\n${url}`, 'take dropped when it does not fit');
+
+  const huge = xText({ title: 'word '.repeat(80), body: '', url });
+  assert.ok(xLength(huge) <= 280, `length ${xLength(huge)}`);
+  assert.match(huge, /…\n\nhttps:/);
+
+  assert.equal(xLength(`a https://example.com/${'x'.repeat(200)}`), 2 + 23);
+  const withLink = xText({ title: 'T', body: `See https://example.com/${'y'.repeat(300)} now`, url });
+  assert.ok(xLength(withLink) <= 280 && withLink.includes('See https://example.com/'), 'links inside the take count as 23');
+});
+
+test('a heading taken from the first line is not repeated in X or LinkedIn text', () => {
+  const body = 'Astro keeps shipping. The model is just files.';
+  assert.equal(xText({ title: 'Astro keeps shipping', body, url: 'https://k.com/n/' }), 'Astro keeps shipping\n\nThe model is just files.\n\nhttps://k.com/n/');
+  assert.equal(linkedinText({ title: 'Astro keeps shipping', body }), 'Astro keeps shipping\n\nThe model is just files.');
+  assert.equal(linkedinText({ title: 'Other heading', body }), `Other heading\n\n${body}`);
+});
+
+test('linkedinText puts heading, quote, take and link in order', () => {
+  assert.equal(
+    linkedinText({ title: 'Show me the incentive', quote: { text: 'Show me the incentive.', by: 'Charlie Munger' }, body: 'My **take**.', url: 'https://k.com/notes/a/' }),
+    'Show me the incentive\n\n“Show me the incentive.”\n— Charlie Munger\n\nMy take.\n\nMy notes: https://k.com/notes/a/',
+  );
+});
+
+test('slugify ends on one very long word, and stays a valid address', () => {
+  const s = slugify('a'.repeat(90));
+  assert.equal(s.length, 80);
+  assert.equal(slugError(s), null);
+  assert.equal(slugError(slugify(`word ${'b'.repeat(120)} more`)), null);
+});
+
+test('unknown front-matter keys never reach the file', () => {
+  assert.deepEqual(Object.keys(cleanFrontmatter({ title: 'T', 'x\ny': 1, draft: true })), ['title']);
+  assert.doesNotMatch(toMarkdown({ title: 'T', date: '2026-12-08', 'evil\nkey': 'v' }, 'b'), /evil/);
+});
+
+test('jsonForScript cannot end a script tag and still parses to the same value', () => {
+  const v = { headline: 'a</script><img src=x>&\u2028' };
+  const out = jsonForScript(v);
+  assert.doesNotMatch(out, /[<>&\u2028]/);
+  assert.deepEqual(JSON.parse(out), v);
+});
