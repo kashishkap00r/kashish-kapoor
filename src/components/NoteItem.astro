@@ -1,0 +1,44 @@
+---
+// One note, shown in full: in the /notes stream and on its own page.
+import type { Note } from '../lib/notes';
+import { noteDay, noteYear, hostOf } from '../lib/notes';
+
+interface Props { note: Note; full?: boolean }
+const { note, full = false } = Astro.props;
+const d = note.entry.data;
+const { Content } = await note.entry.render();
+const site = d.link ? (d.link.site || hostOf(d.link.url)) : '';
+---
+<article class={full ? 'nt nt-full' : 'nt'}>
+  {!full && <div class="when"><time datetime={d.date}><b>{noteDay(note.date)}</b> {noteYear(note.date)}</time></div>}
+  <div class="nt-body">
+    {!full && <span class="kind">{note.kindLabel}</span>}
+    {!full && <h2><a href={note.url}>{note.title}</a></h2>}
+    {d.quote && (
+      <blockquote class="nq">
+        <p>{d.quote.text}</p>
+        {d.quote.by && <cite>{d.quote.url ? <a href={d.quote.url} rel="noopener">{d.quote.by}</a> : d.quote.by}</cite>}
+      </blockquote>
+    )}
+    {d.images?.map((img) => (
+      <figure class="nfig">
+        <img src={img.src} alt={img.alt ?? ''} width={img.w} height={img.h} loading="lazy" decoding="async" />
+        {img.caption && <figcaption>{img.caption}</figcaption>}
+      </figure>
+    ))}
+    <div class="take"><Content /></div>
+    {d.link && (
+      <a class={d.link.image ? 'src' : 'src noimg'} href={d.link.url} rel="noopener">
+        <div><span class="dom">{site} ↗</span><span class="tt">{d.link.title || d.link.url}</span></div>
+        {d.link.image && <img src={d.link.image} alt="" width={d.link.w} height={d.link.h} loading="lazy" decoding="async" />}
+      </a>
+    )}
+    {!full && (
+      <div class="meta">
+        {note.topics.map((t) => <a href={`/notes/topic/${t.slug}/`}>{t.name}</a>)}
+        {d.origin && <a href={d.origin.url} rel="noopener">First posted on {d.origin.site === 'linkedin' ? 'LinkedIn' : hostOf(d.origin.url)} ↗</a>}
+        <a href={note.url}>Permalink</a>
+      </div>
+    )}
+  </div>
+</article>

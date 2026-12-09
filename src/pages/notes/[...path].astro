@@ -1,0 +1,24 @@
+---
+// All notes lists come from one page so they can't drift apart:
+//   /notes/  /notes/<n>/  /notes/kind/<kind>/[<n>/]  /notes/topic/<topic>/[<n>/]
+import NotesList from '../../components/NotesList.astro';
+import { getNotes, topicCounts, KINDS, PAGE_SIZE } from '../../lib/notes';
+
+export async function getStaticPaths() {
+  const all = await getNotes();
+  const lists: { base: string; seg: string; notes: typeof all; kind?: string; topic?: { name: string; slug: string } }[] = [
+    { base: '/notes/', seg: '', notes: all },
+    ...KINDS.map((kind: string) => ({ base: `/notes/kind/${kind}/`, seg: `kind/${kind}`, notes: all.filter((n) => n.kind === kind), kind }))
+      .filter((l) => l.notes.length),
+    ...topicCounts(all).map((t) => ({ base: `/notes/topic/${t.slug}/`, seg: `topic/${t.slug}`, notes: all.filter((n) => n.topics.some((x) => x.slug === t.slug)), topic: { name: t.name, slug: t.slug } })),
+  ];
+  return lists.flatMap((l) => {
+    const pages = Math.max(1, Math.ceil(l.notes.length / PAGE_SIZE));
+    return Array.from({ length: pages }, (_, i) => ({
+      params: { path: [l.seg, i ? String(i + 1) : ''].filter(Boolean).join('/') || undefined },
+      props: { notes: l.notes.slice(i * PAGE_SIZE, (i + 1) * PAGE_SIZE), page: i + 1, pages, base: l.base, kind: l.kind, topic: l.topic },
+    }));
+  });
+}
+---
+<NotesList {...Astro.props} />

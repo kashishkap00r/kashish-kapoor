@@ -1,0 +1,79 @@
+---
+// One note's own page: /notes/<slug>/
+import Base from '../../layouts/Base.astro';
+import Ticker from '../../components/Ticker.astro';
+import NoteItem from '../../components/NoteItem.astro';
+import { getNotes, noteFull, noteDay, hostOf, type Note } from '../../lib/notes';
+import { SITE, jsonForScript } from '../../lib/notes-core.mjs';
+
+export async function getStaticPaths() {
+  const all = await getNotes();
+  return all.map((note, i) => ({
+    params: { slug: note.slug },
+    props: { note, newer: all[i - 1] ?? null, older: all[i + 1] ?? null },
+  }));
+}
+interface Props { note: Note; newer: Note | null; older: Note | null }
+const { note, newer, older } = Astro.props;
+const d = note.entry.data;
+const words = (note.entry.body + ' ' + (d.quote?.text ?? '')).split(/\s+/).filter(Boolean).length;
+const synd = Object.entries(d.syndication ?? {}).filter(([, u]) => u) as [string, string][];
+const ogImage = d.images?.[0]?.src ?? d.link?.image;
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SocialMediaPosting',
+  headline: note.title,
+  datePublished: d.date,
+  url: `${SITE}${note.url}`,
+  author: { '@type': 'Person', name: 'Kashish Kapoor', url: SITE },
+  ...(d.link ? { sharedContent: { '@type': 'WebPage', url: d.link.url, ...(d.link.title ? { headline: d.link.title } : {}) } } : {}),
+  ...(synd.length ? { sameAs: synd.map(([, u]) => u) } : {}),
+};
+---
+<Base title={note.title} description={note.excerpt || note.title}>
+  <link slot="head" rel="canonical" href={`${SITE}${note.url}`} />
+  <link slot="head" rel="alternate" type="application/rss+xml" title="Kashish Kapoor · Notes" href="/notes/rss.xml" />
+  <meta slot="head" property="og:type" content="article" />
+  <meta slot="head" property="og:url" content={`${SITE}${note.url}`} />
+  {ogImage && <meta slot="head" property="og:image" content={`${SITE}${ogImage}`} />}
+  <script slot="head" type="application/ld+json" set:html={jsonForScript(jsonLd)} />
+  <Ticker slot="ticker" items={[
+    { label: 'Note', value: note.kindLabel },
+    ...(note.topics[0] ? [{ label: 'Topic', value: note.topics[0].name }] : []),
+    { label: 'Posted', value: noteFull(note.date) },
+    { label: 'Read', value: `${Math.max(1, Math.round(words / 230))} min` },
+  ]} />
+  <div class="wrap ink">
+    <div class="grid">
+      <header class="cell top np-head span-12">
+        <div class="k"><b>●</b>&nbsp; <a href="/notes/">Notes</a> &nbsp;/&nbsp; <a href={`/notes/kind/${note.kind}/`}>{note.kindLabel}</a> · <time datetime={d.date}>{noteFull(note.date)}</time></div>
+        <h1>{note.title}</h1>
+      </header>
+      <div class="cell np-body span-8"><NoteItem note={note} full /></div>
+      <aside class="cell panel n-side span-4">
+        <div class="n-sticky">
+          {note.topics.length > 0 && (
+            <div class="blk"><span class="k">Filed under</span>
+              <div class="n-chips">{note.topics.map((t) => <a href={`/notes/topic/${t.slug}/`}>{t.name}</a>)}</div>
+            </div>
+          )}
+          {(synd.length > 0 || d.origin) && (
+            <div class="blk"><span class="k">{d.origin ? 'First posted on' : 'Also posted on'}</span>
+              <div class="n-list">
+                {d.origin && <a href={d.origin.url} rel="noopener">{d.origin.site === 'linkedin' ? 'LinkedIn' : hostOf(d.origin.url)} <span>{noteDay(note.date)} ↗</span></a>}
+                {synd.map(([k, u]) => <a href={u} rel="noopener">{k === 'x' ? 'X' : 'LinkedIn'} <span>↗</span></a>)}
+              </div>
+            </div>
+          )}
+          <div class="blk"><span class="k">Get notes</span>
+            <div class="n-list"><a href="/notes/rss.xml">RSS feed <span>/notes/rss.xml</span></a><a href="/notes/">All notes <span>→</span></a></div>
+          </div>
+        </div>
+      </aside>
+      <nav class="np-nav span-12" aria-label="More notes">
+        {newer ? <a href={newer.url} rel="prev"><span class="k">← Newer</span><h4>{newer.title}</h4></a> : <span />}
+        {older ? <a href={older.url} rel="next"><span class="k">Older →</span><h4>{older.title}</h4></a> : <span />}
+      </nav>
+    </div>
+  </div>
+</Base>

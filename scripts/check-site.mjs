@@ -11,10 +11,14 @@
 //   4. _redirects carries the expected 301s.
 //   5. Curated picks render on / and /work/.
 //   6. Pages are never hidden until JavaScript runs.
+//   7. Notes (2026-12-08): every note meets the shared rules in
+//      src/lib/notes-core.mjs, has its page, and is in both RSS feeds;
+//      /admin/ is noindex and blocked in robots.txt.
 
 import { readFile, readdir, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
+import { parseMarkdown, parseNoteFile, validateNote } from '../src/lib/notes-core.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
@@ -96,10 +100,31 @@ async function main() {
   if (await exists(join(DIST, 'writings', 'index.html'))) {
     fail('dist/writings/index.html exists; /writings/ must be served only by the 301 in _redirects (remove src/pages/writings/index.astro)');
   }
+  // 7: notes.
+  const notesDir = join(ROOT, 'src/content/notes');
+  const notes = [];
+  for (const f of (await exists(notesDir)) ? (await readdir(notesDir)).filter((f) => f.endsWith('.md')) : []) {
+    const file = parseNoteFile(f);
+    if (!file) { fail(`src/content/notes/${f}: name must be <yyyy-mm-dd>-<slug>.md`); continue; }
+    const { fm } = parseMarkdown(await readFile(join(notesDir, f), 'utf8'));
+    for (const e of validateNote(fm, file.slug)) fail(`src/content/notes/${f}: ${e}`);
+    notes.push(file.slug);
+    if (!(await exists(join(DIST, 'notes', file.slug, 'index.html')))) fail(`missing note page /notes/${file.slug}/`);
+  }
+  const notesRss = join(DIST, 'notes', 'rss.xml');
+  if (await exists(notesRss)) {
+    const items = ((await readFile(notesRss, 'utf8')).match(/<item>/g) || []).length;
+    if (items !== Math.min(notes.length, 50)) fail(`notes/rss.xml has ${items} items, expected ${Math.min(notes.length, 50)}`);
+  } else fail('notes/rss.xml missing');
+  const robots = (await exists(join(DIST, 'robots.txt'))) ? await readFile(join(DIST, 'robots.txt'), 'utf8') : '';
+  if (!/^Disallow:\s*\/admin\/\s*$/m.test(robots)) fail('robots.txt must contain "Disallow: /admin/"');
+  const admin = texts.get(join(DIST, 'admin', 'index.html'));
+  if (admin !== undefined && !/<meta name="robots" content="noindex/.test(admin)) fail('admin/index.html must be noindex');
+
   const rssPath = join(DIST, 'rss.xml');
   if (await exists(rssPath)) {
     const items = ((await readFile(rssPath, 'utf8')).match(/<item>/g) || []).length;
-    if (items !== mds.length) fail(`rss.xml has ${items} items, expected ${mds.length}`);
+    if (items !== mds.length + notes.length) fail(`rss.xml has ${items} items, expected ${mds.length} posts + ${notes.length} notes`);
   } else fail('rss.xml missing');
 
   // 4: redirects.
@@ -128,7 +153,7 @@ async function main() {
     console.error(`check-site: ${errors.length} problem(s)\n  - ${errors.join('\n  - ')}`);
     process.exit(1);
   }
-  console.log(`check-site: OK (${texts.size} HTML/CSS files, ${mds.length} posts, ${(curation.home || []).length + (curation.bestOf || []).length} picks)`);
+  console.log(`check-site: OK (${texts.size} HTML/CSS files, ${mds.length} posts, ${notes.length} notes, ${(curation.home || []).length + (curation.bestOf || []).length} picks)`);
 }
 
 main().catch((err) => {

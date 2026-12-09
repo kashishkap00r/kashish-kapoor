@@ -1,0 +1,97 @@
+---
+// Every notes list: /notes/, /notes/2/, /notes/kind/<kind>/, /notes/topic/<topic>/ (+ pages).
+import Base from '../layouts/Base.astro';
+import Ticker from './Ticker.astro';
+import NoteItem from './NoteItem.astro';
+import type { Note } from '../lib/notes';
+import { getNotes, topicCounts, kindCounts, KINDS, KIND_PLURAL, noteDay } from '../lib/notes';
+
+interface Props {
+  notes: Note[];        // this page's notes
+  page: number;
+  pages: number;
+  base: string;         // list root, e.g. /notes/ or /notes/kind/link/
+  kind?: string;
+  topic?: { name: string; slug: string };
+}
+const { notes, page, pages, base, kind, topic } = Astro.props;
+const all = await getNotes();
+const kinds = kindCounts(all);
+const topics = topicCounts(all);
+const fromLinkedIn = all.filter((n) => n.entry.data.origin?.site === 'linkedin').length;
+const pageUrl = (p: number) => (p <= 1 ? base : `${base}${p}/`);
+const heading = topic ? topic.name : kind ? KIND_PLURAL[kind] : null;
+const title = heading ? `${heading} · Notes` : 'Notes';
+const description = topic
+  ? `Kashish Kapoor's notes on ${topic.name.toLowerCase()}: links, quotes and short takes.`
+  : 'Short notes on business, markets and whatever else Kashish Kapoor is reading: links, quotes, images and quick takes.';
+---
+<Base title={page > 1 ? `${title} (page ${page})` : title} description={description}>
+  <link slot="head" rel="alternate" type="application/rss+xml" title="Kashish Kapoor · Notes" href="/notes/rss.xml" />
+  {page > 1 && <meta slot="head" name="robots" content="noindex, follow" />}
+  <Ticker slot="ticker" items={[
+    { label: 'Notes', value: all.length },
+    { label: 'Latest', value: all[0] ? noteDay(all[0].date) : '—' },
+    { label: 'Topics', value: topics.length },
+    ...(fromLinkedIn ? [{ label: 'From LinkedIn', value: fromLinkedIn }] : []),
+    { label: 'RSS', value: 'on' },
+    { label: 'Cookies', value: 0 },
+  ]} />
+  <div class="wrap ink">
+    <div class="grid">
+      <header class="cell top n-head span-8">
+        <div class="k"><b>●</b>&nbsp; {heading ? <><a class="link" href="/notes/">Notes</a> &nbsp;/&nbsp; {heading}</> : 'Notes'}</div>
+        {heading
+          ? <h1>{heading}</h1>
+          : <h1>Things I read, <em>and what I think of them.</em></h1>}
+        <p>Links, quotes, images and half-formed takes on business, markets and whatever else I'm reading. Written here first, then shared on LinkedIn and X.</p>
+      </header>
+      <div class="cell top panel n-filter span-4">
+        <span class="k">Show</span>
+        <nav aria-label="Note kinds">
+          <a href="/notes/" aria-current={!kind && !topic ? 'page' : undefined}>Everything <span>{all.length}</span></a>
+          {KINDS.filter((k) => kinds[k]).map((k) => (
+            <a href={`/notes/kind/${k}/`} aria-current={kind === k ? 'page' : undefined}>{KIND_PLURAL[k]} <span>{kinds[k]}</span></a>
+          ))}
+        </nav>
+      </div>
+
+      <section class="cell n-stream span-8" aria-label="Notes">
+        {notes.length
+          ? notes.map((n) => <NoteItem note={n} />)
+          : <p class="n-empty">No notes here yet. The first ones are on their way.</p>}
+        {pages > 1 && (
+          <nav class="n-pager" aria-label="Pages">
+            {page > 1 ? <a href={pageUrl(page - 1)} rel="prev">← Newer</a> : <span />}
+            <span>Page {page} of {pages}</span>
+            {page < pages ? <a href={pageUrl(page + 1)} rel="next">Older →</a> : <span />}
+          </nav>
+        )}
+      </section>
+      <aside class="cell panel n-side span-4">
+        <div class="n-sticky">
+          {topics.length > 0 && (
+            <div class="blk">
+              <span class="k">Topics</span>
+              <div class="n-chips">
+                {topics.map((t) => <a href={`/notes/topic/${t.slug}/`} aria-current={topic?.slug === t.slug ? 'page' : undefined}>{t.name}<span>{t.count}</span></a>)}
+              </div>
+            </div>
+          )}
+          <div class="blk">
+            <span class="k">Follow along</span>
+            <div class="n-list">
+              <a href="/notes/rss.xml">RSS feed <span>/notes/rss.xml</span></a>
+              <a href="https://www.linkedin.com/in/kashishkap00r" rel="noopener">LinkedIn <span>↗</span></a>
+              <a href="https://x.com/kashishkap00r" rel="noopener">X <span>↗</span></a>
+            </div>
+          </div>
+          <div class="blk">
+            <span class="k">Why notes</span>
+            <p>LinkedIn posts vanish in a week. These stay put, each with its own link{fromLinkedIn ? ', and my older LinkedIn posts are in here too' : ''}.</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</Base>

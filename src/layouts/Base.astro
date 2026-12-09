@@ -28,6 +28,7 @@ const fonts = ['/fonts/fraunces/fraunces-normal-latin.woff2', '/fonts/nunito-san
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="alternate" type="application/rss+xml" title="Kashish Kapoor" href="/rss.xml" />
   {fonts.map((href) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />)}
+  <slot name="head" />
 
   {/* Theme before first paint: saved choice, otherwise light (the default). */}
   <script is:inline>

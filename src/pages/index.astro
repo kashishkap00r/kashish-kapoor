@@ -2,6 +2,9 @@
 import Base from '../layouts/Base.astro';
 import Ticker from '../components/Ticker.astro';
 import { homePicks, coverFor, fmtMonthYear } from '../lib/data';
+import { getNotes, noteFull } from '../lib/notes';
+
+const latestNotes = (await getNotes()).slice(0, 3);
 
 const ticker = [
   { label: 'From', value: 'Ambala' },
@@ -83,7 +86,7 @@ const path = [
         <div class="items">
           <div><span class="k">Film + talk</span><h4>Interviews and docs</h4><p>Expert interviews, podcasts, Varsity videos, and two documentaries: Asian Paints and India's energy sector.</p></div>
           <div><span class="k">Investing</span><h4>For Rainmatter</h4><p>Helping Zerodha's investment arm think through bets, especially in climate.</p></div>
-          <div><span class="k">Think out loud</span><h4>On LinkedIn</h4><p>Short notes on whatever I'm into. Some grow into full research pieces.</p></div>
+          <a href="/notes/"><span class="k">Think out loud</span><h4>In my notes</h4><p>Short notes on whatever I'm reading. Some grow into full research pieces.</p></a>
         </div>
       </section>
       <section class="cell panel tp span-4">
@@ -93,6 +96,23 @@ const path = [
         </div>
         <p class="why">Usually all in the same week. <span>Sometimes the same day.</span></p>
       </section>
+
+      {latestNotes.length > 0 && (
+        <>
+          <div class="cell sec-k span-12">
+            <h2>Latest notes</h2><a class="link" href="/notes/">All notes →</a>
+          </div>
+          <section class="cell hn span-12" aria-label="Latest notes">
+            {latestNotes.map((n) => (
+              <a href={n.url}>
+                <span class="k">{n.kindLabel} · {noteFull(n.date)}</span>
+                <b>{n.title}</b>
+                {n.excerpt && <p>{n.excerpt}</p>}
+              </a>
+            ))}
+          </section>
+        </>
+      )}
 
       <div class="cell sec-k span-12">
         <h2><span class="n">02</span>Scoreboard</h2><span class="k">Off the clock</span>
@@ -187,6 +207,15 @@ const path = [
   .items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 26px; }
   .items h4 { font-family: var(--font-serif); font-weight: 500; font-size: 20px; margin: 6px 0; }
   .items p { font-size: 15px; color: var(--text-2); line-height: 1.55; }
+  .items a:hover h4 { color: var(--accent); }
+
+  /* Latest notes */
+  .hn { display: grid; grid-template-columns: repeat(3, 1fr); padding: 0; }
+  .hn a { padding: 26px 26px 28px; border-right: 1px solid var(--rule); }
+  .hn a:last-child { border-right: 0; }
+  .hn b { display: block; font-family: var(--font-serif); font-weight: 500; font-size: 20px; line-height: 1.3; margin-top: 12px; }
+  .hn a:hover b { color: var(--accent); }
+  .hn p { font-size: 14.5px; color: var(--text-2); margin-top: 8px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
   /* Topics */
   .cloud { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
@@ -244,6 +273,9 @@ const path = [
     .fav h3 { align-self: start; }
     .items { grid-template-columns: 1fr; gap: 18px; }
     .sec-k { padding: 16px 0; }
+    .hn { grid-template-columns: 1fr; }
+    .hn a { border-right: 0; border-bottom: 1px solid var(--rule); padding: 20px 0; }
+    .hn a:last-child { border-bottom: 0; }
     .score { grid-template-columns: 1fr 1fr; }
     .sc { border-bottom: 1px solid var(--rule); padding: 22px 14px 20px 0; }
     .sc big { font-size: 42px; }
