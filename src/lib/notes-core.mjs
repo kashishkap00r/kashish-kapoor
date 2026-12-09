@@ -232,6 +232,34 @@ export function plainText(md) {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** The note's own words: plain text without pictures (their descriptions aren't the take). */
+export const proseText = (md) => plainText(String(md ?? '').replace(/!\[[^\]]*\]\([^)]*\)/g, ''));
+
+export const LONG_NOTE_WORDS = 400; // longer notes show a teaser in the /notes stream
+export const TEASER_WORDS = 60;
+const countWords = (s) => s.split(/\s+/).filter(Boolean).length;
+
+/**
+ * Opening paragraphs of a long note for the /notes stream, about TEASER_WORDS
+ * long; null when the note is short enough to show whole.
+ */
+export function teaser(md) {
+  const text = proseText(md);
+  if (countWords(text) <= LONG_NOTE_WORDS) return null;
+  const out = [];
+  let n = 0;
+  for (const p of text.split(/\n\s*\n/).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean)) {
+    const w = countWords(p);
+    if (n + w <= TEASER_WORDS) { out.push(p); n += w; continue; }
+    if (n < TEASER_WORDS / 2) out.push(`${p.split(' ').slice(0, TEASER_WORDS - n).join(' ').replace(/[\s.,;:!?—-]+$/, '')}…`);
+    break;
+  }
+  return out;
+}
+
+/** Reading time in minutes, at 230 words a minute. */
+export const readMinutes = (words) => Math.max(1, Math.round(words / 230));
+
 /** First sentence-ish of a note body, for excerpts and suggested headings. */
 export function firstSentence(md, max = 90) {
   const t = plainText(md).split('\n').find((l) => l.trim()) || '';

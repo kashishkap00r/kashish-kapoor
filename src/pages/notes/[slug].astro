@@ -16,7 +16,6 @@ export async function getStaticPaths() {
 interface Props { note: Note; newer: Note | null; older: Note | null }
 const { note, newer, older } = Astro.props;
 const d = note.entry.data;
-const words = (note.entry.body + ' ' + (d.quote?.text ?? '')).split(/\s+/).filter(Boolean).length;
 const synd = Object.entries(d.syndication ?? {}).filter(([, u]) => u) as [string, string][];
 const ogImage = d.images?.[0]?.src ?? d.link?.image;
 const jsonLd = {
@@ -41,7 +40,7 @@ const jsonLd = {
     { label: 'Note', value: note.kindLabel },
     ...(note.topics[0] ? [{ label: 'Topic', value: note.topics[0].name }] : []),
     { label: 'Posted', value: noteFull(note.date) },
-    { label: 'Read', value: `${Math.max(1, Math.round(words / 230))} min` },
+    { label: 'Read', value: `${note.readMin} min` },
   ]} />
   <div class="wrap ink">
     <div class="grid">

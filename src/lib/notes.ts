@@ -2,7 +2,7 @@
 // note fails the build with a plain message) and derives what pages need.
 import { getCollection, type CollectionEntry } from 'astro:content';
 import {
-  validateNote, deriveKind, urlSlug, topicSlug, plainText, clipWords,
+  validateNote, deriveKind, urlSlug, topicSlug, proseText, clipWords, teaser, readMinutes,
   KIND_LABEL, KIND_PLURAL, KINDS, SEED_TOPICS,
 } from './notes-core.mjs';
 
@@ -17,6 +17,9 @@ export interface Note {
   kindLabel: string;
   topics: { name: string; slug: string }[];
   excerpt: string;
+  /** Opening paragraphs for the stream when the note is long, else null (shown whole). */
+  teaser: string[] | null;
+  readMin: number;
 }
 
 export const PAGE_SIZE = 12;
@@ -44,7 +47,9 @@ export async function getNotes(): Promise<Note[]> {
       kind,
       kindLabel: KIND_LABEL[kind],
       topics: (entry.data.topics ?? []).map((name) => ({ name, slug: topicSlug(name) })),
-      excerpt: clipWords(plainText(entry.body).replace(/\s+/g, ' '), 180),
+      excerpt: clipWords(proseText(entry.body).replace(/\s+/g, ' '), 180),
+      teaser: teaser(entry.body),
+      readMin: readMinutes((entry.body + ' ' + (entry.data.quote?.text ?? '')).split(/\s+/).filter(Boolean).length),
     };
   });
   cache = notes.sort((a, b) => b.date.valueOf() - a.date.valueOf());

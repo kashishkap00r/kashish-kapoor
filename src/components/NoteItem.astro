@@ -8,6 +8,7 @@ const { note, full = false } = Astro.props;
 const d = note.entry.data;
 const { Content } = await note.entry.render();
 const site = d.link ? (d.link.site || hostOf(d.link.url)) : '';
+const tease = full ? null : note.teaser;
 ---
 <article class={full ? 'nt nt-full' : 'nt'}>
   {!full && <div class="when"><time datetime={d.date}><b>{noteDay(note.date)}</b> {noteYear(note.date)}</time></div>}
@@ -26,7 +27,12 @@ const site = d.link ? (d.link.site || hostOf(d.link.url)) : '';
         {img.caption && <figcaption>{img.caption}</figcaption>}
       </figure>
     ))}
-    <div class="take"><Content /></div>
+    {tease ? (
+      <div class="take tease">
+        {tease.map((p) => <p>{p}</p>)}
+        <p class="more"><a href={note.url}>Read on <span aria-hidden="true">→</span></a><span>{note.readMin} min read</span></p>
+      </div>
+    ) : <div class="take"><Content /></div>}
     {d.link && (
       <a class={d.link.image ? 'src' : 'src noimg'} href={d.link.url} rel="noopener">
         <div><span class="dom">{site} ↗</span><span class="tt">{d.link.title || d.link.url}</span></div>
