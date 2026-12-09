@@ -6,18 +6,18 @@ topics: ["Personal","Health"]
 
 ## Physical Health 💪
 
-#### <strong>Is CBum obese?</strong>
+### Is CBum obese?
 
 In college, I weighed 60 kg at 180 cm tall.
 
 Basically, I was a twig. I was barely tipping over the “underweight” tag on the BMI scale.
 
-I wrote at length about my journey from skinny to muscular&nbsp;<a href="/writings/the-skinny-guys-guide-to-unlocking-captain-america-physique-and-the-tactics-that-delivered-results-for-me/" target="_blank" rel="noreferrer noopener">here</a>.
+I wrote at length about my journey from skinny to muscular [here](/notes/skinny-guys-guide-to-a-captain-america-physique/).
 
 The number on the BMI scale gave me a wake-up call that something needed to change, which led to a snowball effect on my nutrition and exercise habits.
 
+![](/images/writings/healthwise-notes-2/medium-01.png)
 
-![Embedded image](/images/writings/healthwise-notes-2/medium-01.png)
 BMI helped me, but the same BMI is giving me shocking a conclusion.
 
 One day I randomly had the most obscure thought in my shower (duh!) of judging the physique of the most aesthetic man on the planet, CBum using BMI.
@@ -70,7 +70,7 @@ TL;DR - Use such tools and studies for general understanding, but only act on wh
 
 ## Financial Health 💰
 
-#### <strong>What goes into your credit score?</strong>
+### What goes into your credit score?
 
 You will have a lot of financial goals you want to achieve in life. There will be a lot of things and luxuries that you want to buy.
 
@@ -86,23 +86,17 @@ Thus, taking loans becomes a necessity and understanding how credit scores work 
 
 While we all understand that a credit score is a report card for your financial life, not everybody knows what goes behind building this score.
 
+![](/images/writings/healthwise-notes-2/medium-02.jpg)
 
-![Embedded image](/images/writings/healthwise-notes-2/medium-02.jpg)
 The diagram above simplifies the components contributing to your credit score.
 
 Here are key considerations:
 
-<ol>
-<li><strong>Payment History</strong>: Timely payments yield rewards.</li>
-
-<li><strong>Credit Utilization</strong>: Keeping credit usage below 50% of the limit is pivotal.</li>
-
-<li><strong>Length of Credit History</strong>: Longer credit history aids decision-making.</li>
-
-<li><strong>Credit Mix</strong>: A diverse portfolio of loans (personal, credit card, vehicle, education, home) is advantageous.</li>
-
-<li><strong>New Credit</strong>: Frequent credit inquiries can negatively impact your score.</li>
-</ol>
+1. **Payment History**: Timely payments yield rewards.
+2. **Credit Utilization**: Keeping credit usage below 50% of the limit is pivotal.
+3. **Length of Credit History**: Longer credit history aids decision-making.
+4. **Credit Mix**: A diverse portfolio of loans (personal, credit card, vehicle, education, home) is advantageous.
+5. **New Credit**: Frequent credit inquiries can negatively impact your score.
 
 Being someone who doesn’t even own a single credit card, they must at least keep in mind that you must get one as soon as possible (3) and not make apply for too many credit cards at once (5) to avoid getting your credit score penalized.
 
@@ -112,17 +106,17 @@ Rest assured, if you have been a good student (high credit score), any instituti
 
 ## Mental Health 🧠
 
-#### Jealousy &amp; Comparision
+### Jealousy & Comparision
 
 I have been quite candid about my struggle with comparison and jealousy.
 
-Growing up in a competitive environment, it fosters the development of your best self, yet can also lead to sulking when things don't go your way.
+Growing up in a competitive environment, it fosters the development of your best self, yet can also lead to sulking when things don’t go your way.
 
 Excuse me for stating the obvious: jealousy is a wretched emotional state to be in.
 
 You find yourself despising those who possess what you aspire for in life.
 
-This sentiment reached its peak when my "friend and roommate" stole my crush, a story recounted&nbsp;<a href="/writings/dating-mistakes-to-avoid/#:~:text=Story%20Time!,we%20call%20life." target="_blank" rel="noreferrer noopener">here</a>.
+This sentiment reached its peak when my “friend and roommate” stole my crush, a story recounted [here](/writings/dating-mistakes-to-avoid/#:~:text=Story%20Time!,we%20call%20life.).
 
 After considerable contemplation, I managed to identify that this jealousy stemmed from my own lack of belief in my capacity to achieve what others did.
 
@@ -132,11 +126,8 @@ Comparing myself to others yields no benefits, a truth that I have come to under
 
 As a result, I have identified two methods through which I am able to embrace this sentiment:
 
-<ul>
-<li>Cultivating gratitude for my own accomplishments, instead of fixating on the achievements of others.</li>
-
-<li>Looking UP to individuals who have the qualities I desire and striving to emulate them.</li>
-</ul>
+- Cultivating gratitude for my own accomplishments, instead of fixating on the achievements of others.
+- Looking UP to individuals who have the qualities I desire and striving to emulate them.
 
 Both of these approaches require a shift in mindset that is imperative for navigating a less burdensome existence.
 

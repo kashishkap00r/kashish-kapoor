@@ -4,11 +4,17 @@ date: "2023-06-14T23:38:06+05:30"
 topics: ["Personal","Money","Markets"]
 ---
 
-As someone who regularly helps people with their <a href="https://kashishkapoor.com/financial-planning/" target="_blank" rel="noreferrer noopener">personal financial planning</a>, I've come to expect the <em>same old question</em> from my mentees, a question that seems sensible from their perspective but falls short of the mark.<br><br>Let me address this once and for all, <strong>personal finance</strong> is an intricate symphony of the <strong>personal</strong> and the <strong>financial</strong>. Personal finance is, in fact, <em>more personal than finance</em> itself.<br><br>It's no wonder that even in this day and age, where we are drowning in information overload, people still find themselves making <a href="/writings/non-obvious-money-mistakes-that-are-costing-you-a-fortune/" target="_blank" rel="noreferrer noopener">non-obvious money mistakes</a> that could cost them a fortune.<br><br>They cling to the belief that personal finance is all about <strong>crunching numbers</strong>, unaware that the real magic lies within the <em>enigmatic</em> realm of <strong>human behaviour</strong>.<br><br>Don’t take my word for it, but turn to the wisdom of <a href="https://www.morganhousel.com/" target="_blank" rel="noreferrer noopener">Morgan Housel</a>, the unparalleled maestro of finance writers in our generation-
+As someone who regularly helps people with their [personal financial planning](https://kashishkapoor.com/financial-planning/), I’ve come to expect the *same old question* from my mentees, a question that seems sensible from their perspective but falls short of the mark.
 
-<figure><blockquote>
-”Personal finance is more about behaviour than it is about math. It's not what you know that matters, it's what you do.”
-</blockquote></figure>
+Let me address this once and for all, **personal finance** is an intricate symphony of the **personal** and the **financial**. Personal finance is, in fact, *more personal than finance* itself.
+
+It’s no wonder that even in this day and age, where we are drowning in information overload, people still find themselves making [non-obvious money mistakes](/notes/non-obvious-money-mistakes/) that could cost them a fortune.
+
+They cling to the belief that personal finance is all about **crunching numbers**, unaware that the real magic lies within the *enigmatic* realm of **human behaviour**.
+
+Don’t take my word for it, but turn to the wisdom of [Morgan Housel](https://www.morganhousel.com/), the unparalleled maestro of finance writers in our generation-
+
+> ”Personal finance is more about behaviour than it is about math. It's not what you know that matters, it's what you do.”
 
 Let those words sink in as we get ready to address the question you all have been asking wrong.
 
@@ -16,86 +22,109 @@ Let those words sink in as we get ready to address the question you all have bee
 
 ## What do they ask?
 
-As I delve into exchanges with individuals newly venturing into the investment wonderland, there's a recurring question that echoes through our conversations.<br><br>Their aspirations for <em>financial freedom</em> and the allure of <em>compounding</em> naturally lead them to a seemingly logical conclusion: <strong>to amass generational wealth</strong>, they must set their sights on one pivotal goal.<br><br>And so, they pose the question that often graces our initial encounters in my <a href="https://kashishkapoor.com/financial-planning/" target="_blank" rel="noreferrer noopener">Money Mastery Program</a>:
+As I delve into exchanges with individuals newly venturing into the investment wonderland, there’s a recurring question that echoes through our conversations.
 
-<figure><blockquote>
-"How will you assist me in maximizing my returns?"
-</blockquote></figure>
+Their aspirations for *financial freedom* and the allure of *compounding* naturally lead them to a seemingly logical conclusion: **to amass generational wealth**, they must set their sights on one pivotal goal.
 
-It's no surprise that many are drawn to the <em>simplicity</em> of the compounding formula:
+And so, they pose the question that often graces our initial encounters in my [Money Mastery Program](https://kashishkapoor.com/financial-planning/):
 
+> "How will you assist me in maximizing my returns?"
+
+It’s no surprise that many are drawn to the *simplicity* of the compounding formula:
 
 ![School Girl with Book in front of natural rustic red brick background holding book up to her face.](/images/writings/you-are-asking-the-wrong-investment-question-and-it-will-cost-you-a-fortune/medium-01.jpeg)
 
 *Photo by Siora Photography on Unsplash*
 
-They swiftly realize that in order to maximize the ultimate value, A, their focus should be on r, the <strong>rate of return</strong>.<br><br>But here's the twist: are they correctly identifying "maximization of A" as their <em>ultimate financial objective</em>?
+They swiftly realize that in order to maximize the ultimate value, A, their focus should be on r, the **rate of return**.
+
+But here’s the twist: are they correctly identifying “maximization of A” as their *ultimate financial objective*?
 
 ---
 
 ## Why is it wrong?
 
-There's often a preconceived notion firmly entrenched in the minds of new investors that the pursuit of maximizing A, the ultimate wealth accumulation, is the <em>holy grail of financial success</em>.<br><br>However, let's take a moment to unveil the truth:
+There’s often a preconceived notion firmly entrenched in the minds of new investors that the pursuit of maximizing A, the ultimate wealth accumulation, is the *holy grail of financial success*.
 
-<figure><blockquote>
-This assumption doesn't always align with reality
-</blockquote></figure>
+However, let’s take a moment to unveil the truth:
 
-Allow me to clarify, so there's no confusion. I understand the allure of witnessing our investments soar, with the net worth numbers on our screens climbing ever higher.<br><br>The satisfaction of monetary success is undeniable, and the desire to accumulate wealth can be addictive.<br><br>Yet, it's <strong>crucial</strong> to recognize that this obsession with "maximizing wealth" represents only a <em>fraction</em> of the <strong>true essence</strong> and significance of financial planning.
+> This assumption doesn't always align with reality
 
-<figure><blockquote>
-It's akin to seeing just a solitary leaf while ignoring the vast, flourishing forest.
-</blockquote></figure>
+Allow me to clarify, so there’s no confusion. I understand the allure of witnessing our investments soar, with the net worth numbers on our screens climbing ever higher.
 
-It's time to shift our perspective, look beyond the <em>narrow confines</em> of wealth accumulation and uncover the greater purpose that underlies the act of financial planning.
+The satisfaction of monetary success is undeniable, and the desire to accumulate wealth can be addictive.
+
+Yet, it’s **crucial** to recognize that this obsession with “maximizing wealth” represents only a *fraction* of the **true essence** and significance of financial planning.
+
+> It's akin to seeing just a solitary leaf while ignoring the vast, flourishing forest.
+
+It’s time to shift our perspective, look beyond the *narrow confines* of wealth accumulation and uncover the greater purpose that underlies the act of financial planning.
 
 ---
 
 ## What should they ask instead?
 
-When it comes to financial planning, it's essential to shift our focus from the pursuit of maximizing returns to a more <strong>holistic approach</strong> that encompasses our overall <a href="/writings/" target="_blank" rel="noreferrer noopener">financial well-being</a>.<br><br>Consider this: What if we reframed our perspective and asked -
+When it comes to financial planning, it’s essential to shift our focus from the pursuit of maximizing returns to a more **holistic approach** that encompasses our overall [financial well-being](/notes/topic/personal/).
 
-<figure><blockquote>
-"How can I achieve financial health?"
-</blockquote></figure>
+Consider this: What if we reframed our perspective and asked -
 
-This question opens up a world of possibilities, allowing us to explore a range of <em>financial goals</em>, which include but are not limited to:
+> "How can I achieve financial health?"
 
-<ul>
-<li>Wealth accumulation (obviously!)</li>
+This question opens up a world of possibilities, allowing us to explore a range of *financial goals*, which include but are not limited to:
 
-<li>Dream Vacation Abroad</li>
+- Wealth accumulation (obviously!)
+- Dream Vacation Abroad
+- Higher Studies
+- Luxurious Car
+- A roof above your head
+- Financially supporting your family
 
-<li>Higher Studies</li>
+You get the gist.
 
-<li>Luxurious Car</li>
-
-<li>A roof above your head</li>
-
-<li>Financially supporting your family</li>
-</ul>
-
-<br>You get the gist.<br><br>Each goal brings its own set of <em>intricacies</em>, <em>time horizons</em>, and <em>sensitivities</em>.
-
+Each goal brings its own set of *intricacies*, *time horizons*, and *sensitivities*.
 
 ![A = P(1 + \frac{r}{n})^{nt}](/images/writings/you-are-asking-the-wrong-investment-question-and-it-will-cost-you-a-fortune/medium-02.jpg)
 
 *Source: Byju’s*
 
-Acknowledging this <strong>complexity</strong>, it becomes evident that the notion of achieving all these aspirations by merely maximizing returns is <em>naive at best</em>.<br><br>Financial planning requires a <strong>nuanced approach</strong> that considers your <em>specific goals</em>, <em>risk tolerance</em>, <em>timeframes</em>, and <em>personal circumstances</em>.
+Acknowledging this **complexity**, it becomes evident that the notion of achieving all these aspirations by merely maximizing returns is *naive at best*.
+
+Financial planning requires a **nuanced approach** that considers your *specific goals*, *risk tolerance*, *timeframes*, and *personal circumstances*.
 
 ---
 
 ## A Case in Point: Aligning Investments with Specific Goals
 
-Imagine you have set your sights on <em>pursuing higher studies</em> that require a substantial corpus of <strong>$100,000</strong> within the next <strong>15 months</strong>.<br><br>This represents a <em>short-term goal</em> with <em>minimal flexibility</em> and a <em>high degree of sensitivity</em> to your life situation.<br><br>In this scenario, the stakes are <strong>undeniably high</strong>, and there is <strong>little room for error</strong> when it comes to managing the funds earmarked for this goal.<br><br>If you were to adopt a <em>rigid mindset</em> solely focused on <strong>maximizing returns</strong> in the time frame (15 months), you might be tempted to invest in assets that appear lucrative at first glance—cryptocurrencies, NFTs, or microcap stocks.<br><br>However, such investments <strong>may not align</strong> with the <em>liquidity</em> and <em>capital protection</em> standards necessary for your specific goal.<br><br>You simply can not <em><strong>risk your college education</strong></em> in the hands of <em>digital tokens</em> and <em>penny-sized companies</em> that can easily fall prey to market manipulation mayhem.<br><br>It becomes clear that adopting a <em>one-dimensional perspective</em> of return maximization would lead you astray in this situation.<br><br>Instead, a <strong>prudent approach</strong> would be to seek out investments that may not offer the highest returns but are optimally suited to help you achieve your goal effectively, a balanced mix of fixed-income securities let's say.
+Imagine you have set your sights on *pursuing higher studies* that require a substantial corpus of **$100,000** within the next **15 months**.
+
+This represents a *short-term goal* with *minimal flexibility* and a *high degree of sensitivity* to your life situation.
+
+In this scenario, the stakes are **undeniably high**, and there is **little room for error** when it comes to managing the funds earmarked for this goal.
+
+If you were to adopt a *rigid mindset* solely focused on **maximizing returns** in the time frame (15 months), you might be tempted to invest in assets that appear lucrative at first glance—cryptocurrencies, NFTs, or microcap stocks.
+
+However, such investments **may not align** with the *liquidity* and *capital protection* standards necessary for your specific goal.
+
+You simply can not **risk your college education** in the hands of *digital tokens* and *penny-sized companies* that can easily fall prey to market manipulation mayhem.
+
+It becomes clear that adopting a *one-dimensional perspective* of return maximization would lead you astray in this situation.
+
+Instead, a **prudent approach** would be to seek out investments that may not offer the highest returns but are optimally suited to help you achieve your goal effectively, a balanced mix of fixed-income securities let’s say.
 
 ---
 
 ## Final Words
 
-It is of utmost importance to internalize the profound nature of personal finance as a <em>deeply personal</em> and <em>intimate</em> journey towards achieving our <strong>financial aspirations</strong>.<br><br>Each goal is <em>unique</em> - so must be it’s solution!<br><br>Achieving them will not be possible if you approach it from a <em>monochromatic mentality</em> of solely increasing your returns.<br><br>The sooner you understand it, the better it is for your <em>fiscal fitness</em>.<br><br>By understanding and embracing the complexities of personal finance, we empower ourselves to make informed decisions, paving the way towards fortified finance.
+It is of utmost importance to internalize the profound nature of personal finance as a *deeply personal* and *intimate* journey towards achieving our **financial aspirations**.
+
+Each goal is *unique* - so must be it’s solution!
+
+Achieving them will not be possible if you approach it from a *monochromatic mentality* of solely increasing your returns.
+
+The sooner you understand it, the better it is for your *fiscal fitness*.
+
+By understanding and embracing the complexities of personal finance, we empower ourselves to make informed decisions, paving the way towards fortified finance.
 
 ---
 
-<em>This article is for informational purposes only. It should not be considered Financial Advice. Not all information will be accurate.</em>
+*This article is for informational purposes only. It should not be considered Financial Advice. Not all information will be accurate.*
