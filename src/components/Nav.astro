@@ -1,5 +1,6 @@
 ---
 import ThemeToggle from './ThemeToggle.astro';
+import Logo from './Logo.astro';
 
 const pathname = Astro.url.pathname;
 const links = [
@@ -10,7 +11,7 @@ const links = [
 ];
 ---
 <header class="site-nav">
-  <a href="/" class="nm">Kashish Kapoor</a>
+  <a href="/" class="nm" aria-label="Kashish Kapoor, home"><Logo /></a>
   <nav class="r" aria-label="Main">
     {links.map((link) => (
       <a href={link.url} aria-current={pathname.startsWith(link.url) ? 'page' : undefined}>{link.name}</a>

@@ -26,6 +26,8 @@ const fonts = ['/fonts/fraunces/fraunces-normal-latin.woff2', '/fonts/nunito-san
   <meta property="og:title" content={pageTitle} />
   {description && <meta property="og:description" content={description} />}
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="alternate" type="application/rss+xml" title="Kashish Kapoor" href="/rss.xml" />
   {fonts.map((href) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />)}
   <slot name="head" />
