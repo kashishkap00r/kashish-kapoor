@@ -3,7 +3,7 @@ title: "Gold-auction notices are filling up newspapers. But the gold isn’t lea
 date: "2026-12-08T17:06:16+05:30"
 topics: ["Markets","Business"]
 link: {"url":"https://the-ken.com/story/gold-auction-notices-are-filling-up-newspapers-but-the-gold-isnt-leaving-bank-vaults/","title":"Gold-auction notices are filling up newspapers. But the gold isn’t leaving bank vaults","site":"The Ken","image":"/notes/media/gold-auction-notices/card.webp","w":640,"h":398}
-syndication: {"linkedin":"https://www.linkedin.com/feed/update/urn:li:share:7536423777140903936/"}
+syndication: {"linkedin":"https://www.linkedin.com/feed/update/urn:li:share:7536423777140903936/","x":"https://x.com/kashishkap00r/status/2130671386536402998"}
 origin: {"site":"rainmatter","url":"https://discuss.rainmatter.com/t/your-daily-dose-of-interesting-developments-and-ideas/2429/3"}
 ---
 
