@@ -132,10 +132,10 @@ test('a heading taken from the first line is not repeated in X or LinkedIn text'
   assert.equal(linkedinText({ title: 'Other heading', body }), `Other heading\n\n${body}`);
 });
 
-test('linkedinText puts heading, quote, take and link in order', () => {
+test('linkedinText puts heading, quote and take in order, with no link back (it costs reach)', () => {
   assert.equal(
     linkedinText({ title: 'Show me the incentive', quote: { text: 'Show me the incentive.', by: 'Charlie Munger' }, body: 'My **take**.', url: 'https://k.com/notes/a/' }),
-    'Show me the incentive\n\n“Show me the incentive.”\n— Charlie Munger\n\nMy take.\n\nMy notes: https://k.com/notes/a/',
+    'Show me the incentive\n\n“Show me the incentive.”\n— Charlie Munger\n\nMy take.',
   );
 });
 

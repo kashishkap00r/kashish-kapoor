@@ -54,6 +54,7 @@ const extras = [
       <div class="meta">
         {note.topics.map((t) => <a href={`/notes/topic/${t.slug}/`}>{t.name}</a>)}
         {d.origin && <a href={d.origin.url} rel="noopener">First posted on {originLabel(d.origin)} ↗</a>}
+        {Object.entries(d.syndication ?? {}).filter(([, u]) => u).map(([k, u]) => <a href={u} rel="noopener">Also on {k === 'x' ? 'X' : 'LinkedIn'} ↗</a>)}
         <a href={note.url}>Permalink</a>
       </div>
     )}

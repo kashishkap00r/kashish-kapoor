@@ -313,11 +313,11 @@ export function xText({ title, body, url }) {
 }
 
 /** The LinkedIn version: heading, the take as plain text, then the note link. */
-export function linkedinText({ title, body, url, quote }) {
+/** The LinkedIn post: heading, quote, take. No link back to the site: LinkedIn shows posts with outside links to fewer people. */
+export function linkedinText({ title, body, quote }) {
   const parts = [String(title ?? '').trim()];
   if (quote?.text) parts.push(`“${quote.text.trim()}”${quote.by ? `\n— ${quote.by.trim()}` : ''}`);
   const take = takeAfterTitle(parts[0], plainText(body));
   if (take) parts.push(take);
-  if (url) parts.push(`My notes: ${url}`);
   return parts.filter(Boolean).join('\n\n');
 }

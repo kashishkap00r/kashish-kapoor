@@ -19,7 +19,7 @@
 
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
-  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, noteUrl,
+  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES,
 } from './notes-core.mjs';
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -404,7 +404,8 @@ export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
       if (!JPEG(bytes) || bytes.length > MAX_LI_PICTURE) throw new HttpError(400, `Picture ${i + 1} is not a JPEG under 5 MB.`);
       return { bytes, alt: want[i]?.alt };
     });
-    url = await linkedin.createPost(env, login, { text, pictures: pics, article: { url: noteUrl(slug), title: fm.title } });
+    // No link card to the site: LinkedIn shows posts with outside links to fewer people.
+    url = await linkedin.createPost(env, login, { text, pictures: pics });
     // Mark it before anything else can fail: a retry then only saves the link.
     await env.ADMIN_KV.put(linkedin.postedKey(slug), url);
   }

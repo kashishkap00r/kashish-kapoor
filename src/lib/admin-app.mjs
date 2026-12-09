@@ -386,7 +386,7 @@ function showDone() {
   const link = $('#done-url');
   link.href = url;
   link.textContent = url.replace('https://', '');
-  $('#li-text').value = linkedinText({ title: P.fm.title, body: P.body, url, quote: P.fm.quote });
+  $('#li-text').value = linkedinText({ title: P.fm.title, body: P.body, quote: P.fm.quote });
   countLi();
   loadLinkedIn();
   $('#x-text').value = xText({ title: P.fm.title, body: P.body, url });
@@ -681,7 +681,10 @@ export function start() {
   $('#post-li').addEventListener('click', postLinkedIn);
   $('#li-text').addEventListener('input', countLi);
   // After connecting in the other tab, coming back here re-checks the login.
-  window.addEventListener('focus', () => { if (document.body.dataset.s === 'done') loadLinkedIn(); });
+  // (Phones often skip 'focus' when switching back from another app or tab; visibility covers that.)
+  const recheckLi = () => { if (document.body.dataset.s === 'done' && document.visibilityState === 'visible') loadLinkedIn(); };
+  window.addEventListener('focus', recheckLi);
+  document.addEventListener('visibilitychange', recheckLi);
   $('#copy-x').addEventListener('click', () => copyOpen($('#x-text').value, `https://x.com/intent/post?text=${encodeURIComponent($('#x-text').value)}`));
   $('#s-save').addEventListener('click', saveSyndication);
   $('#search').addEventListener('input', filterList);

@@ -49,7 +49,9 @@ export async function connectUrl(env) {
 
 export async function finishConnect(env, params) {
   needSetup(env);
-  if (params.get('error')) throw new HttpError(400, `LinkedIn said no: ${params.get('error_description') || params.get('error')}`);
+  // LinkedIn sends its error text already HTML-encoded (&quot;); decode so the page escapes it once.
+  const plain = (t) => String(t).replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  if (params.get('error')) throw new HttpError(400, `LinkedIn said no: ${plain(params.get('error_description') || params.get('error'))}`);
   const state = params.get('state') || '';
   const code = params.get('code') || '';
   if (!state || !code || !(await env.ADMIN_KV.get(`linkedin:state:${state}`))) {

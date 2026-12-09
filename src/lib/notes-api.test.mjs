@@ -406,13 +406,14 @@ test('post: pictures go up as images, then the link is saved on the note, once',
   assert.equal(lin.posts.length, 1, 'never posted twice');
 });
 
-test('post: a note without pictures carries a card to the note page', async () => {
+test('post: a note without pictures is plain text, with no link card (links cost reach)', async () => {
   const env = LI();
   await connected(env);
   await call('publish', { method: 'POST', env, body: note() });
   const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'The moat is real estate.' } });
   assert.equal(r.status, 200);
-  assert.deepEqual(lin.posts[0].body.content, { article: { source: 'https://kashishkapoor.com/notes/quick-commerce/', title: 'Quick commerce' } });
+  assert.equal(lin.posts[0].body.content, undefined);
+  assert.doesNotMatch(lin.posts[0].body.commentary, /kashishkapoor\.com/);
 });
 
 test('post: if saving the link fails after posting, a retry saves it without posting again', async () => {
