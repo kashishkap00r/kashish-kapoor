@@ -5,8 +5,6 @@ topics: ["Business","E-commerce","Markets"]
 link: {"url":"https://www.ft.com/content/49b61140-3351-4ace-b822-b15e1e1bf599?syn-25a6b1a6=1","title":"Walmart is reshaping its India business","site":"ft.com","image":"/notes/media/ft-on-flipkart-and-phonepe/card.webp","w":640,"h":360}
 ---
 
-# FT on Flipkart & PhonePe
-
 Flipkart has been going through tough times. I’ve barely seen anyone use it. It faces competition from everywhere. People looking for a straightforward e-commerce experience go to Amazon. Those looking for value commerce go to Meesho. Quick commerce is also taking business away from Flipkart, which seems to be going nowhere. That’s why Flipkart hasn’t been able to make a convincing case for an IPO.
 
 Apparently, its parent, Walmart, is now upset. It still wants to make money from the Indian market. Walmart has made huge bets here, first on Flipkart and then on PhonePe. PhonePe is more likely to go public soon, and it’s trying to build momentum. It recently announced that it had finally turned profitable.
