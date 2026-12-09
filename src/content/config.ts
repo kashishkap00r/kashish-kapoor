@@ -13,6 +13,7 @@ const notes = defineCollection({
     link: z.object({ url: z.string(), title: z.string().optional(), site: z.string().optional(), image: z.string().optional(), w: z.number().optional(), h: z.number().optional() }).optional(),
     quote: z.object({ text: z.string(), by: z.string().optional(), url: z.string().optional() }).optional(),
     images: z.array(img).optional(),
+    doc: z.object({ src: z.string(), title: z.string(), size: z.number() }).optional(),
     syndication: z.object({ linkedin: z.string().optional(), x: z.string().optional() }).optional(),
     origin: z.object({ site: z.string().optional(), url: z.string() }).optional(),
   }),

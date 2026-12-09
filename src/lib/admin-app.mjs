@@ -5,7 +5,7 @@
 
 import {
   slugify, slugError, isoIST, mediaUrl, noteUrl, firstSentence, clipWords,
-  xText, xLength, linkedinText, linkedinPictures, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
+  xText, xLength, linkedinText, linkedinPictures, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
 } from './notes-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -90,7 +90,7 @@ async function api(route, body) {
 const blank = () => ({
   id: uid(), mode: 'create', updated: Date.now(),
   url: '', linkTitle: '', linkSite: '', linkImage: null, linkW: null, linkH: null, card: null, // card: {ext,w,h} with blob in IDB
-  take: '', quote: null, photos: [],
+  take: '', quote: null, photos: [], doc: null, // doc: { title, size, src? } with the file in IDB until published
   title: '', titleEdited: false, topics: [],
   date: '', dateEdited: false, slug: '', slugEdited: false,
   sha: null, extra: {}, // extra: syndication/origin kept on edits
@@ -101,7 +101,7 @@ let topicsKnown = [...SEED_TOPICS];
 let lastPublished = null; // { slug, fm, body, sha, commit }
 
 const drafts = () => { try { return JSON.parse(localStorage.getItem(DRAFTS) || '{}'); } catch { return {}; } };
-const hasContent = (s) => !!(s.url || s.take.trim() || s.title.trim() || s.quote?.text || s.photos.length);
+const hasContent = (s) => !!(s.url || s.take.trim() || s.title.trim() || s.quote?.text || s.photos.length || s.doc);
 let saveTimer;
 function saveDraft(now = false) {
   clearTimeout(saveTimer);
@@ -164,7 +164,7 @@ function fill() {
   mode.textContent = S.mode === 'update' ? `Editing /notes/${S.slug}/` : '';
   $('#publish').textContent = S.mode === 'update' ? 'Save changes' : 'Publish';
   $('#url-status').textContent = '';
-  renderCard(); renderPhotos(); renderTopics(); suggest();
+  renderCard(); renderPhotos(); renderDoc(); renderTopics(); suggest();
 }
 
 function suggest() {
@@ -225,6 +225,29 @@ async function renderPhotos() {
     row.querySelectorAll('input').forEach((i) => i.addEventListener('input', () => { p[i.dataset.p] = i.value; saveDraft(); }));
     $('[data-p=remove]', row).addEventListener('click', () => { S.photos = S.photos.filter((x) => x !== p); renderPhotos(); saveDraft(); });
   });
+}
+
+const sizeLabel = (b) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
+function renderDoc() {
+  const el = $('#doc');
+  if (!S.doc) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="docrow"><span>PDF</span><div>
+      <input data-d="title" value="${esc(S.doc.title)}" placeholder="PDF title (shown on LinkedIn and the site)" aria-label="PDF title" maxlength="200">
+      <small>${esc(sizeLabel(S.doc.size))} · posts to LinkedIn as a swipeable document</small>
+      <button type="button" class="ghost" data-d="remove">Remove PDF</button></div></div>`;
+  $('[data-d=title]', el).addEventListener('input', (e) => { S.doc.title = e.target.value; saveDraft(); });
+  $('[data-d=remove]', el).addEventListener('click', () => { S.doc = null; idb.delPrefix(`${S.id}/doc`).catch(() => {}); renderDoc(); saveDraft(); });
+}
+async function addPdf(file) {
+  if (!file) return;
+  if (file.size > MAX_PDF) return showError(`That PDF is ${sizeLabel(file.size)}. The limit is 15 MB: export it smaller (e.g. "Reduce file size").`);
+  const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  if (String.fromCharCode(...head) !== '%PDF-') return showError('That file is not a PDF.');
+  try {
+    await idb.put(`${S.id}/doc`, file);
+    S.doc = { title: file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim(), size: file.size };
+    renderDoc(); suggest(); saveDraft();
+  } catch (e) { showError(`Could not keep the PDF on this device: ${e.message}`); }
 }
 
 function renderTopics() {
@@ -325,6 +348,7 @@ function buildNote() {
   }
   if (S.quote?.text?.trim()) fm.quote = { text: S.quote.text.trim(), by: S.quote.by?.trim(), url: S.quote.url?.trim() };
   if (S.photos.length) fm.images = S.photos.map((p) => ({ src: p.src || mediaUrl(slug, p.name), alt: p.alt.trim(), caption: p.caption?.trim(), w: p.w, h: p.h }));
+  if (S.doc) fm.doc = { src: mediaUrl(slug, pdfName(slug)), title: S.doc.title.trim(), size: S.doc.size };
   return { fm, body: S.take.trim() };
 }
 
@@ -334,7 +358,8 @@ async function publish() {
   suggest();
   const { fm, body } = buildNote();
   if (!fm.title) return showError('Add a heading (or write a take and one is suggested).');
-  if (!body && !fm.link && !fm.quote && !fm.images) return showError('The note is empty. Add a link, a take, a quote or a photo.');
+  if (!body && !fm.link && !fm.quote && !fm.images && !fm.doc) return showError('The note is empty. Add a link, a take, a quote, a photo or a PDF.');
+  if (fm.doc && !fm.doc.title) return showError('Give the PDF a title.');
   const missingAlt = S.photos.findIndex((p) => !p.alt.trim());
   if (missingAlt >= 0) return showError(`Photo ${missingAlt + 1} needs a short description.`);
   const se = slugError(S.slug);
@@ -351,6 +376,11 @@ async function publish() {
       const b = await idb.get(`${S.id}/card`);
       if (!b) throw new Error('The link picture is missing on this device. Fetch the link again or remove the picture.');
       files.push({ name: `card.${S.card.ext}`, base64: await toBase64(b) });
+    }
+    if (S.doc && !S.doc.src) {
+      const b = await idb.get(`${S.id}/doc`);
+      if (!b) throw new Error('The PDF is missing on this device. Remove it and add it again.');
+      files.push({ name: pdfName(S.slug), base64: await toBase64(b) });
     }
     for (const p of S.photos.filter((x) => !x.src)) {
       const b = await idb.get(`${S.id}/${p.name}`);
@@ -588,6 +618,7 @@ async function openNote(slug) {
       linkImage: fm.link?.image || null, linkW: fm.link?.w || null, linkH: fm.link?.h || null,
       quote: fm.quote ? { text: fm.quote.text || '', by: fm.quote.by || '', url: fm.quote.url || '' } : null,
       photos: (fm.images || []).map((i) => ({ name: i.src.split('/').pop(), src: i.src, alt: i.alt || '', caption: i.caption || '', w: i.w, h: i.h })),
+      doc: fm.doc ? { src: fm.doc.src, title: fm.doc.title || '', size: fm.doc.size } : null,
       extra: Object.fromEntries(Object.entries(fm).filter(([k]) => ['syndication', 'origin'].includes(k))),
     });
   } catch (e) { showError(e.message); }
@@ -662,6 +693,7 @@ export function start() {
   $('#add-quote').addEventListener('click', () => { S.quote = { text: '', by: '', url: '' }; fill(); F.qtext.focus(); });
   $('#quote-remove').addEventListener('click', () => { S.quote = null; fill(); saveDraft(); });
   $('#f-photo').addEventListener('change', (e) => { addPhotos([...e.target.files]); e.target.value = ''; });
+  $('#f-pdf').addEventListener('change', (e) => { addPdf(e.target.files[0]); e.target.value = ''; });
   $('#save').addEventListener('click', () => { saveDraft(true); showError(hasContent(S) ? 'Draft saved on this device.' : 'Nothing to save yet.', true); });
   $('#publish').addEventListener('click', publish);
   $('#delete').addEventListener('click', deleteNote);

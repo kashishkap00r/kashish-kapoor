@@ -19,7 +19,7 @@
 
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
-  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, linkedinPictures,
+  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, linkedinPictures, youtubeId, MAX_PDF,
 } from './notes-core.mjs';
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -180,6 +180,26 @@ export function readPreview(html, pageUrl) {
   };
 }
 
+/**
+ * YouTube answers page fetches with a consent/bot page (no title, no picture),
+ * so its links use YouTube's public oEmbed lookup and thumbnail addresses.
+ */
+export async function youtubePreview(id) {
+  const url = `https://www.youtube.com/watch?v=${id}`;
+  let title = '';
+  let author = '';
+  try {
+    const r = await guardedFetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`, { maxBytes: 64 * 1024, accept: 'application/json' });
+    const d = JSON.parse(new TextDecoder().decode(r.bytes));
+    title = String(d.title || '');
+    author = String(d.author_name || '');
+  } catch { /* private or removed video: keep the link, no title */ }
+  // The 1280×720 thumbnail exists for most videos; older or small ones only have the 480×360 one.
+  let image = `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
+  try { await guardedFetch(image, { maxBytes: 5 * 1024 * 1024, accept: 'image/jpeg' }); } catch { image = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`; }
+  return { url, title: title.slice(0, 300), site: 'YouTube', description: author ? `Video by ${author}`.slice(0, 500) : '', image };
+}
+
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 /* ─── GitHub ─── */
@@ -225,6 +245,14 @@ function github(env) {
       const bin = atob(r.data.content.replace(/\n/g, ''));
       return { path: r.data.path, sha: r.data.sha, text: new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))) };
     },
+    /** A file's raw bytes (for files too big to read as text, like a PDF). */
+    async raw(path, ref = branch) {
+      const r = await fetch(`${base}/contents/${path.split('/').map(enc).join('/')}?ref=${enc(ref)}`, {
+        headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'kashishkapoor-notes-admin' },
+      });
+      if (!r.ok) throw new HttpError(r.status === 404 ? 404 : 502, `Could not read ${path} from GitHub (${r.status}).`);
+      return new Uint8Array(await r.arrayBuffer());
+    },
     async blob(content, encoding) {
       return (await call('POST', '/git/blobs', { content, encoding })).data.sha;
     },
@@ -251,13 +279,21 @@ const MAX_FILE = 2 * 1024 * 1024;
 
 function checkFiles(files) {
   if (!Array.isArray(files)) throw new HttpError(400, 'files must be a list.');
-  if (files.length > MAX_IMAGES + 1) throw new HttpError(400, `Too many pictures (${MAX_IMAGES} plus a link picture at most).`);
+  if (files.length > MAX_IMAGES + 2) throw new HttpError(400, `Too many files (${MAX_IMAGES} pictures, a link picture and a PDF at most).`);
   const seen = new Set();
   return files.map((f) => {
     const err = fileNameError(f?.name);
     if (err) throw new HttpError(400, err);
     if (seen.has(f.name)) throw new HttpError(400, `Picture ${f.name} is sent twice.`);
     seen.add(f.name);
+    if (f.name.endsWith('.pdf')) {
+      // Check the start and the size without decoding 15 MB into memory twice.
+      const b64 = String(f.base64 || '');
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64.slice(-8)) || !b64.startsWith('JVBERi0')) throw new HttpError(400, `${f.name} is not a real PDF file.`); // "%PDF-"
+      const size = Math.floor(b64.length * 3 / 4) - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
+      if (size > MAX_PDF) throw new HttpError(400, 'The PDF must be under 15 MB.');
+      return { name: f.name, base64: b64 };
+    }
     let bytes;
     try { bytes = Uint8Array.from(atob(String(f.base64 || '')), (c) => c.charCodeAt(0)); } catch { throw new HttpError(400, `Picture ${f.name} is not valid base64.`); }
     if (!bytes.length || bytes.length > MAX_FILE) throw new HttpError(400, `Picture ${f.name} must be under 2 MB.`);
@@ -270,7 +306,7 @@ function checkFiles(files) {
 /** Picture file names a note's front matter points at. */
 function referencedMedia(fm, slug) {
   const prefix = mediaUrl(slug, '');
-  return [fm.link?.image, ...(fm.images || []).map((i) => i?.src)]
+  return [fm.link?.image, fm.doc?.src, ...(fm.images || []).map((i) => i?.src)]
     .filter((s) => typeof s === 'string' && s.startsWith(prefix))
     .map((s) => s.slice(prefix.length));
 }
@@ -404,8 +440,10 @@ export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
       if (!JPEG(bytes) || bytes.length > MAX_LI_PICTURE) throw new HttpError(400, `Picture ${i + 1} is not a JPEG under 5 MB.`);
       return { bytes, alt: want[i]?.alt };
     });
+    // A PDF goes up as a LinkedIn document (a swipeable carousel); it is read from the repo, not resent.
+    const document = fm.doc ? { bytes: await gh.raw(`public${fm.doc.src}`), title: fm.doc.title } : null;
     // No link card to the site: LinkedIn shows posts with outside links to fewer people.
-    url = await linkedin.createPost(env, login, { text, pictures: pics });
+    url = await linkedin.createPost(env, login, { text, pictures: pics, document });
     // Mark it before anything else can fail: a retry then only saves the link.
     await env.ADMIN_KV.put(linkedin.postedKey(slug), url);
   }
@@ -438,6 +476,8 @@ export async function handle(request, env, route) {
       case 'GET me':
         return json({ ok: true });
       case 'GET preview': {
+        const yt = youtubeId(q.get('url') || '');
+        if (yt) return json(await youtubePreview(yt));
         const page = await guardedFetch(q.get('url') || '', { maxBytes: 1.5 * 1024 * 1024, accept: 'text/html,application/xhtml+xml' });
         if (!/html|xml/.test(page.type)) return json({ url: page.url, title: '', site: new URL(page.url).hostname.replace(/^www\./, '') });
         return json(readPreview(new TextDecoder().decode(page.bytes), page.url));

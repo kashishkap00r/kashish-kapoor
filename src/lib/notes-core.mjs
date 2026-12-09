@@ -27,10 +27,14 @@ export const X_URL_LEN = 23; // X counts every link as 23 characters
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,11}$/;
 const FILE_RE = /^(card|[1-9][0-9]?)\.(webp|jpg)$/;
+const PDF_RE = /^[a-z0-9][a-z0-9-]{0,89}\.pdf$/;
 const NOTE_FILE_RE = /^(\d{4}-\d{2}-\d{2})-([a-z0-9-]+)\.md$/;
 const IST_OFFSET_MIN = 330;
-const FM_ORDER = ['title', 'date', 'topics', 'link', 'quote', 'images', 'syndication', 'origin'];
+const FM_ORDER = ['title', 'date', 'topics', 'link', 'quote', 'images', 'doc', 'syndication', 'origin'];
 export const MAX_IMAGES = 12;
+/** One PDF per note, kept with the site (Cloudflare serves files up to 25 MB; this leaves headroom). */
+export const MAX_PDF = 15 * 1024 * 1024;
+export const pdfName = (slug) => `${slug}.pdf`;
 export const MAX_TOPIC_LEN = 30;
 
 /* ─── Slugs and paths ─── */
@@ -60,7 +64,7 @@ export function slugError(slug) {
   return null;
 }
 
-export const fileNameError = (name) => (FILE_RE.test(String(name)) ? null : `Bad picture name "${name}".`);
+export const fileNameError = (name) => (FILE_RE.test(String(name)) || PDF_RE.test(String(name)) ? null : `Bad file name "${name}".`);
 
 /** yyyy-mm-dd of an ISO date, in India time (where the notes are written). */
 export function ymdIST(iso) {
@@ -136,6 +140,12 @@ export function validateNote(fm, slug) {
   if (fm.link !== undefined) {
     if (!isHttp(fm.link?.url)) errs.push('Link must start with http:// or https://.');
     if (fm.link?.image !== undefined) checkImage({ src: fm.link.image, w: fm.link.w, h: fm.link.h }, 'Link picture');
+  }
+  if (fm.doc !== undefined) {
+    if (fm.doc?.src !== mediaUrl(slug, pdfName(slug))) errs.push('The PDF must be uploaded with the note.');
+    if (typeof fm.doc?.title !== 'string' || !fm.doc.title.trim()) errs.push('The PDF needs a title.');
+    else if (fm.doc.title.length > 200) errs.push('The PDF title is longer than 200 characters.');
+    if (!Number.isInteger(fm.doc?.size) || fm.doc.size <= 0 || fm.doc.size > MAX_PDF) errs.push('The PDF must be under 15 MB.');
   }
   if (fm.quote !== undefined) {
     if (typeof fm.quote?.text !== 'string' || !fm.quote.text.trim()) errs.push('Quote is empty.');
@@ -322,11 +332,26 @@ export function linkedinText({ title, body, quote }) {
   return withoutLinks(parts.filter(Boolean).join('\n\n'));
 }
 
+/** The 11-character video id of a YouTube link (watch, youtu.be, shorts, embed, live), or null. */
+export function youtubeId(raw) {
+  let u;
+  try { u = new URL(String(raw).trim()); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = u.pathname.split('/')[1];
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    id = u.pathname === '/watch' ? u.searchParams.get('v') : (/^\/(?:shorts|embed|live|v)\/([^/?#]+)/.exec(u.pathname) || [])[1];
+  }
+  return /^[\w-]{11}$/.test(id || '') ? id : null;
+}
+
 /**
  * The pictures a LinkedIn post carries: the note's photos, or for a link note
  * without photos its preview picture (the post itself never carries the link).
+ * A note with a PDF posts the PDF instead (LinkedIn posts hold one kind of media).
  */
 export function linkedinPictures(fm) {
+  if (fm?.doc) return []; // a PDF goes up as a LinkedIn document, which carries no pictures
   if (fm?.images?.length) return fm.images.map((i) => ({ src: i.src, alt: i.alt || '' }));
   if (fm?.link?.image) return [{ src: fm.link.image, alt: fm.link.title || fm.title || '' }];
   return [];

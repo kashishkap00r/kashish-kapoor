@@ -12,12 +12,14 @@ const site = d.link ? (d.link.site || hostOf(d.link.url)) : '';
 // In the /notes stream every note is short: at most ~60 words of text, no
 // pictures or link card. "Read on" leads to the note's page, which has it all.
 const bodyMedia = /!\[|<img|<figure/i.test(note.entry.body);
-const held = !full && !!(note.teaser || d.images?.length || d.link || bodyMedia);
+const held = !full && !!(note.teaser || d.images?.length || d.link || d.doc || bodyMedia);
+const mb = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const paras = !held ? null : note.teaser ?? proseText(note.entry.body).split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
 const n = d.images?.length ?? 0;
 const extras = [
   `${note.readMin} min read`,
   ...(n ? [`${n} picture${n > 1 ? 's' : ''}`] : []),
+  ...(d.doc ? ['PDF'] : []),
   ...(d.link ? [`Link: ${site}`] : []),
 ];
 ---
@@ -44,6 +46,11 @@ const extras = [
         <p class="more"><a href={note.url}>Read on <span aria-hidden="true">→</span></a><span>{extras.join(' · ')}</span></p>
       </div>
     ) : <div class="take"><Content /></div>}
+    {full && d.doc && (
+      <a class="src noimg ndoc" href={d.doc.src} target="_blank" rel="noopener">
+        <div><span class="dom">PDF · {mb(d.doc.size)}</span><span class="tt">{d.doc.title}</span><span class="open">Open the PDF ↗</span></div>
+      </a>
+    )}
     {full && d.link && (
       <a class={d.link.image ? 'src' : 'src noimg'} href={d.link.url} rel="noopener">
         <div><span class="dom">{site} ↗</span><span class="tt">{d.link.title || d.link.url}</span></div>

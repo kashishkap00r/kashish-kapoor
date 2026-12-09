@@ -63,6 +63,7 @@ import '../../styles/global.css';
       </div>
 
       <div id="photos" class="photos"></div>
+      <div id="doc"></div>
 
       <div class="q" id="quote" hidden>
         <label class="k" for="f-qtext">Quote</label>
@@ -74,6 +75,7 @@ import '../../styles/global.css';
 
       <div class="add">
         <label class="pick" for="f-photo">+ Photo<input id="f-photo" type="file" accept="image/*" multiple hidden /></label>
+        <label class="pick" for="f-pdf">+ PDF<input id="f-pdf" type="file" accept="application/pdf,.pdf" hidden /></label>
         <button type="button" id="add-quote">+ Quote</button>
       </div>
 
@@ -179,7 +181,13 @@ import '../../styles/global.css';
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .chip { font: 13px var(--font-mono); padding: 9px 13px; min-height: 44px; border: 1px solid var(--rule-2); border-radius: 999px; color: var(--text-2); background: var(--bg); }
   .chip[aria-pressed=true] { background: var(--text); color: var(--bg); border-color: var(--text); }
-  .add { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .add { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .docrow { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .docrow > span { height: 54px; display: grid; place-items: end center; padding-bottom: 7px; box-sizing: border-box; border: 1.5px solid var(--accent); border-radius: 4px; font: 700 10px var(--font-mono); color: var(--accent); }
+  .docrow div { display: flex; flex-direction: column; gap: 6px; }
+  .docrow input { padding: 9px 11px; font-size: 15px; }
+  .docrow small { color: var(--muted); font-size: 13px; }
+  .docrow .ghost { align-self: flex-start; padding: 2px 0; }
   .add button, .add .pick { height: 54px; display: grid; place-items: center; border: 1px dashed var(--rule-2); border-radius: 6px; background: transparent; }
   .q { border-left: 3px solid var(--accent); padding-left: 12px; display: flex; flex-direction: column; gap: 8px; }
   .q[hidden] { display: none; }

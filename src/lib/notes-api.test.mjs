@@ -39,6 +39,7 @@ async function fakeGitHub(url, init) {
     const p = path.slice('/contents/'.length);
     gh.refs.push(u.searchParams.get('ref'));
     const f = gh.files.get(p);
+    if (f && init?.headers?.Accept === 'application/vnd.github.raw') return new Response(f.text ?? '');
     if (f) return res({ path: p, sha: f.sha, content: Buffer.from(f.text ?? '', 'utf8').toString('base64') });
     const kids = [...gh.files.entries()].filter(([k]) => k.startsWith(`${p}/`) && !k.slice(p.length + 1).includes('/'));
     return kids.length ? res(kids.map(([k, v]) => ({ name: k.split('/').pop(), path: k, sha: v.sha }))) : res({ message: 'Not Found' }, 404);
@@ -302,6 +303,16 @@ test('preview-image only passes real picture types, with nosniff', async () => {
   assert.equal((await call(`preview-image?url=${encodeURIComponent('https://cdn.example.com/a.svg')}`)).status, 415);
 });
 
+test('a YouTube link previews through oEmbed and the HD thumbnail, falling back to the small one', async () => {
+  web['https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Do99Qovw3iK0'] = () => new Response(JSON.stringify({ title: 'My First MMA Fight!', author_name: 'Kashish Kapoor' }));
+  web['https://i.ytimg.com/vi/o99Qovw3iK0/maxresdefault.jpg'] = () => new Response(new Uint8Array([0xff, 0xd8, 0xff]), { headers: { 'Content-Type': 'image/jpeg' } });
+  const r = await call(`preview?url=${encodeURIComponent('https://youtu.be/o99Qovw3iK0?si=abc')}`);
+  assert.deepEqual(r.data, { url: 'https://www.youtube.com/watch?v=o99Qovw3iK0', title: 'My First MMA Fight!', site: 'YouTube', description: 'Video by Kashish Kapoor', image: 'https://i.ytimg.com/vi/o99Qovw3iK0/maxresdefault.jpg' });
+  web['https://i.ytimg.com/vi/o99Qovw3iK0/maxresdefault.jpg'] = () => new Response('', { status: 404 });
+  const small = await call(`preview?url=${encodeURIComponent('https://www.youtube.com/shorts/o99Qovw3iK0')}`);
+  assert.equal(small.data.image, 'https://i.ytimg.com/vi/o99Qovw3iK0/hqdefault.jpg');
+});
+
 test('readPreview falls back to <title> and the host name', () => {
   assert.deepEqual(readPreview('<title> Plain  page </title>', 'https://www.example.org/x'), { url: 'https://www.example.org/x', title: 'Plain page', site: 'example.org', description: '', image: undefined });
 });
@@ -328,6 +339,9 @@ function fakeLinkedIn(url, init = {}) {
     const n = ++lin.images;
     return res({ value: { uploadUrl: `https://upload.linkedin.test/${n}`, image: `urn:li:image:I${n}` } });
   }
+  if (u.pathname === '/rest/documents' && u.searchParams.get('action') === 'initializeUpload') return res({ value: { uploadUrl: 'https://upload.linkedin.test/doc', document: 'urn:li:document:D1' } });
+  if (method === 'PUT' && u.host === 'upload.linkedin.test' && u.pathname === '/doc') { (lin.docUploads ||= []).push(new TextDecoder().decode(init.body)); return new Response(null, { status: 201 }); }
+  if (method === 'GET' && u.pathname.startsWith('/rest/documents/')) return res({ status: 'AVAILABLE' });
   if (method === 'PUT' && u.host === 'upload.linkedin.test') { lin.uploads.push(init.body.length); return new Response(null, { status: 201 }); }
   if (method === 'GET' && u.pathname.startsWith('/rest/images/')) return res({ status: 'AVAILABLE' });
   if (method === 'POST' && u.pathname === '/rest/posts') {
@@ -416,6 +430,36 @@ test('post: a link note posts its preview picture as an image, never the link', 
   const sent = lin.posts[0].body;
   assert.deepEqual(sent.content, { media: { id: 'urn:li:image:I1', altText: 'Gold is not leaving vaults' } });
   assert.doesNotMatch(JSON.stringify(sent), /the-ken\.com|kashishkapoor\.com/);
+});
+
+const PDF_B64 = Buffer.from('%PDF-1.7\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n').toString('base64');
+const pdfNote = (over = {}) => note({ frontmatter: { title: 'Deck', doc: { src: '/notes/media/quick-commerce/quick-commerce.pdf', title: 'Quick commerce deck', size: 40 }, ...over }, files: [{ name: 'quick-commerce.pdf', base64: PDF_B64 }] });
+
+test('a PDF is committed with the note; fakes, wrong names and missing files are refused', async () => {
+  const ok = await call('publish', { method: 'POST', body: pdfNote() });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.ok(gh.files.has('public/notes/media/quick-commerce/quick-commerce.pdf'));
+  resetGitHub();
+  const fake = await call('publish', { method: 'POST', body: { ...pdfNote(), files: [{ name: 'quick-commerce.pdf', base64: WEBP_B64 }] } });
+  assert.equal(fake.status, 400);
+  const missing = await call('publish', { method: 'POST', body: { ...pdfNote(), files: [] } });
+  assert.equal(missing.status, 400);
+  const elsewhere = await call('publish', { method: 'POST', body: pdfNote({ doc: { src: '/notes/media/quick-commerce/other.pdf', title: 'X', size: 40 } }) });
+  assert.equal(elsewhere.status, 422);
+  const huge = await call('publish', { method: 'POST', body: pdfNote({ doc: { src: '/notes/media/quick-commerce/quick-commerce.pdf', title: 'X', size: 16 * 1024 * 1024 } }) });
+  assert.equal(huge.status, 422);
+});
+
+test('post: a note with a PDF goes up as a LinkedIn document, read from the repo; its photos stay off', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: { ...pdfNote({ images: [{ src: '/notes/media/quick-commerce/1.webp', alt: 'A', w: 2, h: 1 }] }), files: [{ name: 'quick-commerce.pdf', base64: PDF_B64 }, { name: '1.webp', base64: WEBP_B64 }] } });
+  gh.files.set('public/notes/media/quick-commerce/quick-commerce.pdf', { text: '%PDF-1.7 bytes', sha: 'pdf1' });
+  const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'My deck.' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(lin.posts[0].body.content, { media: { id: 'urn:li:document:D1', title: 'Quick commerce deck' } });
+  assert.equal(lin.docUploads[0], '%PDF-1.7 bytes');
+  assert.equal(lin.images, 0);
 });
 
 test('post: a note without pictures is plain text, with no link card (links cost reach)', async () => {

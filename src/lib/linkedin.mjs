@@ -138,17 +138,41 @@ async function uploadImage(env, login, bytes, wait) {
   return image;
 }
 
+/** Upload one PDF; LinkedIn returns a document id to attach to the post. */
+async function uploadDocument(env, login, bytes, wait) {
+  const init = await (await call(env, login, 'POST', '/rest/documents?action=initializeUpload', { initializeUploadRequest: { owner: login.person } })).json();
+  const { uploadUrl, document } = init?.value || {};
+  if (!uploadUrl || !document) throw new HttpError(502, 'LinkedIn did not give a place to upload the PDF.');
+  const put = await fetch(uploadUrl, { method: 'PUT', headers: { Authorization: `Bearer ${login.token}`, 'Content-Type': 'application/pdf' }, body: bytes });
+  if (!put.ok) throw new HttpError(502, `LinkedIn would not take the PDF (${put.status}).`);
+  for (let i = 0; i < 20; i++) {
+    const s = await (await call(env, login, 'GET', `/rest/documents/${encodeURIComponent(document)}`)).json().catch(() => ({}));
+    if (s?.status === 'AVAILABLE') return document;
+    if (s?.status === 'PROCESSING_FAILED') throw new HttpError(502, 'LinkedIn could not process the PDF (over 300 pages, or a protected file?).');
+    await wait(1500);
+  }
+  throw new HttpError(503, 'LinkedIn is still processing the PDF. Tap Post again in a minute.');
+}
+
 /**
  * Post to the member's own profile. pictures: [{ bytes, alt }] (JPEG);
- * article: { url, title } when there are no pictures. Returns the post's address.
+ * document: { bytes, title } (a PDF; wins over pictures). Returns the post's address.
  */
-export async function createPost(env, login, { text, pictures = [], article }, { wait = pause } = {}) {
+export async function createPost(env, login, { text, pictures = [], article, document }, { wait = pause } = {}) {
+  if (document) {
+    const id = await uploadDocument(env, login, document.bytes, wait);
+    return publishPost(env, login, text, { media: { id, title: String(document.title || '').slice(0, 400) } });
+  }
   const imgs = [];
   for (const p of pictures) imgs.push({ id: await uploadImage(env, login, p.bytes, wait), altText: String(p.alt || '').slice(0, 4000) });
   const content = imgs.length === 1 ? { media: { id: imgs[0].id, altText: imgs[0].altText } }
     : imgs.length > 1 ? { multiImage: { images: imgs } }
     : article ? { article: { source: article.url, title: String(article.title || '').slice(0, 400) } }
     : null;
+  return publishPost(env, login, text, content);
+}
+
+async function publishPost(env, login, text, content) {
   const r = await call(env, login, 'POST', '/rest/posts', {
     author: login.person,
     commentary: escapeCommentary(text),

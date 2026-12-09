@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
-  xText, xLength, linkedinText, linkedinPictures, cleanFrontmatter, jsonForScript,
+  xText, xLength, linkedinText, linkedinPictures, youtubeId, cleanFrontmatter, jsonForScript,
   proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
 } from './notes-core.mjs';
 
@@ -130,6 +130,15 @@ test('a heading taken from the first line is not repeated in X or LinkedIn text'
   assert.equal(xText({ title: 'Astro keeps shipping', body, url: 'https://k.com/n/' }), 'Astro keeps shipping\n\nThe model is just files.\n\nhttps://k.com/n/');
   assert.equal(linkedinText({ title: 'Astro keeps shipping', body }), 'Astro keeps shipping\n\nThe model is just files.');
   assert.equal(linkedinText({ title: 'Other heading', body }), `Other heading\n\n${body}`);
+});
+
+test('youtubeId reads every common YouTube link shape, and nothing else', () => {
+  for (const u of ['https://www.youtube.com/watch?v=o99Qovw3iK0', 'https://youtu.be/o99Qovw3iK0?t=5', 'https://m.youtube.com/watch?v=o99Qovw3iK0&feature=share', 'https://www.youtube.com/shorts/o99Qovw3iK0', 'https://www.youtube.com/embed/o99Qovw3iK0', 'https://youtube.com/live/o99Qovw3iK0?si=x']) {
+    assert.equal(youtubeId(u), 'o99Qovw3iK0', u);
+  }
+  for (const u of ['https://www.youtube.com/@kashish', 'https://example.com/watch?v=o99Qovw3iK0', 'https://youtube.com.evil.com/watch?v=o99Qovw3iK0', 'not a url', 'https://youtu.be/short']) {
+    assert.equal(youtubeId(u), null, u);
+  }
 });
 
 test('linkedinPictures: photos first, else a link note\'s preview picture, else none', () => {

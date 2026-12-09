@@ -709,6 +709,9 @@ main {
 .src .dom { font-family: var(--font-mono); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); overflow-wrap: anywhere; }
 .src .tt { font-family: var(--font-serif); font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
 .src:hover .tt { color: var(--accent); }
+.ndoc > div { padding-left: 58px; position: relative; }
+.ndoc > div::before { content: 'PDF'; position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 30px; height: 38px; display: grid; place-items: end center; padding-bottom: 5px; box-sizing: border-box; border: 1.5px solid var(--accent); border-radius: 3px; font: 700 8px var(--font-mono); letter-spacing: .04em; color: var(--accent); }
+.ndoc .open { font-size: 13.5px; font-weight: 600; color: var(--accent); }
 .src img { width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover; border: 0; border-left: 1px solid var(--rule); border-radius: 0; }
 
 /* One note's page */
