@@ -73,18 +73,19 @@ beforeEach(() => {
     const s = String(url);
     if (s === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') { certs.fetches++; return new Response(JSON.stringify({ keys: certs.keys })); }
     if (s.startsWith('https://api.github.com/')) return fakeGitHub(s, init);
+    if (s.startsWith('https://api.linkedin.com/') || s.startsWith('https://www.linkedin.com/oauth/') || s.startsWith('https://upload.linkedin.test/')) return fakeLinkedIn(s, init);
     if (web[s]) return web[s]();
     throw new Error(`unexpected fetch ${s}`);
   };
 });
 
-async function call(route, { method = 'GET', body, auth = true, headers = {} } = {}) {
+async function call(route, { method = 'GET', body, auth = true, headers = {}, env = ENV } = {}) {
   const h = new Headers({ ...headers });
   if (auth) h.set('Cf-Access-Jwt-Assertion', typeof auth === 'string' ? auth : await token());
   if (body !== undefined) { h.set('Content-Type', 'application/json'); if (!h.has('Origin')) h.set('Origin', ORIGIN); }
   const [r, qs] = route.split('?');
   const req = new Request(`${ORIGIN}/admin/api/${route}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
-  const res = await handle(req, ENV, r);
+  const res = await handle(req, env, r);
   const type = res.headers.get('Content-Type') || '';
   return { status: res.status, data: type.includes('json') ? await res.json() : await res.arrayBuffer(), headers: res.headers };
 }
@@ -303,4 +304,171 @@ test('preview-image only passes real picture types, with nosniff', async () => {
 
 test('readPreview falls back to <title> and the host name', () => {
   assert.deepEqual(readPreview('<title> Plain  page </title>', 'https://www.example.org/x'), { url: 'https://www.example.org/x', title: 'Plain page', site: 'example.org', description: '', image: undefined });
+});
+
+/* ─── LinkedIn ─── */
+
+import { escapeCommentary, apiVersion } from './linkedin.mjs';
+
+const kv = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } }; };
+let lin; // what fake LinkedIn saw
+function fakeLinkedIn(url, init = {}) {
+  const u = new URL(url);
+  const method = init.method || 'GET';
+  const res = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
+  lin.calls.push(`${method} ${u.pathname}`);
+  if (u.pathname === '/oauth/v2/accessToken') {
+    const f = new URLSearchParams(init.body);
+    lin.tokenForm = f;
+    return f.get('code') === 'good' ? res({ access_token: 'li-token', expires_in: 5184000 }) : res({ error: 'invalid_grant' }, 400);
+  }
+  if (u.pathname === '/v2/userinfo') return res({ sub: 'abc123', name: 'Kashish Kapoor' });
+  if (init.headers?.Authorization !== 'Bearer li-token') return res({ message: 'Invalid access token' }, 401);
+  if (u.pathname === '/rest/images' && u.searchParams.get('action') === 'initializeUpload') {
+    const n = ++lin.images;
+    return res({ value: { uploadUrl: `https://upload.linkedin.test/${n}`, image: `urn:li:image:I${n}` } });
+  }
+  if (method === 'PUT' && u.host === 'upload.linkedin.test') { lin.uploads.push(init.body.length); return new Response(null, { status: 201 }); }
+  if (method === 'GET' && u.pathname.startsWith('/rest/images/')) return res({ status: 'AVAILABLE' });
+  if (method === 'POST' && u.pathname === '/rest/posts') {
+    lin.posts.push({ body: JSON.parse(init.body), version: init.headers['LinkedIn-Version'] });
+    if (lin.failPost) return res({ message: 'boom' }, 500);
+    return new Response(null, { status: 201, headers: { 'x-restli-id': `urn:li:share:${lin.posts.length}` } });
+  }
+  throw new Error(`fake LinkedIn: unhandled ${method} ${url}`);
+}
+const LI = () => ({ ...ENV, LINKEDIN_CLIENT_ID: 'cid', LINKEDIN_CLIENT_SECRET: 'secret', ADMIN_KV: kv() });
+const JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64');
+async function connected(env) {
+  const go = await call('linkedin/connect', { env });
+  const state = new URL(go.headers.get('Location')).searchParams.get('state');
+  return call(`linkedin/callback?code=good&state=${state}`, { env });
+}
+beforeEach(() => { lin = { calls: [], posts: [], images: 0, uploads: [] }; });
+
+test('LinkedIn status says what is missing; nothing is set up by default', async () => {
+  assert.deepEqual((await call('linkedin/status')).data, { setup: false, connected: false });
+  const env = LI();
+  assert.deepEqual((await call('linkedin/status', { env })).data, { setup: true, connected: false });
+  assert.equal((await call('linkedin/connect')).status, 503);
+});
+
+test('connect: the sign-in must start here (state) and ends with a stored login', async () => {
+  const env = LI();
+  const go = await call('linkedin/connect', { env });
+  assert.equal(go.status, 302);
+  const to = new URL(go.headers.get('Location'));
+  assert.equal(to.origin + to.pathname, 'https://www.linkedin.com/oauth/v2/authorization');
+  assert.equal(to.searchParams.get('scope'), 'openid profile w_member_social');
+  assert.equal(to.searchParams.get('redirect_uri'), 'https://kashishkapoor.com/admin/api/linkedin/callback');
+  const forged = await call('linkedin/callback?code=good&state=made-up', { env });
+  assert.equal(forged.status, 400);
+  assert.equal(lin.calls.length, 0, 'a forged state never reaches LinkedIn');
+  const ok = await call(`linkedin/callback?code=good&state=${to.searchParams.get('state')}`, { env });
+  assert.equal(ok.status, 200);
+  assert.match(new TextDecoder().decode(ok.data), /Posting as Kashish Kapoor/);
+  assert.equal(lin.tokenForm.get('client_secret'), 'secret');
+  const st = (await call('linkedin/status', { env })).data;
+  assert.equal(st.connected, true);
+  assert.equal(st.name, 'Kashish Kapoor');
+  assert.ok(st.expiresAt > Date.now() + 59 * 86400000);
+  assert.equal('token' in st, false, 'the login itself never goes to the browser');
+  const again = await call(`linkedin/callback?code=good&state=${to.searchParams.get('state')}`, { env });
+  assert.equal(again.status, 400, 'a state works once');
+});
+
+test('the LinkedIn routes sit behind the same login gate', async () => {
+  const env = LI();
+  assert.equal((await call('linkedin/status', { env, auth: false })).status, 401);
+  assert.equal((await call('linkedin/connect', { env, auth: false })).status, 401);
+  assert.equal((await call('linkedin/post', { env, method: 'POST', body: { slug: 'x', text: 'hi' }, auth: false })).status, 401);
+});
+
+test('post: pictures go up as images, then the link is saved on the note, once', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: note({ frontmatter: { title: 'Chart', images: [{ src: '/notes/media/quick-commerce/1.webp', alt: 'Bar chart', w: 2, h: 1 }, { src: '/notes/media/quick-commerce/2.webp', alt: 'Map', w: 2, h: 1 }] }, files: [{ name: '1.webp', base64: WEBP_B64 }, { name: '2.webp', base64: WEBP_B64 }] }) });
+  const text = 'Quick commerce (part 1): #moats @ 10 mins';
+  const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text, pictures: [JPEG_B64, JPEG_B64] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.url, 'https://www.linkedin.com/feed/update/urn:li:share:1/');
+  const sent = lin.posts[0].body;
+  assert.equal(sent.author, 'urn:li:person:abc123');
+  assert.equal(sent.visibility, 'PUBLIC');
+  assert.equal(sent.commentary, 'Quick commerce \\(part 1\\): \\#moats \\@ 10 mins');
+  assert.deepEqual(sent.content.multiImage.images, [{ id: 'urn:li:image:I1', altText: 'Bar chart' }, { id: 'urn:li:image:I2', altText: 'Map' }]);
+  assert.match(lin.posts[0].version, /^\d{6}$/);
+  const saved = [...gh.files.entries()].find(([k]) => k.endsWith('-quick-commerce.md'))[1].text;
+  assert.match(saved, /\nsyndication: \{"linkedin":"https:\/\/www\.linkedin\.com\/feed\/update\/urn:li:share:1\/"\}/);
+  const twice = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text, pictures: [JPEG_B64, JPEG_B64] } });
+  assert.equal(twice.status, 409);
+  assert.equal(twice.data.url, r.data.url);
+  assert.equal(lin.posts.length, 1, 'never posted twice');
+});
+
+test('post: a note without pictures carries a card to the note page', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'The moat is real estate.' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(lin.posts[0].body.content, { article: { source: 'https://kashishkapoor.com/notes/quick-commerce/', title: 'Quick commerce' } });
+});
+
+test('post: if saving the link fails after posting, a retry saves it without posting again', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const realFetch = globalThis.fetch;
+  let broke = false;
+  globalThis.fetch = async (url, init) => {
+    if (!broke && String(url).includes('/git/ref/heads/main') && lin.posts.length) { broke = true; return new Response(JSON.stringify({ message: 'down' }), { status: 500 }); }
+    return realFetch(url, init);
+  };
+  const first = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'hi' } });
+  globalThis.fetch = realFetch;
+  assert.equal(first.status, 503);
+  const retry = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'hi' } });
+  assert.equal(retry.status, 200);
+  assert.equal(lin.posts.length, 1);
+  assert.equal(retry.data.url, 'https://www.linkedin.com/feed/update/urn:li:share:1/');
+});
+
+test('post: refused before LinkedIn when not connected, too long, wrong pictures or not a JPEG', async () => {
+  const env = LI();
+  await call('publish', { method: 'POST', env, body: note({ frontmatter: { title: 'Chart', images: [{ src: '/notes/media/quick-commerce/1.webp', alt: 'A', w: 2, h: 1 }] }, files: [{ name: '1.webp', base64: WEBP_B64 }] }) });
+  const notYet = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'hi', pictures: [JPEG_B64] } });
+  assert.equal(notYet.status, 409);
+  assert.equal(notYet.data.linkedin, 'reconnect');
+  await connected(env);
+  const bad = async (body) => (await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'hi', pictures: [JPEG_B64], ...body } })).status;
+  assert.equal(await bad({ text: 'x'.repeat(3001) }), 400);
+  assert.equal(await bad({ text: '  ' }), 400);
+  assert.equal(await bad({ pictures: [] }), 400);
+  assert.equal(await bad({ pictures: [WEBP_B64] }), 400);
+  assert.equal(await bad({ slug: '../etc' }), 400);
+  assert.equal(await bad({ slug: 'no-such-note' }), 404);
+  assert.equal(lin.posts.length, 0);
+});
+
+test('an expired or revoked LinkedIn login asks to reconnect', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const login = JSON.parse(env.ADMIN_KV.m.get('linkedin:login'));
+  env.ADMIN_KV.m.set('linkedin:login', JSON.stringify({ ...login, token: 'revoked' }));
+  const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'hi' } });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.linkedin, 'reconnect');
+  env.ADMIN_KV.m.set('linkedin:login', JSON.stringify({ ...login, expiresAt: Date.now() - 1 }));
+  assert.equal((await call('linkedin/status', { env })).data.connected, false);
+  assert.equal((await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'hi' } })).data.linkedin, 'reconnect');
+});
+
+test('LinkedIn text escaping and API version', () => {
+  assert.equal(escapeCommentary('a_b *c* [d](e) {f} <g> ~h | i \\ j'), 'a\\_b \\*c\\* \\[d\\]\\(e\\) \\{f\\} \\<g\\> \\~h \\| i \\\\ j');
+  assert.equal(escapeCommentary('Plain words, “quotes” and 10%.'), 'Plain words, “quotes” and 10%.');
+  assert.equal(apiVersion({}, new Date('2026-12-09T00:00:00Z')), '202610');
+  assert.equal(apiVersion({}, new Date('2026-01-15T00:00:00Z')), '202511');
+  assert.equal(apiVersion({ LINKEDIN_VERSION: '202608' }), '202608');
 });

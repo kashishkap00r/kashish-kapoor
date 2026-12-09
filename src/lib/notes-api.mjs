@@ -12,18 +12,19 @@
 //   GITHUB_TOKEN     fine-grained token, this repo only: Contents read/write, Actions read
 //   GITHUB_REPO      e.g. kashishkap00r/kashish-kapoor
 //   GITHUB_BRANCH    optional, default main
+//   LinkedIn posting: see src/lib/linkedin.mjs (LINKEDIN_CLIENT_ID/SECRET, ADMIN_KV)
 //
 // Server rules: paths are built here from the slug and date, never taken
 // from the request; every note passes validateNote() before any commit.
 
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
-  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES,
+  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, noteUrl,
 } from './notes-core.mjs';
+import { HttpError } from './http-error.mjs';
+import * as linkedin from './linkedin.mjs';
 
-export class HttpError extends Error {
-  constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
-}
+export { HttpError };
 
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });
@@ -369,6 +370,58 @@ export async function deployStatus(env, sha) {
   return { state, url: run.html_url };
 }
 
+/* ─── LinkedIn ─── */
+
+const MAX_LI_PICTURE = 5 * 1024 * 1024;
+
+/**
+ * Post a published note to LinkedIn, then save the post's link on the note.
+ * pictures: the note's pictures as JPEG base64, in the note's order (the
+ * browser converts them: LinkedIn takes no WebP). A note posts at most once.
+ */
+export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
+  const se = slugError(slug);
+  if (se) throw new HttpError(400, se);
+  if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'The LinkedIn post is empty.');
+  if (text.length > linkedin.POST_LIMIT) throw new HttpError(400, `LinkedIn posts stop at ${linkedin.POST_LIMIT} characters; this one is ${text.length}.`);
+  if (!Array.isArray(pictures)) throw new HttpError(400, 'pictures must be a list.');
+  const login = await linkedin.requireLogin(env);
+
+  const gh = github(env);
+  const found = await findNote(gh, slug);
+  const file = found && (await gh.file(found.path));
+  if (!file) throw new HttpError(404, 'That note no longer exists.');
+  const { fm, body } = parseMarkdown(file.text);
+  if (fm.syndication?.linkedin) throw new HttpError(409, 'This note is already on LinkedIn.', { url: fm.syndication.linkedin });
+
+  let url = await env.ADMIN_KV.get(linkedin.postedKey(slug));
+  if (!url) {
+    const want = fm.images || [];
+    if (pictures.length !== want.length) throw new HttpError(400, `The note has ${want.length} picture(s) but ${pictures.length} came with the post. Reload and try again.`);
+    const pics = pictures.map((b64, i) => {
+      let bytes;
+      try { bytes = Uint8Array.from(atob(String(b64 || '')), (c) => c.charCodeAt(0)); } catch { bytes = new Uint8Array(); }
+      if (!JPEG(bytes) || bytes.length > MAX_LI_PICTURE) throw new HttpError(400, `Picture ${i + 1} is not a JPEG under 5 MB.`);
+      return { bytes, alt: want[i]?.alt };
+    });
+    url = await linkedin.createPost(env, login, { text, pictures: pics, article: { url: noteUrl(slug), title: fm.title } });
+    // Mark it before anything else can fail: a retry then only saves the link.
+    await env.ADMIN_KV.put(linkedin.postedKey(slug), url);
+  }
+  const res = await publish(env, {
+    mode: 'update', slug, date: fm.date, body, files: [], sha: found.sha,
+    frontmatter: { ...fm, syndication: { ...(fm.syndication || {}), linkedin: url } },
+  });
+  return { url, commit: res.commit, sha: res.sha, unchanged: !!res.unchanged };
+}
+
+const page = (title, text, status = 200) => new Response(
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>`
+  + `<body style="font:17px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 20px"><h1 style="font-size:22px">${title}</h1><p>${text}</p><p><a href="/admin/">Back to the admin</a></p>`,
+  { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" } },
+);
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 /* ─── Router ─── */
 
 export async function handle(request, env, route) {
@@ -416,6 +469,21 @@ export async function handle(request, env, route) {
       }
       case 'POST delete':
         return json(await removeNote(env, await readJson(request)));
+      case 'GET linkedin/status':
+        return json(await linkedin.loginStatus(env));
+      case 'GET linkedin/connect':
+        return new Response(null, { status: 302, headers: { Location: await linkedin.connectUrl(env), 'Cache-Control': 'no-store' } });
+      case 'GET linkedin/callback':
+        try {
+          const who = await linkedin.finishConnect(env, q);
+          const days = Math.round((who.expiresAt - Date.now()) / 86400000);
+          return page('LinkedIn connected', `Posting as ${escHtml(who.name || 'you')}. The login lasts ${days} days; the admin reminds you before it runs out. You can close this tab.`);
+        } catch (e) {
+          if (!(e instanceof HttpError)) throw e;
+          return page('LinkedIn did not connect', escHtml(e.message), e.status);
+        }
+      case 'POST linkedin/post':
+        return json(await shareOnLinkedIn(env, await readJson(request)));
       default:
         throw new HttpError(404, 'No such admin action.');
     }

@@ -372,7 +372,10 @@ async function publish() {
 
 /* ─── Published screen ─── */
 let pollTimer;
+let siteLive = false; // the published version is on the site (LinkedIn posting waits for it)
 function setLive(state, text, href) {
+  siteLive = state === 'live';
+  renderLinkedIn();
   const el = $('#live');
   el.dataset.state = state;
   $('span', el).innerHTML = href ? `${esc(text)} · <a href="${esc(href)}" target="_blank" rel="noopener">see log</a>` : esc(text);
@@ -384,6 +387,8 @@ function showDone() {
   link.href = url;
   link.textContent = url.replace('https://', '');
   $('#li-text').value = linkedinText({ title: P.fm.title, body: P.body, url, quote: P.fm.quote });
+  countLi();
+  loadLinkedIn();
   $('#x-text').value = xText({ title: P.fm.title, body: P.body, url });
   countX();
   $('#s-li').value = P.fm.syndication?.linkedin || '';
@@ -407,6 +412,90 @@ function showDone() {
   };
   pollTimer = setTimeout(poll, 6000);
 }
+/* ─── LinkedIn: post straight from here (server holds the login) ─── */
+let li = null; // { setup, connected, name, expiresAt }
+let liBusy = false;
+const LI_LIMIT = 3000;
+async function loadLinkedIn() {
+  try { li = await api('linkedin/status'); } catch { li = null; }
+  renderLinkedIn();
+  return li;
+}
+function countLi() {
+  const n = $('#li-text').value.length;
+  const el = $('#li-count');
+  el.textContent = `· ${n} / ${LI_LIMIT}`;
+  el.classList.toggle('over', n > LI_LIMIT);
+  renderLinkedIn();
+}
+function renderLinkedIn() {
+  const btn = $('#post-li');
+  const st = $('#li-state');
+  if (!btn || !lastPublished) return;
+  const posted = lastPublished.fm.syndication?.linkedin;
+  const connect = (word) => `<a href="${API}linkedin/connect" target="_blank" rel="noopener" data-li-connect>${word} LinkedIn ↗</a>`;
+  let msg = '';
+  let ready = false;
+  if (posted) msg = `On LinkedIn ✓ <a href="${esc(posted)}" target="_blank" rel="noopener">See the post ↗</a>`;
+  else if (liBusy) msg = 'Posting to LinkedIn…';
+  else if (!li) msg = 'Checking LinkedIn…';
+  else if (!li.setup) msg = 'Direct posting is not set up yet. Use Copy &amp; open.';
+  else if (!li.connected) msg = `${connect(li.expiresAt ? 'Reconnect' : 'Connect')}, then come back here to post.`;
+  else {
+    const days = Math.max(0, Math.floor((li.expiresAt - Date.now()) / 86400000));
+    msg = `Posts to your profile as ${esc(li.name || 'you')}${!siteLive ? ' once the note is live' : ''}. Login good for ${days} day${days === 1 ? '' : 's'}${days <= 7 ? ` · ${connect('Reconnect')}` : ''}.`;
+    ready = siteLive && $('#li-text').value.trim().length > 0 && $('#li-text').value.length <= LI_LIMIT;
+  }
+  st.innerHTML = msg;
+  btn.disabled = !ready || liBusy;
+  btn.textContent = posted ? 'Posted' : 'Post';
+}
+/** A site picture as JPEG base64 (LinkedIn takes no WebP). */
+async function jpegBase64(src) {
+  const r = await fetch(src, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`Could not load the picture ${src} (${r.status}).`);
+  const bmp = await createImageBitmap(await r.blob());
+  const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k);
+  c.height = Math.round(bmp.height * k);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function postLinkedIn() {
+  const P = lastPublished;
+  if (!P || liBusy) return;
+  if (!confirm('Post this to your LinkedIn profile now? Everyone can see it.')) return;
+  liBusy = true;
+  renderLinkedIn();
+  try {
+    const pictures = [];
+    for (const img of P.fm.images || []) pictures.push(await jpegBase64(img.src));
+    const res = await api('linkedin/post', { slug: P.slug, text: $('#li-text').value, pictures });
+    const fm = { ...P.fm, syndication: { ...(P.fm.syndication || {}), linkedin: res.url } };
+    lastPublished = { ...P, fm, sha: res.sha ?? P.sha };
+    $('#s-li').value = res.url;
+    showError('Posted on LinkedIn. The note shows the link after the next build.', true);
+  } catch (e) {
+    if (e.data?.url) {
+      lastPublished = { ...P, fm: { ...P.fm, syndication: { ...(P.fm.syndication || {}), linkedin: e.data.url } } };
+      $('#s-li').value = e.data.url;
+    }
+    if (e.data?.linkedin === 'reconnect') li = { ...(li || {}), connected: false };
+    showError(e.message);
+  } finally {
+    liBusy = false;
+    renderLinkedIn();
+  }
+}
+
 function countX() {
   const n = xLength($('#x-text').value);
   const el = $('#x-count');
@@ -589,11 +678,21 @@ export function start() {
   $('#done-new').addEventListener('click', () => { S = blank(); previewFor = ''; fill(); location.hash = 'compose'; });
   $('#x-text').addEventListener('input', countX);
   $('#copy-li').addEventListener('click', () => copyOpen($('#li-text').value, `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent($('#li-text').value)}`));
+  $('#post-li').addEventListener('click', postLinkedIn);
+  $('#li-text').addEventListener('input', countLi);
+  // After connecting in the other tab, coming back here re-checks the login.
+  window.addEventListener('focus', () => { if (document.body.dataset.s === 'done') loadLinkedIn(); });
   $('#copy-x').addEventListener('click', () => copyOpen($('#x-text').value, `https://x.com/intent/post?text=${encodeURIComponent($('#x-text').value)}`));
   $('#s-save').addEventListener('click', saveSyndication);
   $('#search').addEventListener('input', filterList);
 
   loadIndex().then(() => renderTopics());
+  api('linkedin/status').then((s) => {
+    const days = s.connected ? Math.floor((s.expiresAt - Date.now()) / 86400000) : -1;
+    if (!s.setup || !s.expiresAt || days >= 7) return;
+    showError(days < 0 ? 'Your LinkedIn login ran out.' : `Your LinkedIn login runs out in ${days} day${days === 1 ? '' : 's'}.`, true);
+    $('#banner span').insertAdjacentHTML('beforeend', ` <a href="${API}linkedin/connect" target="_blank" rel="noopener">Reconnect LinkedIn ↗</a>`);
+  }).catch(() => {});
   api('me').catch((e) => showError(e.status === 500 ? e.message : `Can't reach the admin server: ${e.message}`));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).catch(() => {});
 }

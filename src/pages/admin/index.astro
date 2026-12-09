@@ -107,8 +107,9 @@ import '../../styles/global.css';
       <h2>Published. Now share it.</h2>
       <a class="hint url" id="done-url" target="_blank" rel="noopener"></a>
       <div class="copy">
-        <header><span class="k">LinkedIn</span><button type="button" id="copy-li">Copy &amp; open</button></header>
+        <header><span class="k">LinkedIn <span class="n" id="li-count"></span></span><span class="btns"><button type="button" class="alt" id="copy-li">Copy &amp; open</button><button type="button" id="post-li" disabled>Post</button></span></header>
         <textarea id="li-text" rows="8" aria-label="LinkedIn post"></textarea>
+        <p class="li-state" id="li-state" aria-live="polite"></p>
       </div>
       <div class="copy">
         <header><span class="k">X <span class="n" id="x-count"></span></span><button type="button" id="copy-x">Copy &amp; open</button></header>
@@ -215,6 +216,14 @@ import '../../styles/global.css';
   .copy header { display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 8px 13px; border-bottom: 1px solid var(--rule); }
   .copy header button { height: 44px; padding: 0 14px; border-radius: 6px; border: 0; background: var(--text); color: var(--bg); font-weight: 700; }
   .copy textarea { border: 0; min-height: 0; font-size: 15px; }
+  .copy .btns { display: flex; gap: 6px; margin-left: auto; }
+  .copy header:has(.btns) { flex-wrap: wrap; gap: 8px; }
+  .copy .btns button { white-space: nowrap; }
+  .copy header button.alt { background: var(--bg); color: var(--text); border: 1.5px solid var(--rule-2); }
+  .copy header button:disabled { opacity: .45; }
+  .li-state { margin: 0; padding: 9px 13px; border-top: 1px solid var(--rule); font-size: 14px; color: var(--muted); }
+  .li-state:empty { display: none; }
+  .li-state a { color: var(--accent); font-weight: 700; }
   .copy .n { color: var(--muted); }
   .copy .n.over { color: var(--accent); }
   .synd { display: flex; flex-direction: column; gap: 8px; }
