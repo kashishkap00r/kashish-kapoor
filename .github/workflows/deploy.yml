@@ -8,6 +8,14 @@ on:
   # Allow manual runs from the Actions tab
   workflow_dispatch:
 
+# One deploy queue per branch, shared with sync-content.yml: never two deploys
+# racing for the same Pages branch, and the newest waiting run wins (GitHub
+# keeps one pending run per group and cancels older pending ones). Notes
+# published from /admin land here as commits on main.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -26,6 +34,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Test (shared note rules + admin API)
+        run: npm test
 
       - name: Build site
         run: npm run build

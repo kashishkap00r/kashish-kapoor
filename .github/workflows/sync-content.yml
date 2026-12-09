@@ -12,8 +12,10 @@ on:
 permissions:
   contents: write          # least privilege: only needs to commit refreshed JSON
 
+# Same queue as deploy.yml, so a note published from /admin and the weekly
+# sync never deploy over each other.
 concurrency:
-  group: sync-content
+  group: pages-refs/heads/main
   cancel-in-progress: false
 
 jobs:
@@ -44,6 +46,8 @@ jobs:
             echo "No content changes."
           else
             git commit -m "chore: sync work content"
+            # A note may have been published from /admin since checkout.
+            git pull --rebase origin main
             git push
           fi
 

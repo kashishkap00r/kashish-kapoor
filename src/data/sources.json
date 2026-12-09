@@ -35,5 +35,9 @@
     ],
     "manualInclude": [],
     "exclude": []
+  },
+  "linkedin": {
+    "_note": "LinkedIn posts become notes: npm run import:linkedin -- path/to/Shares.csv (from LinkedIn's data export). List post URLs here to skip them.",
+    "exclude": []
   }
 }
