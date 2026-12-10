@@ -4,7 +4,7 @@ date: "2026-12-10T12:15:35+05:30"
 topics: ["Banking","Business","Markets"]
 link: {"url":"https://x.com/_RituSingh/status/2130652370262794692","title":"Ritu Singh (@_RituSingh) on X","site":"X (formerly Twitter)"}
 images: [{"src":"/notes/media/mfi-sector-s-long-awaited-recovery-might-hit/1.webp","alt":"MFI sector's (long awaited) recovery might hit another hiccup!","w":892,"h":869}]
-syndication: {"linkedin":"https://www.linkedin.com/feed/update/urn:li:share:7536682986885517313/"}
+syndication: {"linkedin":"https://www.linkedin.com/feed/update/urn:li:share:7536682986885517313/","x":"https://x.com/kashishkap00r/status/2130917578444841235"}
 ---
 
 I’ve been tracking the MFI sector for the past eight quarters, watching the credit cycle unfold in front of me. I’ve never been this close to seeing a credit cycle play out, so I’m excited about these times. The sector had really gone to the dogs, and then we saw a recovery. I’ve covered this multiple times for Zerodha, through [podcasts](https://subtextbyzerodha.substack.com/p/tamal-bandyopadhyay-on-microfinance), [research](https://thechatter.zerodha.com/p/has-the-microfinance-credit-cycle) and articles.
