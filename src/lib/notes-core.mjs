@@ -17,9 +17,9 @@ export const SITE = 'https://kashishkapoor.com';
 export const NOTES_DIR = 'src/content/notes';
 export const MEDIA_DIR = 'public/notes/media';
 export const RESERVED_SLUGS = new Set(['kind', 'topic', 'rss', 'topics', 'page', 'media', 'admin', 'index']);
-export const KINDS = ['note', 'link', 'quote', 'image'];
-export const KIND_LABEL = { note: 'Note', link: 'Link', quote: 'Quote', image: 'Image' };
-export const KIND_PLURAL = { note: 'Notes', link: 'Links', quote: 'Quotes', image: 'Images' };
+export const KINDS = ['note', 'link', 'quote', 'image', 'video'];
+export const KIND_LABEL = { note: 'Note', link: 'Link', quote: 'Quote', image: 'Image', video: 'Video' };
+export const KIND_PLURAL = { note: 'Notes', link: 'Links', quote: 'Quotes', image: 'Images', video: 'Videos' };
 export const SEED_TOPICS = ['Markets', 'Business', 'Energy', 'Pharma', 'Policy', 'Tech', 'Life'];
 export const MAX_TOPICS = 5;
 export const X_LIMIT = 280;
@@ -99,7 +99,7 @@ export const topicSlug = (t) => slugify(t);
 
 export function deriveKind(fm) {
   if (fm?.quote?.text) return 'quote';
-  if (Array.isArray(fm?.images) && fm.images.length) return 'image';
+  if (Array.isArray(fm?.images) && fm.images.length) return fm.images[0]?.video ? 'video' : 'image';
   if (fm?.link?.url) return 'link';
   return 'note';
 }
@@ -158,6 +158,8 @@ export function validateNote(fm, slug) {
       fm.images.forEach((img, i) => {
         checkImage(img, `Picture ${i + 1}`);
         if (typeof img?.alt !== 'string' || !img.alt.trim()) errs.push(`Picture ${i + 1} needs a short description (for screen readers).`);
+        // A video's still frame: the picture links to the video (e.g. the LinkedIn post) behind a play button.
+        if (img?.video !== undefined && !isHttp(img.video)) errs.push(`Picture ${i + 1}'s video link must start with http:// or https://.`);
       });
     }
   }
@@ -391,17 +393,50 @@ export function youtubeId(raw) {
  * A note with a PDF posts the PDF instead (LinkedIn posts hold one kind of media).
  */
 export function linkedinPictures(fm) {
-  if (fm?.doc) return []; // a PDF goes up as a LinkedIn document, which carries no pictures
-  if (fm?.images?.length) return fm.images.map((i) => ({ src: i.src, alt: i.alt || '' }));
-  if (fm?.link?.image) return [{ src: fm.link.image, alt: fm.link.title || fm.title || '' }];
-  return [];
+  return pictureOptions(fm, { pdf: true })[0].pictures;
+}
+
+/**
+ * What a cross-post can show, best first: the PDF (LinkedIn only: pdf true),
+ * the note's own pictures, the link's preview picture, or nothing. The first
+ * is the default; Kashish can pick another in the admin.
+ */
+export function pictureOptions(fm, { pdf = false } = {}) {
+  const out = [];
+  if (pdf && fm?.doc) out.push({ key: 'pdf', label: 'The PDF', pictures: [] });
+  const n = fm?.images?.length || 0;
+  if (n) out.push({ key: 'mine', label: n > 1 ? `My ${n} pictures` : 'My picture', pictures: fm.images.map((i) => ({ src: i.src, alt: i.alt || '' })) });
+  if (fm?.link?.image) out.push({ key: 'preview', label: 'Link preview', pictures: [{ src: fm.link.image, alt: fm.link.title || fm.title || '' }] });
+  out.push({ key: 'none', label: 'No picture', pictures: [] });
+  return out;
+}
+
+/** The option called show (or the default when show is empty); null if this note has no such option. */
+export function pickPictures(fm, show, opts) {
+  const all = pictureOptions(fm, opts);
+  return show ? all.find((o) => o.key === show) || null : all[0];
+}
+
+/**
+ * A post on X (x.com or twitter.com, any of their hosts), as its x.com address:
+ * at the end of a post, X shows it as a quoted post. Null for anything else.
+ */
+export function xStatus(raw) {
+  let u;
+  try { u = new URL(String(raw || '').trim()); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^(?:www|mobile|m)\./, '');
+  if (host !== 'x.com' && host !== 'twitter.com') return null;
+  const m = /^\/(?:i\/web|([A-Za-z0-9_]{1,15}))\/status(?:es)?\/(\d{1,25})(?:\/|$)/.exec(u.pathname);
+  if (!m) return null;
+  const user = m[1] && m[1] !== 'i' ? m[1] : '';
+  return { url: `https://x.com/${user || 'i/web'}/status/${m[2]}`, user, id: m[2] };
 }
 
 /** Text with every web address taken out (LinkedIn posts carry none), tidied where they stood. */
 export const withoutLinks = (text) => String(text)
   .replace(/<?\b(?:https?:\/\/|www\.)[^\s<>]*[^\s<>.,;:!?)'"”’]>?/gi, '')
   .replace(/\(\s*\)|\[\s*\]/g, '')
-  .replace(/[ \t]+([.,;:!?])/g, '$1')
+  .replace(/[ \t]+([.,;:!?])(?=\s|$)/g, '$1') // not a smiley like :(
   .replace(/[ \t]{2,}/g, ' ')
   .replace(/[ \t]+$/gm, '')
   .replace(/\n{3,}/g, '\n\n')

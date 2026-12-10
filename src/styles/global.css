@@ -703,6 +703,18 @@ main {
 .nq cite a:hover { color: var(--accent); }
 .nfig { margin-top: 16px; }
 .nfig img { border: 1px solid var(--rule); border-radius: 6px; background: #fff; }
+/* A video's still frame: a link to the video behind a translucent play button. */
+.nvid { position: relative; display: block; border-radius: 6px; overflow: hidden; }
+.nvid img { display: block; width: 100%; height: auto; transition: transform .4s ease; }
+.nvid::after { content: ''; position: absolute; inset: 0; border-radius: 6px; background: rgba(20, 18, 16, .12); transition: background .2s ease; }
+.nvid-play { position: absolute; z-index: 1; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; display: grid; place-items: center; border-radius: 50%; background: rgba(20, 18, 16, .42); color: #fff; border: 1.5px solid rgba(255, 255, 255, .7); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); transition: transform .2s ease, background .2s ease; }
+.nvid-play svg { margin-left: 4px; }
+.nvid-tag { position: absolute; z-index: 1; left: 12px; bottom: 12px; padding: 5px 10px; border-radius: 4px; background: rgba(20, 18, 16, .62); color: #fff; font-family: var(--font-mono); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.nvid:hover img { transform: scale(1.015); }
+.nvid:hover::after { background: rgba(20, 18, 16, .2); }
+.nvid:hover .nvid-play, .nvid:focus-visible .nvid-play { transform: scale(1.08); background: rgba(20, 18, 16, .58); }
+.nvid:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 560px) { .nvid-play { width: 60px; height: 60px; margin: -30px 0 0 -30px; } }
 .nfig figcaption { font-size: 13.5px; color: var(--muted); margin-top: 8px; }
 .src { display: grid; grid-template-columns: minmax(0, 1fr) 148px; border: 1px solid var(--rule-2); border-radius: 6px; overflow: hidden; margin-top: 16px; background: var(--bg); }
 .src.noimg { grid-template-columns: minmax(0, 1fr); }

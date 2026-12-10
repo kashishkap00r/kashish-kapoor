@@ -463,6 +463,18 @@ test('post: a note with a PDF goes up as a LinkedIn document, read from the repo
   assert.equal(lin.images, 0);
 });
 
+test('post: Kashish can pick his picture over the PDF, or nothing; an option the note lacks is refused', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: { ...pdfNote({ images: [{ src: '/notes/media/quick-commerce/1.webp', alt: 'A', w: 2, h: 1 }] }), files: [{ name: 'quick-commerce.pdf', base64: PDF_B64 }, { name: '1.webp', base64: WEBP_B64 }] } });
+  assert.equal((await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'Hi.', show: 'preview' } })).status, 400, 'no link preview on this note');
+  assert.equal((await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'Hi.', show: 'mine' } })).status, 400, 'the picture must come along');
+  const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'Hi.', show: 'mine', pictures: [JPEG_B64] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(lin.images, 1);
+  assert.equal(lin.docUploads, undefined, 'no PDF when Kashish picked his picture');
+});
+
 test('post: a note without pictures is plain text, with no link card (links cost reach)', async () => {
   const env = LI();
   await connected(env);
@@ -471,6 +483,15 @@ test('post: a note without pictures is plain text, with no link card (links cost
   assert.equal(r.status, 200);
   assert.equal(lin.posts[0].body.content, undefined);
   assert.doesNotMatch(lin.posts[0].body.commentary, /kashishkapoor\.com/);
+});
+
+test('post: a link Kashish typed into the LinkedIn box goes up as written', async () => {
+  const env = LI();
+  await connected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const r = await call('linkedin/post', { env, method: 'POST', body: { slug: 'quick-commerce', text: 'Read it: https://example.com/a_b' } });
+  assert.equal(r.status, 200);
+  assert.equal(lin.posts[0].body.commentary, 'Read it: https://example.com/a\\_b');
 });
 
 test('post: if saving the link fails after posting, a retry saves it without posting again', async () => {
@@ -613,14 +634,42 @@ test('X thread that breaks halfway carries on from where it stopped', async () =
   assert.equal(xf.tweets[1].reply.in_reply_to_tweet_id, '101');
 });
 
-test('X refuses links, posts over 280 and bad pictures before posting anything', async () => {
+test('X posts a link Kashish typed in himself, as written', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const res = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['Worth a read: https://example.com/a_b'] } });
+  assert.equal(res.status, 200);
+  assert.equal(xf.tweets[0].text, 'Worth a read: https://example.com/a_b');
+});
+
+test('X: the link preview instead of my picture, or no picture, as picked', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: { ...note({ frontmatter: { title: 'Q', link: { url: 'https://example.com/s', title: 'S', image: '/notes/media/quick-commerce/card.webp', w: 2, h: 1 }, images: [{ src: '/notes/media/quick-commerce/1.webp', alt: 'A', w: 2, h: 1 }] } }), files: [{ name: '1.webp', base64: WEBP_B64 }, { name: 'card.webp', base64: WEBP_B64 }] } });
+  const pdf = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['A.'], show: 'pdf' } });
+  assert.equal(pdf.status, 400, JSON.stringify(pdf.data));
+  const r = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['A.'], show: 'none' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(xf.media, 0);
+  assert.equal(xf.tweets[0].media, undefined);
+});
+
+test('X: a quoted post goes at the end of the first post, as written', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const text = 'My take.\n\nhttps://x.com/_RituSingh/status/2130652370262794692';
+  assert.equal((await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: [text, 'More.'] } })).status, 200);
+  assert.equal(xf.tweets[0].text, text);
+  assert.equal(xf.tweets[1].text, 'More.');
+});
+
+test('X refuses posts over 280 and bad pictures before posting anything', async () => {
   const env = XE();
   await xConnected(env);
   await call('publish', { method: 'POST', env, body: note() });
   const bad = async (body) => (await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['ok'], ...body } }));
-  const linked = await bad({ parts: ['fine', 'see https://example.com'] });
-  assert.equal(linked.status, 400);
-  assert.match(linked.data.error, /Post 2 has a web address/);
   assert.equal((await bad({ parts: ['x'.repeat(281)] })).status, 400);
   assert.equal((await bad({ parts: [] })).status, 400);
   assert.equal((await bad({ parts: Array(26).fill('a') })).status, 400);

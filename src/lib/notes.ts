@@ -6,7 +6,7 @@ import {
   KIND_LABEL, KIND_PLURAL, KINDS, SEED_TOPICS,
 } from './notes-core.mjs';
 
-export type Kind = 'note' | 'link' | 'quote' | 'image';
+export type Kind = 'note' | 'link' | 'quote' | 'image' | 'video';
 export interface Note {
   entry: CollectionEntry<'notes'>;
   slug: string;

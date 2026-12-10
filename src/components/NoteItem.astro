@@ -15,9 +15,12 @@ const bodyMedia = /!\[|<img|<figure/i.test(note.entry.body);
 const held = !full && !!(note.teaser || d.images?.length || d.link || d.doc || bodyMedia);
 const mb = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const paras = !held ? null : note.teaser ?? proseText(note.entry.body).split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
-const n = d.images?.length ?? 0;
+const vids = d.images?.filter((i) => i.video).length ?? 0;
+const n = (d.images?.length ?? 0) - vids;
+const videoSite = (u: string) => (/linkedin\.com$/.test(hostOf(u)) ? 'LinkedIn' : hostOf(u));
 const extras = [
   `${note.readMin} min read`,
+  ...(vids ? [vids > 1 ? `${vids} videos` : 'Video'] : []),
   ...(n ? [`${n} picture${n > 1 ? 's' : ''}`] : []),
   ...(d.doc ? ['PDF'] : []),
   ...(d.link ? [`Link: ${site}`] : []),
@@ -36,7 +39,13 @@ const extras = [
     )}
     {full && d.images?.map((img) => (
       <figure class="nfig">
-        <img src={img.src} alt={img.alt ?? ''} width={img.w} height={img.h} loading="lazy" decoding="async" />
+        {img.video ? (
+          <a class="nvid" href={img.video} target="_blank" rel="noopener" aria-label={`Watch the video on ${videoSite(img.video)}: ${note.title}`}>
+            <img src={img.src} alt="" width={img.w} height={img.h} loading="lazy" decoding="async" />
+            <span class="nvid-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span>
+            <span class="nvid-tag" aria-hidden="true">Watch on {videoSite(img.video)} ↗</span>
+          </a>
+        ) : <img src={img.src} alt={img.alt ?? ''} width={img.w} height={img.h} loading="lazy" decoding="async" />}
         {img.caption && <figcaption>{img.caption}</figcaption>}
       </figure>
     ))}

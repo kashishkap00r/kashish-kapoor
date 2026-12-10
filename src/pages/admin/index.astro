@@ -110,12 +110,15 @@ import '../../styles/global.css';
       <a class="hint url" id="done-url" target="_blank" rel="noopener"></a>
       <div class="copy">
         <header><span class="k">LinkedIn <span class="n" id="li-count"></span></span><span class="btns"><button type="button" class="alt" id="copy-li">Copy &amp; open</button><button type="button" id="post-li" disabled>Post</button></span></header>
+        <div class="xmode pics" id="li-pics" role="group" aria-label="Picture on LinkedIn" hidden></div>
         <textarea id="li-text" rows="8" aria-label="LinkedIn post"></textarea>
         <p class="li-state" id="li-state" aria-live="polite"></p>
       </div>
       <div class="copy">
         <header><span class="k">X <span class="n" id="x-count"></span></span><span class="btns"><button type="button" class="alt" id="copy-x">Copy &amp; open</button><button type="button" id="post-x" disabled>Post</button></span></header>
         <div class="xmode" role="group" aria-label="Post on X as"><button type="button" data-xm="thread" aria-pressed="false">Thread</button><button type="button" data-xm="one" aria-pressed="false">One post (280)</button></div>
+        <div class="xmode pics" id="x-pics" role="group" aria-label="Picture on X" hidden></div>
+        <div class="xmode" id="x-quote" role="group" aria-label="Quote the linked X post" hidden></div>
         <textarea id="x-text" rows="8" aria-label="X post"></textarea>
         <p class="li-state" id="x-state" aria-live="polite"></p>
       </div>
@@ -236,6 +239,9 @@ import '../../styles/global.css';
   .xmode { display: flex; gap: 6px; padding: 8px 13px 0; }
   .xmode button { height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--rule-2); background: var(--bg); color: var(--text-2); font: 600 13px var(--font-sans); }
   .xmode button[aria-pressed=true] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .xmode[hidden] { display: none; }
+  .xmode { flex-wrap: wrap; align-items: center; }
+  .xmode .lbl { font: 600 12px var(--font-sans); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-right: 2px; min-width: 62px; }
   .li-state a { color: var(--accent); font-weight: 700; }
   .copy .n { color: var(--muted); }
   .copy .n.over { color: var(--accent); }

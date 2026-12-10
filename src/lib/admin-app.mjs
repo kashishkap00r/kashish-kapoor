@@ -5,7 +5,7 @@
 
 import {
   slugify, slugError, isoIST, mediaUrl, noteUrl, firstSentence, clipWords,
-  xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
+  xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, pictureOptions, pickPictures, xStatus, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
 } from './notes-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -347,7 +347,7 @@ function buildNote() {
     else if (S.linkImage) Object.assign(fm.link, { image: S.linkImage, w: S.linkW, h: S.linkH });
   }
   if (S.quote?.text?.trim()) fm.quote = { text: S.quote.text.trim(), by: S.quote.by?.trim(), url: S.quote.url?.trim() };
-  if (S.photos.length) fm.images = S.photos.map((p) => ({ src: p.src || mediaUrl(slug, p.name), alt: p.alt.trim(), caption: p.caption?.trim(), w: p.w, h: p.h }));
+  if (S.photos.length) fm.images = S.photos.map((p) => ({ src: p.src || mediaUrl(slug, p.name), alt: p.alt.trim(), caption: p.caption?.trim(), w: p.w, h: p.h, video: p.video }));
   if (S.doc) fm.doc = { src: mediaUrl(slug, pdfName(slug)), title: S.doc.title.trim(), size: S.doc.size };
   return { fm, body: S.take.trim() };
 }
@@ -420,6 +420,7 @@ function showDone() {
   $('#li-text').value = linkedinText({ title: P.fm.title, body: P.body, quote: P.fm.quote });
   countLi();
   loadLinkedIn();
+  setupPictures(P);
   setupX(P);
   $('#s-li').value = P.fm.syndication?.linkedin || '';
   $('#s-x').value = P.fm.syndication?.x || '';
@@ -507,8 +508,8 @@ async function postLinkedIn() {
   renderLinkedIn();
   try {
     const pictures = [];
-    for (const img of linkedinPictures(P.fm)) pictures.push(await jpegBase64(img.src));
-    const res = await api('linkedin/post', { slug: P.slug, text: $('#li-text').value, pictures });
+    for (const img of pickPictures(P.fm, pick.li, { pdf: true }).pictures) pictures.push(await jpegBase64(img.src));
+    const res = await api('linkedin/post', { slug: P.slug, text: $('#li-text').value, pictures, show: pick.li });
     const fm = { ...P.fm, syndication: { ...(P.fm.syndication || {}), linkedin: res.url } };
     lastPublished = { ...P, fm, sha: res.sha ?? P.sha };
     $('#s-li').value = res.url;
@@ -524,6 +525,33 @@ async function postLinkedIn() {
     liBusy = false;
     renderLinkedIn();
   }
+}
+
+/* ─── What each post shows: the PDF, my pictures, the link preview, or nothing ─── */
+const pick = { li: '', x: '' };
+let xQuoting = false; // put the linked X post at the end of the first post: X shows it as a quote
+const xQuote = () => (xQuoting && lastPublished ? xStatus(lastPublished.fm.link?.url) : null);
+function choiceRow(el, label, options, current, onPick) {
+  el.hidden = options.length < 2;
+  el.innerHTML = `<span class="lbl">${label}</span>` + options.map((o) => `<button type="button" data-k="${esc(o.key)}" aria-pressed="${o.key === current}">${esc(o.label)}</button>`).join('');
+  el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => onPick(b.dataset.k)));
+}
+function setupPictures(P) {
+  pick.li = pictureOptions(P.fm, { pdf: true })[0].key;
+  // A note about an X post quotes it on X, and the quoted post is the picture.
+  xQuoting = !!xStatus(P.fm.link?.url);
+  pick.x = xQuoting ? 'none' : pictureOptions(P.fm)[0].key;
+  renderPictures();
+}
+function renderPictures() {
+  const P = lastPublished;
+  if (!P) return;
+  choiceRow($('#li-pics'), 'Picture', pictureOptions(P.fm, { pdf: true }), pick.li, (k) => { pick.li = k; renderPictures(); });
+  choiceRow($('#x-pics'), 'Picture', pictureOptions(P.fm), pick.x, (k) => { pick.x = k; renderPictures(); renderX(); });
+  const q = xStatus(P.fm.link?.url);
+  const quote = [{ key: 'yes', label: q?.user ? `@${q.user}'s post` : 'The linked post' }, { key: 'no', label: "Don't quote" }];
+  if (q) choiceRow($('#x-quote'), 'Quote', quote, xQuoting ? 'yes' : 'no', (k) => { xQuoting = k === 'yes'; renderPictures(); countX(); });
+  else $('#x-quote').hidden = true;
 }
 
 /* ─── X: one post or a thread, posted from here (server holds the login) ─── */
@@ -545,7 +573,12 @@ function setXMode(mode) {
   document.querySelectorAll('[data-xm]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.xm === mode)));
   countX();
 }
-const xParts = () => (xDraft.mode === 'thread' ? splitThread($('#x-text').value) : [$('#x-text').value.trim()].filter(Boolean));
+function xParts() {
+  const parts = xDraft.mode === 'thread' ? splitThread($('#x-text').value) : [$('#x-text').value.trim()].filter(Boolean);
+  const q = xQuote();
+  if (q && parts.length && !parts[0].includes(q.url)) parts[0] = `${parts[0]}\n\n${q.url}`;
+  return parts;
+}
 async function loadX() {
   try { xs = await api('x/status'); } catch { xs = null; }
   renderX();
@@ -573,10 +606,12 @@ function renderX() {
   else if (!xs) msg = 'Checking X…';
   else if (!xs.setup) msg = 'Direct posting is not set up yet. Use Copy &amp; open.';
   else if (!xs.connected) msg = `${connect(xs.username ? 'Reconnect' : 'Connect')}, then come back here to post.`;
-  else if (parts.some(hasLink)) msg = 'Take the web address out: posts from here never carry links.';
   else if (parts.some((p) => xLength(p) > X_LIMIT)) msg = xDraft.mode === 'thread' ? `A post is over ${X_LIMIT}. Split it with a line holding only ---.` : `Over ${X_LIMIT}: shorten it, or switch to Thread.`;
   else {
     msg = `Posts as @${esc(xs.username || 'you')}${xDraft.mode === 'thread' ? `: a thread of ${parts.length}, split where the --- lines are` : ''}${!siteLive ? ', once the note is live' : ''}.`;
+    const q = xQuote();
+    if (q) msg += ` Quotes ${q.user ? `@${esc(q.user)}'s` : 'the linked'} post: its link goes at the end of the first post, and X shows it as a quote. X charges $0.20 for a post with a link, instead of $0.015.${pick.x !== 'none' ? ' With a picture too, X may show the quote as a plain link.' : ''}`;
+    else if (parts.some(hasLink)) msg += ' Has a link: it goes as you typed it (X shows link posts to fewer people, and charges $0.20 for it instead of $0.015).';
     ready = siteLive && parts.length > 0;
   }
   st.innerHTML = msg;
@@ -592,8 +627,8 @@ async function postX() {
   renderX();
   try {
     const pictures = [];
-    for (const img of linkedinPictures(P.fm).slice(0, 4)) pictures.push(await jpegBase64(img.src));
-    const res = await api('x/post', { slug: P.slug, parts, pictures });
+    for (const img of pickPictures(P.fm, pick.x).pictures.slice(0, 4)) pictures.push(await jpegBase64(img.src));
+    const res = await api('x/post', { slug: P.slug, parts, pictures, show: pick.x });
     lastPublished = { ...P, fm: { ...P.fm, syndication: { ...(P.fm.syndication || {}), x: res.url } }, sha: res.sha ?? P.sha };
     $('#s-x').value = res.url;
     showError(`Posted on X${res.posts > 1 ? ` (a thread of ${res.posts})` : ''}. The note shows the link after the next build.`, true);
@@ -694,7 +729,7 @@ async function openNote(slug) {
       url: fm.link?.url || '', linkTitle: fm.link?.title || '', linkSite: fm.link?.site || '',
       linkImage: fm.link?.image || null, linkW: fm.link?.w || null, linkH: fm.link?.h || null,
       quote: fm.quote ? { text: fm.quote.text || '', by: fm.quote.by || '', url: fm.quote.url || '' } : null,
-      photos: (fm.images || []).map((i) => ({ name: i.src.split('/').pop(), src: i.src, alt: i.alt || '', caption: i.caption || '', w: i.w, h: i.h })),
+      photos: (fm.images || []).map((i) => ({ name: i.src.split('/').pop(), src: i.src, alt: i.alt || '', caption: i.caption || '', w: i.w, h: i.h, video: i.video })),
       doc: fm.doc ? { src: fm.doc.src, title: fm.doc.title || '', size: fm.doc.size } : null,
       extra: Object.fromEntries(Object.entries(fm).filter(([k]) => ['syndication', 'origin'].includes(k))),
     });

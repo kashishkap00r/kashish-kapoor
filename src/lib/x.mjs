@@ -6,8 +6,9 @@
 //   ADMIN_KV                       the same KV binding LinkedIn uses: holds the X login
 //                                  and how far each note's thread got
 //
-// X bills each API call (pay-per-use). Posts never carry links: X shows them to
-// fewer people, and a post with a link costs more.
+// X bills each API call (pay-per-use). The suggested posts carry no links (X shows
+// them to fewer people, and a post with a link costs more), but a link Kashish
+// types in himself goes up as written.
 //
 // Unlike LinkedIn, X hands out a refresh token, so the login renews itself.
 

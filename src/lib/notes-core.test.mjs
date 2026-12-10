@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
-  xText, xLength, xThread, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, youtubeId, cleanFrontmatter, jsonForScript,
+  xText, xLength, xThread, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pictureOptions, pickPictures, xStatus, withoutLinks, youtubeId, cleanFrontmatter, jsonForScript,
   proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
 } from './notes-core.mjs';
 
@@ -51,6 +51,7 @@ test('kind is derived: quote > image > link > note', () => {
   assert.equal(deriveKind({ link: { url: 'https://a.com' }, images: img }), 'image');
   assert.equal(deriveKind({ link: { url: 'https://a.com' }, images: img, quote: { text: 'q' } }), 'quote');
   assert.equal(deriveKind({ quote: { text: '' } }), 'note');
+  assert.equal(deriveKind({ images: [{ ...img[0], video: 'https://www.linkedin.com/feed/update/1' }] }), 'video');
 });
 
 test('validateNote accepts a full note and names every problem', () => {
@@ -225,4 +226,38 @@ test('readMinutes rounds at 230 words a minute, at least 1', () => {
 test('proseText keeps <br><br> paragraphs and drops figures', () => {
   const md = 'First part.<br><br>Second part.\n\n---\n\n* * *\n\n<figure><img src="/a.jpg"><figcaption>A caption</figcaption></figure>';
   assert.equal(proseText(md), 'First part.\n\nSecond part.');
+});
+
+test('pictureOptions: the PDF (LinkedIn only), my pictures, the link preview, then none; first is the default', () => {
+  const fm = { title: 'T', doc: { src: '/d.pdf' }, images: [{ src: '/1.webp' }, { src: '/2.webp' }], link: { url: 'https://a.com', title: 'S', image: '/card.webp' } };
+  assert.deepEqual(pictureOptions(fm, { pdf: true }).map((o) => o.key), ['pdf', 'mine', 'preview', 'none']);
+  assert.deepEqual(pictureOptions(fm).map((o) => o.label), ['My 2 pictures', 'Link preview', 'No picture']);
+  assert.deepEqual(pickPictures(fm, 'preview').pictures, [{ src: '/card.webp', alt: 'S' }]);
+  assert.equal(pickPictures(fm, '').key, 'mine');
+  assert.equal(pickPictures({ title: 'T' }, 'mine'), null);
+  assert.equal(pickPictures({ title: 'T' }, '').key, 'none');
+});
+
+test('xStatus: an X post from x.com or twitter.com, as its x.com address; anything else is null', () => {
+  assert.deepEqual(xStatus('https://twitter.com/_RituSingh/status/2130652370262794692?s=20'), { url: 'https://x.com/_RituSingh/status/2130652370262794692', user: '_RituSingh', id: '2130652370262794692' });
+  assert.equal(xStatus('https://mobile.twitter.com/a/statuses/12/photo/1').url, 'https://x.com/a/status/12');
+  assert.equal(xStatus('https://www.x.com/Jack/status/20').url, 'https://x.com/Jack/status/20');
+  assert.equal(xStatus('https://x.com/i/web/status/99').user, '');
+  assert.equal(xStatus('https://x.com/jack'), null);
+  assert.equal(xStatus('https://notx.com/a/status/1'), null);
+  assert.equal(xStatus('not a link'), null);
+});
+
+test('withoutLinks keeps a smiley, while tidying the gap a link leaves', () => {
+  assert.equal(withoutLinks('That might reverse :('), 'That might reverse :(');
+  assert.equal(withoutLinks('Read https://a.com/x .'), 'Read.');
+});
+
+test('a picture can be a video still that links to the video, and the link survives the file round trip', () => {
+  const slug = 'copper';
+  const still = { src: '/notes/media/copper/1.webp', w: 1280, h: 720, alt: 'Still from the video', video: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:1' };
+  assert.deepEqual(validateNote(good({ images: [still] }), slug), []);
+  assert.match(validateNote(good({ images: [{ ...still, video: 'javascript:alert(1)' }] }), slug).join(' '), /video link must start with http/);
+  const back = parseMarkdown(toMarkdown(good({ images: [still] }), 'Body')).fm;
+  assert.equal(back.images[0].video, still.video);
 });

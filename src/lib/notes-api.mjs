@@ -19,8 +19,8 @@
 
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
-  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, linkedinPictures, youtubeId, MAX_PDF,
-  xLength, X_LIMIT, hasLink,
+  validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, pickPictures, youtubeId, MAX_PDF,
+  xLength, X_LIMIT,
 } from './notes-core.mjs';
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -414,10 +414,12 @@ const MAX_LI_PICTURE = 5 * 1024 * 1024;
 
 /**
  * Post a published note to LinkedIn, then save the post's link on the note.
- * pictures: linkedinPictures(note) as JPEG base64, in that order (the
- * browser converts them: LinkedIn takes no WebP). A note posts at most once.
+ * show: which of pictureOptions(note) to post ('pdf', 'mine', 'preview',
+ * 'none'; empty means the first). pictures: that option's pictures as JPEG
+ * base64, in order (the browser converts them: LinkedIn takes no WebP).
+ * A note posts at most once.
  */
-export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
+export async function shareOnLinkedIn(env, { slug, text, pictures = [], show = '' } = {}) {
   const se = slugError(slug);
   if (se) throw new HttpError(400, se);
   if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'The LinkedIn post is empty.');
@@ -434,9 +436,10 @@ export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
 
   let url = await env.ADMIN_KV.get(linkedin.postedKey(slug));
   if (!url) {
-    const pics = jpegs(pictures, linkedinPictures(fm));
+    const opt = chosen(fm, show, { pdf: true });
+    const pics = jpegs(pictures, opt.pictures);
     // A PDF goes up as a LinkedIn document (a swipeable carousel); it is read from the repo, not resent.
-    const document = fm.doc ? { bytes: await gh.raw(`public${fm.doc.src}`), title: fm.doc.title } : null;
+    const document = opt.key === 'pdf' ? { bytes: await gh.raw(`public${fm.doc.src}`), title: fm.doc.title } : null;
     // No link card to the site: LinkedIn shows posts with outside links to fewer people.
     url = await linkedin.createPost(env, login, { text, pictures: pics, document });
     // Mark it before anything else can fail: a retry then only saves the link.
@@ -447,6 +450,14 @@ export async function shareOnLinkedIn(env, { slug, text, pictures = [] } = {}) {
     frontmatter: { ...fm, syndication: { ...(fm.syndication || {}), linkedin: url } },
   });
   return { url, commit: res.commit, sha: res.sha, unchanged: !!res.unchanged };
+}
+
+/** The picture option Kashish picked (show), or the note's default; 400 if the note has no such option. */
+function chosen(fm, show, opts) {
+  if (show != null && typeof show !== 'string') throw new HttpError(400, 'show must be a word.');
+  const opt = pickPictures(fm, show, opts);
+  if (!opt) throw new HttpError(400, 'This note has no such picture to show. Reload and try again.');
+  return opt;
 }
 
 /** JPEG pictures from the browser, checked. */
@@ -466,15 +477,13 @@ function jpegs(pictures, want) {
  * first post, then save the first post's link on the note. A retry carries on
  * from the last post that went up, so nothing is posted twice.
  */
-export async function shareOnX(env, { slug, parts, pictures = [] } = {}) {
+export async function shareOnX(env, { slug, parts, pictures = [], show = '' } = {}) {
   const se = slugError(slug);
   if (se) throw new HttpError(400, se);
   if (!Array.isArray(parts) || !parts.length || parts.some((p) => typeof p !== 'string' || !p.trim())) throw new HttpError(400, 'The X post is empty.');
   if (parts.length > 25) throw new HttpError(400, 'That thread is over 25 posts. Shorten it, or post one summary instead.');
   const long = parts.findIndex((p) => xLength(p) > X_LIMIT);
   if (long >= 0) throw new HttpError(400, `Post ${long + 1} is ${xLength(parts[long])} characters; X stops at ${X_LIMIT}.`);
-  const linked = parts.findIndex(hasLink);
-  if (linked >= 0) throw new HttpError(400, `Post ${linked + 1} has a web address in it. Take it out: X posts from here never carry links.`);
   const login = await xapi.requireLogin(env);
 
   const gh = github(env);
@@ -487,7 +496,7 @@ export async function shareOnX(env, { slug, parts, pictures = [] } = {}) {
   const key = xapi.progressKey(slug);
   let progress = [];
   try { progress = JSON.parse((await env.ADMIN_KV.get(key)) || '[]'); } catch { progress = []; }
-  const pics = progress.length ? [] : jpegs(pictures, linkedinPictures(fm).slice(0, xapi.MAX_X_PICTURES));
+  const pics = progress.length ? [] : jpegs(pictures, chosen(fm, show).pictures.slice(0, xapi.MAX_X_PICTURES));
   const ids = await xapi.postThread(env, login, { parts, pictures: pics }, { progress, save: (done) => env.ADMIN_KV.put(key, JSON.stringify(done)) });
   const url = xapi.postUrl(login, ids[0]);
   const res = await publish(env, {
