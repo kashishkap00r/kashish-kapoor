@@ -14,6 +14,16 @@
 // a YAML library.
 
 export const SITE = 'https://kashishkapoor.com';
+// The admin lives on the Pages address: there Cloudflare Access (the Google login) always runs and India is
+// served from India. kashishkapoor.com stays "DNS only" for speed (proxied, the free plan served it from
+// Paris), which also means Access can't run there, so kashishkapoor.com/admin forwards here.
+export const ADMIN_ORIGIN = 'https://kashish-kapoor.pages.dev';
+const SITE_HOSTS = new Set(['kashishkapoor.com', 'www.kashishkapoor.com']);
+/** Where a request for /admin… should go instead, or null to serve it here. */
+export function adminRedirect(url) {
+  const u = new URL(url);
+  return SITE_HOSTS.has(u.hostname) ? `${ADMIN_ORIGIN}${u.pathname}${u.search}` : null;
+}
 export const NOTES_DIR = 'src/content/notes';
 export const MEDIA_DIR = 'public/notes/media';
 export const RESERVED_SLUGS = new Set(['kind', 'topic', 'rss', 'topics', 'page', 'media', 'admin', 'index']);

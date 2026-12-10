@@ -29,6 +29,12 @@ GitHub → Settings → Developer settings → Fine-grained tokens → Generate 
 Cloudflare dashboard → Zero Trust → Access → Applications → Add → Self-hosted.
 - Name: `Notes admin`. Session: 1 month.
 - Destinations: `kashishkapoor.com/admin` and `kashish-kapoor.pages.dev/admin`.
+- **The admin's home is `kashish-kapoor.pages.dev/admin`.** Keep the `kashishkapoor.com` and `www`
+  DNS records **DNS only** (grey cloud): proxied, Cloudflare's free plan served India from Paris and
+  the whole site was slow. With DNS only, Access can't run on `kashishkapoor.com`, so
+  `kashishkapoor.com/admin` forwards to the Pages address (`functions/admin/_middleware.js`).
+- LinkedIn and X connect back to `https://kashish-kapoor.pages.dev/admin/api/linkedin/callback`
+  and `…/admin/api/x/callback`: those must be listed in each developer app's redirect/callback URLs.
 - Policy: Allow → Emails → your email. Login method: one-time PIN (email code) is enough.
 - After saving, copy the **Application Audience (AUD) tag**. Your team name is
   in Zero Trust → Settings → Custom pages (`<team>.cloudflareaccess.com`).
@@ -50,12 +56,12 @@ Function picks them up. Branch previews have no settings, so `/admin` on a
 preview answers "not set up" and can't publish. That is on purpose.
 
 ### 4. On your phone
-- **Android (Chrome):** open `kashishkapoor.com/admin`, sign in, then menu →
+- **Android (Chrome):** open `kashish-kapoor.pages.dev/admin`, sign in, then menu →
   *Add to Home screen* / *Install app*. "Notes" then appears in the share menu:
   share any article to it and the link is already filled in.
-- **iPhone (Safari):** open `kashishkapoor.com/admin`, sign in, Share → *Add to
+- **iPhone (Safari):** open `kashish-kapoor.pages.dev/admin`, sign in, Share → *Add to
   Home Screen*. To share from other apps, make a Shortcut: *Receive URLs from
-  Share Sheet* → *URL* `https://kashishkapoor.com/admin/?url=` + *Shortcut Input*
+  Share Sheet* → *URL* `https://kashish-kapoor.pages.dev/admin/?url=` + *Shortcut Input*
   (URL-encoded) → *Open URLs*. Turn on "Show in Share Sheet".
 
 ## Daily use

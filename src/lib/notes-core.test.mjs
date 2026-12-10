@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
-  deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
+  adminRedirect, deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
   xText, xLength, xThread, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pictureOptions, pickPictures, xStatus, withoutLinks, youtubeId, cleanFrontmatter, jsonForScript,
   proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
 } from './notes-core.mjs';
@@ -260,4 +260,11 @@ test('a picture can be a video still that links to the video, and the link survi
   assert.match(validateNote(good({ images: [{ ...still, video: 'javascript:alert(1)' }] }), slug).join(' '), /video link must start with http/);
   const back = parseMarkdown(toMarkdown(good({ images: [still] }), 'Body')).fm;
   assert.equal(back.images[0].video, still.video);
+});
+
+test('adminRedirect: kashishkapoor.com/admin… goes to the Pages address, keeping path and query; elsewhere it stays', () => {
+  assert.equal(adminRedirect('https://kashishkapoor.com/admin/?url=https%3A%2F%2Fa.com'), 'https://kashish-kapoor.pages.dev/admin/?url=https%3A%2F%2Fa.com');
+  assert.equal(adminRedirect('https://www.kashishkapoor.com/admin/api/linkedin/callback?code=1&state=2'), 'https://kashish-kapoor.pages.dev/admin/api/linkedin/callback?code=1&state=2');
+  assert.equal(adminRedirect('https://kashish-kapoor.pages.dev/admin/'), null);
+  assert.equal(adminRedirect('http://127.0.0.1:4322/admin/'), null);
 });

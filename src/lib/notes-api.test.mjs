@@ -44,6 +44,12 @@ async function fakeGitHub(url, init) {
     const kids = [...gh.files.entries()].filter(([k]) => k.startsWith(`${p}/`) && !k.slice(p.length + 1).includes('/'));
     return kids.length ? res(kids.map(([k, v]) => ({ name: k.split('/').pop(), path: k, sha: v.sha }))) : res({ message: 'Not Found' }, 404);
   }
+  if (method === 'GET' && path.startsWith('/git/trees/')) {
+    const [ref, dir] = path.slice('/git/trees/'.length).split(/:(.*)/s);
+    gh.refs.push(ref);
+    const kids = [...gh.files.entries()].filter(([k]) => k.startsWith(`${dir}/`) && !k.slice(dir.length + 1).includes('/'));
+    return kids.length ? res({ tree: kids.map(([k, v]) => ({ path: k.split('/').pop(), type: 'blob', sha: v.sha })), truncated: false }) : res({ message: 'Not Found' }, 404);
+  }
   if (method === 'POST' && path === '/git/blobs') { const sha = `b${++gh.n}`; gh.blobs = { ...gh.blobs, [sha]: body.content }; return res({ sha }); }
   if (method === 'POST' && path === '/git/trees') { const sha = `t${++gh.n}`; gh.trees[sha] = body; return res({ sha }); }
   if (method === 'POST' && path === '/git/commits') { const sha = `c${++gh.n}`; gh.commits[sha] = body; return res({ sha }); }
@@ -251,6 +257,14 @@ test('read, list and delete a note', async () => {
   assert.deepEqual(list.data.notes.map((n) => n.slug), ['quick-commerce']);
   const one = await call('note?slug=quick-commerce');
   assert.equal(one.data.frontmatter.title, 'Chart');
+  // With the day from the list, the note is read in one GitHub call (no folder listing).
+  const ymd = list.data.notes[0].ymd;
+  gh.calls = [];
+  const direct = await call(`note?slug=quick-commerce&ymd=${ymd}`);
+  assert.equal(direct.data.sha, created.data.sha);
+  assert.deepEqual(gh.calls, [`GET /contents/src/content/notes/${ymd}-quick-commerce.md`]);
+  // A wrong day still finds the note.
+  assert.equal((await call('note?slug=quick-commerce&ymd=2001-01-01')).data.sha, created.data.sha);
   assert.equal(one.data.sha, created.data.sha);
   assert.equal((await call('delete', { method: 'POST', body: { slug: 'quick-commerce', sha: 'stale' } })).status, 409);
   const del = await call('delete', { method: 'POST', body: { slug: 'quick-commerce', sha: one.data.sha } });
@@ -375,7 +389,7 @@ test('connect: the sign-in must start here (state) and ends with a stored login'
   const to = new URL(go.headers.get('Location'));
   assert.equal(to.origin + to.pathname, 'https://www.linkedin.com/oauth/v2/authorization');
   assert.equal(to.searchParams.get('scope'), 'openid profile w_member_social');
-  assert.equal(to.searchParams.get('redirect_uri'), 'https://kashishkapoor.com/admin/api/linkedin/callback');
+  assert.equal(to.searchParams.get('redirect_uri'), 'https://kashish-kapoor.pages.dev/admin/api/linkedin/callback');
   const forged = await call('linkedin/callback?code=good&state=made-up', { env });
   assert.equal(forged.status, 400);
   assert.equal(lin.calls.length, 0, 'a forged state never reaches LinkedIn');
@@ -593,7 +607,7 @@ test('X connect: PKCE + state from here; the login is stored, never shown', asyn
   assert.equal(to.origin + to.pathname, 'https://x.com/i/oauth2/authorize');
   assert.equal(to.searchParams.get('code_challenge_method'), 'S256');
   assert.match(to.searchParams.get('scope'), /tweet\.write.*media\.write.*offline\.access/);
-  assert.equal(to.searchParams.get('redirect_uri'), 'https://kashishkapoor.com/admin/api/x/callback');
+  assert.equal(to.searchParams.get('redirect_uri'), 'https://kashish-kapoor.pages.dev/admin/api/x/callback');
   assert.equal(done.status, 200);
   assert.match(new TextDecoder().decode(done.data), /Posting as @kashishkap00r/);
   const st = (await call('x/status', { env })).data;

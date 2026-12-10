@@ -11,12 +11,12 @@
 // then the admin shows "Reconnect LinkedIn" (one tap).
 
 import { HttpError } from './http-error.mjs';
-import { SITE } from './notes-core.mjs';
+import { ADMIN_ORIGIN } from './notes-core.mjs';
 
 const AUTH = 'https://www.linkedin.com/oauth/v2';
 const API = 'https://api.linkedin.com';
 const SCOPES = 'openid profile w_member_social';
-export const REDIRECT_URI = `${SITE}/admin/api/linkedin/callback`;
+export const REDIRECT_URI = `${ADMIN_ORIGIN}/admin/api/linkedin/callback`;
 export const POST_LIMIT = 3000;
 const LOGIN_KEY = 'linkedin:login';
 export const postedKey = (slug) => `linkedin:posted:${slug}`;

@@ -241,6 +241,13 @@ function github(env) {
       const r = await call('GET', `/contents/${dir.split('/').map(enc).join('/')}?ref=${enc(ref)}`, null, [404]);
       return r.status === 404 || !Array.isArray(r.data) ? [] : r.data;
     },
+    /** File names in a folder, from git's tree ([] if the folder doesn't exist yet). Much lighter than
+     *  list(): names and shas only, and no 1,000-file cap (the notes folder is past 800). */
+    async names(dir, ref = branch) {
+      const r = await call('GET', `/git/trees/${enc(ref)}:${dir.split('/').map(enc).join('/')}`, null, [404]);
+      if (r.status === 404 || !Array.isArray(r.data?.tree)) return [];
+      return r.data.tree.filter((e) => e.type === 'blob').map((e) => ({ name: e.path, path: `${dir}/${e.path}`, sha: e.sha }));
+    },
     async file(path, ref = branch) {
       const r = await call('GET', `/contents/${path.split('/').map(enc).join('/')}?ref=${enc(ref)}`, null, [404]);
       if (r.status === 404) return null;
@@ -270,7 +277,7 @@ function github(env) {
 
 /** The note file for a slug, from the notes folder listing. */
 async function findNote(gh, slug, ref) {
-  return (await gh.list(NOTES_DIR, ref)).find((f) => parseNoteFile(f.name)?.slug === slug) || null;
+  return (await gh.names(NOTES_DIR, ref)).find((f) => parseNoteFile(f.name)?.slug === slug) || null;
 }
 
 /* ─── Publish ─── */
@@ -541,15 +548,18 @@ export async function handle(request, env, route) {
         return new Response(img.bytes, { headers: { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'" } });
       }
       case 'GET notes': {
-        const files = (await gh().list(NOTES_DIR)).map((f) => ({ ...parseNoteFile(f.name), path: f.path, sha: f.sha })).filter((f) => f.slug);
-        return json({ notes: files.sort((a, b) => b.path.localeCompare(a.path)) });
+        // Names only: the admin draws its list from the site's list.json and uses this to add notes not live yet.
+        const files = (await gh().names(NOTES_DIR)).map((f) => parseNoteFile(f.name)).filter((f) => f?.slug);
+        return json({ notes: files.map(({ ymd, slug }) => ({ ymd, slug })).sort((a, b) => b.ymd.localeCompare(a.ymd) || b.slug.localeCompare(a.slug)) });
       }
       case 'GET note': {
         const slug = q.get('slug') || '';
         if (slugError(slug)) throw new HttpError(400, slugError(slug));
         const g = gh();
-        const f = await findNote(g, slug);
-        const file = f && (await g.file(f.path));
+        // The list knows the note's day, so read its file straight away; only look it up if it moved.
+        const ymd = q.get('ymd') || '';
+        let file = /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? await g.file(`${NOTES_DIR}/${ymd}-${slug}.md`) : null;
+        if (!file) { const f = await findNote(g, slug); file = f && (await g.file(f.path)); }
         if (!file) throw new HttpError(404, 'That note no longer exists.');
         const { fm, body } = parseMarkdown(file.text);
         return json({ path: file.path, sha: file.sha, markdown: file.text, frontmatter: fm, body });

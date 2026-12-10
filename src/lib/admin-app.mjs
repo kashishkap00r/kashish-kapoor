@@ -4,7 +4,7 @@
 // server confirms the publish.
 
 import {
-  slugify, slugError, isoIST, mediaUrl, noteUrl, firstSentence, clipWords,
+  slugify, slugError, isoIST, ymdIST, mediaUrl, noteUrl, firstSentence, clipWords,
   xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, pictureOptions, pickPictures, xStatus, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
 } from './notes-core.mjs';
 
@@ -665,7 +665,13 @@ async function saveSyndication() {
 }
 
 /* ─── All notes ─── */
+// The list is drawn from the site's own list.json (served by Cloudflare's cache, and fetched once when the
+// page opens), so it shows at once. GitHub is asked in the background for file names only, to add notes
+// not live yet and drop deleted ones. Only LIST_PAGE rows are drawn at a time; search runs over the data.
+const LIST_PAGE = 60;
 let siteIndex = null;
+let repoNotes = null; // [{ ymd, slug }] from GitHub, once this visit has fetched them
+let shown = LIST_PAGE;
 async function loadIndex() {
   if (siteIndex) return siteIndex;
   try {
@@ -675,33 +681,38 @@ async function loadIndex() {
   topicsKnown = [...new Set([...SEED_TOPICS, ...(siteIndex.topics || [])])];
   return siteIndex;
 }
-async function renderList() {
-  const el = $('#list');
-  const ds = Object.values(drafts()).sort((a, b) => b.updated - a.updated);
-  const draftRow = (d) => `<div class="li"><div><span class="k dr">${d.mode === 'update' ? 'Unsaved edit' : 'Draft'} · ${dayLabel(new Date(d.updated).toISOString())}</span><h4>${esc(d.title || d.linkTitle || d.url || 'Untitled')}</h4></div><button type="button" data-draft="${esc(d.id)}">Edit</button></div>`;
-  el.innerHTML = ds.map(draftRow).join('') + '<p class="empty" id="loading">Loading your notes…</p>';
-  const bind = () => {
-    el.querySelectorAll('[data-draft]').forEach((b) => b.addEventListener('click', () => openDraft(b.dataset.draft)));
-    el.querySelectorAll('[data-slug]').forEach((b) => b.addEventListener('click', () => openNote(b.dataset.slug)));
-    filterList();
-  };
-  bind();
-  try {
-    const [{ notes }, index] = await Promise.all([api('notes'), loadIndex()]);
-    const meta = new Map(index.notes.map((n) => [n.slug, n]));
-    el.innerHTML = ds.map(draftRow).join('') + (notes.length ? notes.map((n) => {
-      const m = meta.get(n.slug);
-      return `<div class="li"><div><span class="k">${m ? `${KIND_LABEL[m.kind]} · ${dayLabel(m.date)}` : `${n.ymd} · not live yet`}</span><h4>${esc(m?.title || n.slug)}</h4></div><button type="button" data-slug="${esc(n.slug)}">Edit</button></div>`;
-    }).join('') : '<p class="empty">No published notes yet.</p>');
-    bind();
-  } catch (e) {
-    $('#loading', el)?.remove();
-    showError(e.message);
-  }
+function listRows() {
+  const live = (siteIndex?.notes || []).map((n) => ({ slug: n.slug, ymd: ymdIST(n.date), title: n.title, label: `${KIND_LABEL[n.kind] || 'Note'} · ${dayLabel(n.date)}`, sort: n.date }));
+  if (!repoNotes) return live;
+  const inRepo = new Map(repoNotes.map((n) => [n.slug, n.ymd]));
+  const known = new Set(live.map((r) => r.slug));
+  const fresh = repoNotes.filter((n) => !known.has(n.slug)).map((n) => ({ slug: n.slug, ymd: n.ymd, title: n.slug, label: `${n.ymd} · not live yet`, sort: `${n.ymd}T99` }));
+  return [...fresh, ...live.filter((r) => inRepo.has(r.slug)).map((r) => ({ ...r, ymd: inRepo.get(r.slug) }))].sort((x, y) => y.sort.localeCompare(x.sort));
 }
-function filterList() {
+function drawList() {
   const q = $('#search').value.trim().toLowerCase();
-  document.querySelectorAll('#list .li').forEach((li) => { li.hidden = !!q && !li.textContent.toLowerCase().includes(q); });
+  const match = (text) => !q || text.toLowerCase().includes(q);
+  const ds = Object.values(drafts()).sort((a, b) => b.updated - a.updated).filter((d) => match(`${d.title || ''} ${d.linkTitle || ''} ${d.url || ''}`));
+  let html = ds.map((d) => `<div class="li"><div><span class="k dr">${d.mode === 'update' ? 'Unsaved edit' : 'Draft'} · ${dayLabel(new Date(d.updated).toISOString())}</span><h4>${esc(d.title || d.linkTitle || d.url || 'Untitled')}</h4></div><button type="button" data-draft="${esc(d.id)}">Edit</button></div>`).join('');
+  if (!siteIndex) html += '<p class="empty">Loading your notes…</p>';
+  else {
+    const hits = listRows().filter((r) => match(`${r.title} ${r.label} ${r.slug}`));
+    html += hits.slice(0, shown).map((r) => `<div class="li"><div><span class="k">${esc(r.label)}</span><h4>${esc(r.title)}</h4></div><button type="button" data-slug="${esc(r.slug)}" data-ymd="${esc(r.ymd || '')}">Edit</button></div>`).join('');
+    if (!hits.length && !ds.length) html += `<p class="empty">${q ? 'No notes match.' : 'No published notes yet.'}</p>`;
+    const left = hits.length - shown;
+    if (left > 0) html += `<button type="button" class="more-notes" data-more>Show ${Math.min(LIST_PAGE, left)} more <span>· ${left} left</span></button>`;
+  }
+  $('#list').innerHTML = html;
+}
+async function renderList() {
+  shown = LIST_PAGE;
+  drawList();
+  try {
+    await loadIndex();
+    drawList();
+    repoNotes = (await api('notes')).notes;
+    drawList();
+  } catch (e) { showError(e.message); }
 }
 
 function loadState(s) {
@@ -715,12 +726,13 @@ function openDraft(id) {
   const d = drafts()[id];
   if (d) loadState(d);
 }
-async function openNote(slug) {
+async function openNote(slug, ymd = '', btn = null) {
   hideError();
   const existing = Object.values(drafts()).find((d) => d.mode === 'update' && d.slug === slug);
   if (existing && confirm('You have unsaved edits to this note on this device. Open those?')) return loadState(existing);
   try {
-    const n = await api(`note?slug=${encodeURIComponent(slug)}`);
+    if (btn) { btn.disabled = true; btn.textContent = 'Opening…'; }
+    const n = await api(`note?slug=${encodeURIComponent(slug)}${ymd ? `&ymd=${encodeURIComponent(ymd)}` : ''}`);
     if (existing) await dropDraft(existing.id); // declined: the site's copy replaces it, one draft per note
     const fm = n.frontmatter;
     loadState({
@@ -733,7 +745,7 @@ async function openNote(slug) {
       doc: fm.doc ? { src: fm.doc.src, title: fm.doc.title || '', size: fm.doc.size } : null,
       extra: Object.fromEntries(Object.entries(fm).filter(([k]) => ['syndication', 'origin'].includes(k))),
     });
-  } catch (e) { showError(e.message); }
+  } catch (e) { showError(e.message); } finally { if (btn) { btn.disabled = false; btn.textContent = 'Edit'; } }
 }
 async function deleteNote() {
   if (!confirm(`Delete /notes/${S.slug}/ from the site? This removes the note and its pictures.`)) return;
@@ -833,7 +845,15 @@ export function start() {
   $('#post-x').addEventListener('click', postX);
   document.querySelectorAll('[data-xm]').forEach((b) => b.addEventListener('click', () => setXMode(b.dataset.xm)));
   $('#s-save').addEventListener('click', saveSyndication);
-  $('#search').addEventListener('input', filterList);
+  $('#search').addEventListener('input', () => { shown = LIST_PAGE; drawList(); });
+  // One listener for every row (rows are redrawn often; no rebinding).
+  $('#list').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.more !== undefined) { shown += LIST_PAGE; drawList(); }
+    else if (b.dataset.draft) openDraft(b.dataset.draft);
+    else if (b.dataset.slug) openNote(b.dataset.slug, b.dataset.ymd, b);
+  });
 
   loadIndex().then(() => renderTopics());
   api('linkedin/status').then((s) => {

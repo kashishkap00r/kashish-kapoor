@@ -13,12 +13,12 @@
 // Unlike LinkedIn, X hands out a refresh token, so the login renews itself.
 
 import { HttpError } from './http-error.mjs';
-import { SITE } from './notes-core.mjs';
+import { ADMIN_ORIGIN } from './notes-core.mjs';
 
 const AUTHORIZE = 'https://x.com/i/oauth2/authorize';
 const API = 'https://api.x.com';
 const SCOPES = 'tweet.read tweet.write users.read media.write offline.access';
-export const REDIRECT_URI = `${SITE}/admin/api/x/callback`;
+export const REDIRECT_URI = `${ADMIN_ORIGIN}/admin/api/x/callback`;
 const LOGIN_KEY = 'x:login';
 export const progressKey = (slug) => `x:posted:${slug}`;
 export const MAX_X_PICTURES = 4;
