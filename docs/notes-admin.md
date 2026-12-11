@@ -135,8 +135,13 @@ the edited video, check the captions, pick the time, and press **Schedule**
 ticked under *Where*. Nothing is posted before you press Schedule, and
 **Unschedule** takes it back while nothing has gone out.
 
-- **The file** is kept in a private Cloudflare R2 bucket, never in this repo.
-  MP4 or MOV, vertical 9:16, under 95 MB (1080×1920 at about 10 Mbps is plenty).
+- **The file** goes into your Google Drive, in a folder named
+  *kashishkapoor.com videos*, never into this repo. Your Drive is the main
+  copy: posting reads the video from there. MP4 or MOV, vertical 9:16, under
+  300 MB (1080×1920 at about 10 Mbps is plenty). The site can only see the
+  files it put there (Google's `drive.file` access), not the rest of your Drive.
+  **Unlink** takes the file off the video but leaves it in Drive. If you delete
+  or move the file in Drive, posting stops with a note to upload it again.
 - **Captions**: one per place (YouTube title and description, Instagram,
   LinkedIn, X), with live counts. *Draft from the script* writes them with the
   first draft model; read them before you schedule.
@@ -158,23 +163,22 @@ ticked under *Where*. Nothing is posted before you press Schedule, and
   When everything is out, the video's status becomes *Posted*.
 
 **Setup, once** (all in your own accounts):
-1. **Video storage.** Cloudflare → R2 → Create bucket (for example
-   `kashish-videos`; keep it private, no public access). R2's free allowance
-   covers 10 GB; Cloudflare may ask for a payment method to turn R2 on. Then
-   Pages → `kashish-kapoor` → Settings → Bindings → Add → R2 bucket, variable
-   name `VIDEOS`, that bucket.
+1. **Google project (for Drive and YouTube).** In Google Cloud console: make a
+   project, enable *Google Drive API* and *YouTube Data API v3*, set up the
+   OAuth consent screen (External) and **publish it to In production** (in
+   *Testing*, Google ends the login after 7 days; the "unverified app" warning
+   only shows to you). Create an OAuth client ID of type *Web application* with
+   both redirect URIs:
+   `https://kashish-kapoor.pages.dev/admin/api/drive/callback` and
+   `https://kashish-kapoor.pages.dev/admin/api/youtube/callback`. Add
+   `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` (encrypted) in Pages; Drive
+   uses the same pair.
 2. **The job's key.** Make a long random string (40+ characters, for example
    `openssl rand -hex 32`). Add it twice with the same value:
    - Pages → Settings → Variables and Secrets → Production: `VIDEO_SECRET` (encrypted).
    - GitHub repo → Settings → Secrets and variables → Actions → New repository
      secret: `VIDEO_SECRET`.
-3. **YouTube.** In Google Cloud console: make a project, enable *YouTube Data
-   API v3*, set up the OAuth consent screen (External) and **publish it to
-   In production** (in *Testing*, Google ends the login after 7 days; the
-   "unverified app" warning only shows to you). Create an OAuth client ID of
-   type *Web application* with the redirect URI
-   `https://kashish-kapoor.pages.dev/admin/api/youtube/callback`. Add
-   `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` (encrypted) in Pages.
+3. **YouTube** uses the Google project from step 1.
    *Catch:* Google keeps videos uploaded through an API project that it has not
    audited **private**, even with a publish time. Fill in Google's *YouTube API
    Services audit and quota extension* form for the project. Until it passes,
@@ -190,7 +194,8 @@ ticked under *Where*. Nothing is posted before you press Schedule, and
    a signed link on this site that runs out after 6 hours.
 5. **LinkedIn and X** use the logins you already connected for notes. X bills
    each post against your API credits.
-6. Redeploy, open a video, and press *Connect* next to YouTube and Instagram.
+6. Redeploy, open a video, and press *Connect* next to Google Drive, YouTube
+   and Instagram.
 
 ## If something goes wrong
 - **"Not signed in" / "login ran out":** reload the page; Access asks you to sign in again. Your draft is kept.
@@ -199,6 +204,6 @@ ticked under *Where*. Nothing is posted before you press Schedule, and
 - **"This note changed since you opened it":** it was edited somewhere else. Open it again from All notes.
 
 ## For developers
-- `npm test`: the note rules, the planner rules, the admin API (fake GitHub, fake KV, fake OpenRouter and Claude + real signed logins), the script checks, and the video calendar and posting job (fake R2, fake YouTube, Instagram, LinkedIn and X).
+- `npm test`: the note rules, the planner rules, the admin API (fake GitHub, fake KV, fake OpenRouter and Claude + real signed logins), the script checks, and the video calendar and posting job (fake Google Drive, YouTube, Instagram, LinkedIn and X).
 - `npm run build && npm run check`: the build, and the deploy check (now also checks notes and both RSS feeds).
 - `npm run import:linkedin -- Shares.csv [--write]`: import past LinkedIn posts as notes.

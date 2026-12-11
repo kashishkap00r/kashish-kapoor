@@ -14,7 +14,7 @@
 //   GITHUB_BRANCH    optional, default main
 //   LinkedIn posting: see src/lib/linkedin.mjs (LINKEDIN_CLIENT_ID/SECRET, ADMIN_KV)
 //   Video planner: see src/lib/planner-api.mjs (ADMIN_KV; OPENROUTER_API_KEY for script writing)
-//   Video calendar and posting: see src/lib/video-api.mjs (VIDEOS R2 bucket, VIDEO_SECRET)
+//   Video calendar and posting: see src/lib/video-api.mjs (files in Google Drive, VIDEO_SECRET)
 //
 // Server rules: paths are built here from the slug and date, never taken
 // from the request; every note passes validateNote() before any commit.
@@ -553,7 +553,7 @@ export async function handle(request, env, route) {
       const res = await plannerRoute(key, request, env, q, helpers, { json, readJson });
       if (res) return res;
     }
-    if (/^(video|youtube|instagram)(\/|$)/.test(route)) {
+    if (/^(video|drive|youtube|instagram)(\/|$)/.test(route)) {
       const res = await videoRoute(key, request, env, q, { json, readJson, page, escHtml });
       if (res) return res;
     }

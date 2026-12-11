@@ -2,7 +2,7 @@
 // Pure functions only (no DOM, no network), used by the admin page, the admin API and the job.
 //
 // A video record (Cloudflare KV, key video:<planner id>; never in this public repo):
-//   { file: { key, name, size, type, uploaded } | null,
+//   { file: { drive (Drive file id), name, size, type, uploaded } | null,
 //     time: 'HH:MM' (India time, on the planner's "Goes out" day),
 //     captions: { youtubeTitle, youtube, instagram, linkedin, x },
 //     at: ms when it goes out (0 = not scheduled), scheduledAt,
@@ -19,7 +19,7 @@ import { xLength, X_LIMIT } from './notes-core.mjs';
 
 export const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
 export const DEFAULT_TIME = '19:00';
-export const MAX_VIDEO_BYTES = 95 * 1024 * 1024; // Cloudflare Pages takes uploads up to 100 MB
+export const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // Instagram takes Reels up to 300 MB through its API
 export const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
 /** How long before the slot the job starts uploading to Instagram, LinkedIn and X. */
 export const PREP_MS = 90 * 60 * 1000;
@@ -172,7 +172,8 @@ async function hmac(secret, msg) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return b64url(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg)));
 }
-export const FILE_KEY = /^videos\/[a-z0-9]{4,40}\/[a-z0-9]{6,40}\.(mp4|mov)$/;
+/** A Google Drive file id (the video's file lives in Drive). */
+export const FILE_KEY = /^[A-Za-z0-9_-]{10,200}$/;
 export async function signFile(secret, key, exp) {
   return hmac(secret, `file:${key}:${exp}`);
 }

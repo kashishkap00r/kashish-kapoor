@@ -4,21 +4,22 @@
 // Admin routes (behind the same login gate as the rest of /admin/api, see notes-api.mjs):
 //   GET  video?id=            one video's file, captions, schedule and post states
 //   GET  video/index          a short form of every video, for the calendar
-//   PUT  video/upload?id=     the edited video file (raw body, up to 95 MB)
-//   GET  video/file?id=       the file, to watch or download (Substack is posted by hand)
+//   POST video/upload-start   starts sending the edited video to your Google Drive
+//   PUT  video/upload?id=&offset=   one 8 MB piece of it (raw body); the last piece files it
+//   GET  video/file?id=       the file from Drive, to watch or download (Substack is posted by hand)
 //   POST video/save           time and captions
 //   POST video/captions       drafts captions from the script (OpenRouter)
 //   POST video/schedule       your yes: every post of this video goes out at its slot
 //   POST video/unschedule     takes it back, while nothing has gone out
 //   POST video/retry          puts a failed post back in line
-//   GET  youtube/*, instagram/*   connect once (LinkedIn and X use the notes' logins)
+//   GET  drive/*, youtube/*, instagram/*   connect once (LinkedIn and X use the notes' logins)
 // Public routes (functions/api/*), no login:
 //   POST /api/video-tick      the posting job; needs "Authorization: Bearer <VIDEO_SECRET>"
 //   GET  /api/video-file      the file, on a signed link that lasts a few hours (Instagram fetches it)
 //
 // Env (Cloudflare Pages → Settings):
-//   VIDEOS        an R2 bucket binding (private): the video files
-//   ADMIN_KV      video:<id> records and video:index
+//   ADMIN_KV      video:<id> records, video:index, and uploads under way
+//   The files themselves live in your Google Drive (see drive.mjs); Drive is the main copy.
 //   VIDEO_SECRET  a long random string; the same value as the GitHub secret the job workflow uses
 //   YouTube and Instagram: see youtube.mjs and instagram.mjs
 
@@ -35,6 +36,7 @@ import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
 import * as youtube from './youtube.mjs';
 import * as instagram from './instagram.mjs';
+import * as drive from './drive.mjs';
 
 const INDEX_KEY = 'video:index';
 const recKey = (id) => `video:${id}`;
@@ -46,10 +48,7 @@ function kv(env) {
   if (!env.ADMIN_KV) throw new HttpError(503, 'The video calendar needs the ADMIN_KV storage binding in Cloudflare.');
   return env.ADMIN_KV;
 }
-function bucket(env) {
-  if (!env.VIDEOS) throw new HttpError(503, 'Video storage is not set up yet: add an R2 bucket binding named VIDEOS in Cloudflare (docs/notes-admin.md).');
-  return env.VIDEOS;
-}
+const upKey = (id) => `video:upload:${id}`;
 const getRecord = async (env, id) => readRecord(await kv(env).get(recKey(id)));
 async function readIndex(env) {
   try { return JSON.parse((await kv(env).get(INDEX_KEY)) || '{}') || {}; } catch { return {}; }
@@ -93,15 +92,14 @@ function sized(stream, size) {
   stream.pipeTo(writable).catch(() => {});
   return readable;
 }
-async function objectOf(env, rec, opts) {
-  if (!rec.file?.key) throw new HttpError(409, 'There is no video file yet. Upload the edited video first.');
-  const obj = await bucket(env).get(rec.file.key, opts);
-  if (!obj) throw new HttpError(410, 'The video file is gone from storage. Upload it again.');
-  return obj;
+/** The file from Google Drive (all of it, or range: { offset, length }), as Drive's response. */
+async function fileBody(env, rec, range) {
+  if (!rec.file?.drive) throw new HttpError(409, 'There is no video file yet. Upload the edited video first.');
+  return drive.read(env, await drive.requireLogin(env), rec.file.drive, range);
 }
 const reader = (env, rec, as) => async (offset, length) => {
-  const obj = await objectOf(env, rec, { range: { offset, length } });
-  return as === 'bytes' ? obj.arrayBuffer() : sized(obj.body, length);
+  const r = await fileBody(env, rec, { offset, length });
+  return as === 'bytes' ? r.arrayBuffer() : sized(r.body, length);
 };
 
 /* ─── Connections ─── */
@@ -160,13 +158,14 @@ async function step(env, id, rec, p, kind, now) {
   const c = rec.captions;
   const st = post.stage || {};
   // From here on a failure may mean it went out anyway, so it is never retried by itself.
-  let posting = p === 'YouTube' && kind === 'start';
+  let posting = false;
   try {
     if (p === 'YouTube') {
       const login = await youtube.requireLogin(env);
       if (kind === 'start') {
-        const obj = await objectOf(env, rec);
-        const up = await youtube.upload(env, login, { body: sized(obj.body, rec.file.size), size: rec.file.size, type: rec.file.type, title: c.youtubeTitle, description: c.youtube, at: rec.at }, now);
+        const file = await fileBody(env, rec);
+        posting = true;
+        const up = await youtube.upload(env, login, { body: sized(file.body, rec.file.size), size: rec.file.size, type: rec.file.type, title: c.youtubeTitle, description: c.youtube, at: rec.at }, now);
         return up.publishAt ? { state: 'staged', url: up.url, stage: { id: up.id, checked: now } } : { state: 'posted', url: up.url, at: now, stage: { id: up.id } };
       }
       const seen = await youtube.privacy(env, login, st.id);
@@ -182,7 +181,7 @@ async function step(env, id, rec, p, kind, now) {
       if (kind === 'start') {
         if (!env.VIDEO_SECRET) throw new HttpError(503, 'Instagram needs VIDEO_SECRET in Cloudflare, to make a private link to the video.');
         const exp = now + FILE_LINK_MS;
-        const link = `${ADMIN_ORIGIN}/api/video-file?${new URLSearchParams({ k: rec.file.key, e: String(exp), s: await signFile(env.VIDEO_SECRET, rec.file.key, exp) })}`;
+        const link = `${ADMIN_ORIGIN}/api/video-file?${new URLSearchParams({ k: rec.file.drive, e: String(exp), s: await signFile(env.VIDEO_SECRET, rec.file.drive, exp) })}`;
         const container = await instagram.startReel(env, login, { videoUrl: link, caption: c.instagram });
         return { state: 'staged', stage: { container, checked: now } };
       }
@@ -274,31 +273,33 @@ export async function tickRequest(request, env) {
 }
 
 /* ─── Serving the file ─── */
-async function serveFile(request, env, key, { download = '' } = {}) {
-  const head = await bucket(env).head(key);
-  if (!head) return new Response('Not found', { status: 404 });
-  const size = head.size;
+/** Streams the file from Drive, with byte ranges (a video player and Instagram both ask for them). file: { drive, size, type } */
+async function serveFile(request, env, file, { download = '' } = {}) {
+  const size = Number(file.size) || 0;
   const range = parseRange(request.headers.get('Range'), size);
   if (range === false) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
   const headers = {
-    'Content-Type': head.httpMetadata?.contentType || 'video/mp4',
+    'Content-Type': VIDEO_TYPES[file.type] ? file.type : 'video/mp4',
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
     ...(download ? { 'Content-Disposition': `attachment; filename="${download}"` } : {}),
   };
   if (request.method === 'HEAD') return new Response(null, { headers: { ...headers, 'Content-Length': String(size) } });
-  const obj = await bucket(env).get(key, range ? { range } : undefined);
-  if (!obj) return new Response('Not found', { status: 404 });
-  if (range) return new Response(obj.body, { status: 206, headers: { ...headers, 'Content-Range': `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`, 'Content-Length': String(range.length) } });
-  return new Response(obj.body, { headers: { ...headers, 'Content-Length': String(size) } });
+  const r = await drive.read(env, await drive.requireLogin(env), file.drive, range || undefined);
+  if (range) return new Response(r.body, { status: 206, headers: { ...headers, 'Content-Range': `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`, 'Content-Length': String(range.length) } });
+  return new Response(r.body, { headers: { ...headers, 'Content-Length': String(size) } });
 }
 
-/** GET /api/video-file?k&e&s (no login; a signed link that runs out). */
+/** GET /api/video-file?k&e&s (no login; a signed link that runs out). k is the Drive file id. */
 export async function fileRequest(request, env) {
   const q = new URL(request.url).searchParams;
   if (!(await checkFileSig(env.VIDEO_SECRET, q.get('k'), q.get('e'), q.get('s')))) return new Response('This link is not valid or has run out.', { status: 403 });
-  try { return await serveFile(request, env, q.get('k')); } catch (e) {
+  try {
+    const info = await drive.fileInfo(env, await drive.requireLogin(env), q.get('k'));
+    if (info.trashed) return new Response('Not found', { status: 404 });
+    return await serveFile(request, env, { drive: info.id, size: info.size, type: info.mimeType });
+  } catch (e) {
     if (e instanceof HttpError) return new Response(e.message, { status: e.status });
     throw e;
   }
@@ -306,7 +307,12 @@ export async function fileRequest(request, env) {
 
 /* ─── Admin routes ─── */
 // Only the job (one run at a time, see video-tick.yml) sends posts, so a post can't go out twice.
-const view = async (env, id) => ({ video: await getRecord(env, id), connections: await connections(env), limits: LIMITS, ready: { storage: !!env.VIDEOS, secret: !!env.VIDEO_SECRET } });
+async function view(env, id) {
+  const store = await drive.loginStatus(env).catch(() => ({ setup: false, connected: false }));
+  const video = await getRecord(env, id);
+  if (video.file?.drive) video.file.link = drive.fileLink(video.file.drive);
+  return { video, connections: await connections(env), drive: store, limits: LIMITS, ready: { storage: !!store.connected, secret: !!env.VIDEO_SECRET } };
+}
 
 /** For the planner: refuse to remove a video whose posts are still to go out. */
 export async function beforeRemove(env, ids) {
@@ -316,10 +322,9 @@ export async function beforeRemove(env, ids) {
     if (rec.at && !allDone(rec)) throw new HttpError(409, 'That video is scheduled. Open it and unschedule it first.');
   }
 }
-/** For the planner: a removed video's file and record go too. */
+/** For the planner: a removed video's record goes too. Its file stays in your Google Drive. */
 export async function dropVideo(env, id) {
-  const rec = await getRecord(env, id);
-  if (rec.file?.key && env.VIDEOS) await env.VIDEOS.delete(rec.file.key).catch(() => {});
+  await kv(env).delete(upKey(id)).catch(() => {});
   await dropRecord(env, id);
 }
 
@@ -339,25 +344,51 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       await findItem(env, id);
       return json(await view(env, id));
     }
+    case 'POST video/upload-start': {
+      const body = await readJson(request);
+      const id = String(body.id || '');
+      await findItem(env, id);
+      const rec = await getRecord(env, id);
+      if (rec.at) throw new HttpError(409, 'This video is scheduled. Unschedule it before you change the file.');
+      const type = String(body.type || '').toLowerCase();
+      if (!VIDEO_TYPES[type]) throw new HttpError(415, 'Upload an MP4 or MOV video.');
+      const size = Number(body.size);
+      if (!Number.isInteger(size) || size < 1) throw new HttpError(400, 'The video has no size. Pick it again.');
+      if (size > MAX_VIDEO_BYTES) throw new HttpError(413, `The video is over ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB. Export it smaller (1080×1920, about 10 Mbps).`);
+      const name = String(body.name || 'video').replace(/[^\w. ()-]+/g, '').trim().slice(0, 120) || `video.${VIDEO_TYPES[type]}`;
+      const login = await drive.requireLogin(env);
+      const { session, folder } = await drive.startUpload(env, login, { name, type, size });
+      await kv(env).put(upKey(id), JSON.stringify({ session, folder, name, type, size, next: 0, started: now }), { expirationTtl: 2 * 86400 });
+      return json({ next: 0, size, chunk: drive.CHUNK });
+    }
     case 'PUT video/upload': {
       checkUploadOrigin(request);
       const id = q.get('id') || '';
       const { item } = await findItem(env, id);
       const rec = await getRecord(env, id);
       if (rec.at) throw new HttpError(409, 'This video is scheduled. Unschedule it before you change the file.');
-      const type = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
-      if (!VIDEO_TYPES[type]) throw new HttpError(415, 'Upload an MP4 or MOV video.');
-      const size = Number(request.headers.get('Content-Length') || 0);
-      if (!size) throw new HttpError(411, 'The upload has no size. Try again.');
-      if (size > MAX_VIDEO_BYTES) throw new HttpError(413, `The video is over ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB. Export it smaller (1080×1920, about 10 Mbps).`);
-      const name = String(q.get('name') || 'video').replace(/[^\w. -]+/g, '').slice(0, 120) || 'video';
-      const fileKey = `videos/${id}/${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}.${VIDEO_TYPES[type]}`;
-      const put = await bucket(env).put(fileKey, request.body, { httpMetadata: { contentType: type } });
-      if (!put || put.size !== size) { await bucket(env).delete(fileKey).catch(() => {}); throw new HttpError(502, 'The upload did not arrive whole. Try again.'); }
-      if (rec.file?.key) await bucket(env).delete(rec.file.key).catch(() => {});
-      rec.file = { key: fileKey, name, size, type, uploaded: now };
+      let up = null;
+      try { up = JSON.parse((await kv(env).get(upKey(id))) || 'null'); } catch { /* none */ }
+      if (!up?.session) throw new HttpError(409, 'This upload ran out. Pick the file again.');
+      const offset = Number(q.get('offset'));
+      if (offset !== up.next) throw new HttpError(409, 'The upload got out of step. Pick the file again.');
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      const last = offset + bytes.byteLength === up.size;
+      if (!bytes.byteLength || bytes.byteLength > drive.CHUNK || offset + bytes.byteLength > up.size || (!last && bytes.byteLength % (256 * 1024))) {
+        throw new HttpError(400, 'A piece of the upload was the wrong size. Pick the file again.');
+      }
+      const sent = await drive.sendChunk(env, await drive.requireLogin(env), up.session, { bytes, offset, total: up.size, type: up.type });
+      if (!sent.file) {
+        up.next = sent.next;
+        await kv(env).put(upKey(id), JSON.stringify(up), { expirationTtl: 2 * 86400 });
+        return json({ next: sent.next, size: up.size });
+      }
+      const f = sent.file;
+      if (Number(f.size) !== up.size || !(f.parents || []).includes(up.folder)) throw new HttpError(502, 'Google Drive did not get the whole video. Upload it again.');
+      rec.file = { drive: f.id, name: up.name, size: up.size, type: up.type, uploaded: now };
       if (!rec.captions.youtubeTitle && !rec.captions.linkedin) rec.captions = defaultCaptions(item);
       await putRecord(env, id, rec);
+      await kv(env).delete(upKey(id));
       await setStatus(env, id, 'Edited');
       return json(await view(env, id));
     }
@@ -365,8 +396,8 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const id = q.get('id') || '';
       await findItem(env, id);
       const rec = await getRecord(env, id);
-      if (!rec.file?.key || !FILE_KEY.test(rec.file.key)) throw new HttpError(404, 'No video file yet.');
-      return serveFile(request, env, rec.file.key, { download: q.get('download') ? rec.file.name.replace(/"/g, '') : '' });
+      if (!rec.file?.drive || !FILE_KEY.test(rec.file.drive)) throw new HttpError(404, 'No video file yet.');
+      return serveFile(request, env, rec.file, { download: q.get('download') ? rec.file.name.replace(/"/g, '') : '' });
     }
     case 'POST video/save': {
       const body = await readJson(request);
@@ -454,20 +485,19 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       await findItem(env, id);
       const rec = await getRecord(env, id);
       if (rec.at) throw new HttpError(409, 'This video is scheduled. Unschedule it first.');
-      if (rec.file?.key) await bucket(env).delete(rec.file.key).catch(() => {});
-      rec.file = null;
+      rec.file = null; // the file itself stays in your Google Drive
       await putRecord(env, id, rec);
-      return json(await view(env, id));
+      return json({ ...(await view(env, id)), note: 'The file is still in your Google Drive.' });
     }
   }
-  for (const [name, mod, label] of [['youtube', youtube, 'YouTube'], ['instagram', instagram, 'Instagram']]) {
+  for (const [name, mod, label] of [['drive', drive, 'Google Drive'], ['youtube', youtube, 'YouTube'], ['instagram', instagram, 'Instagram']]) {
     if (key === `GET ${name}/status`) return json(await mod.loginStatus(env));
     if (key === `GET ${name}/connect`) return new Response(null, { status: 302, headers: { Location: await mod.connectUrl(env), 'Cache-Control': 'no-store' } });
     if (key === `GET ${name}/callback`) {
       try {
         const who = await mod.finishConnect(env, q);
         const as = who.handle || (who.username ? `@${who.username}` : who.name) || 'you';
-        return page(`${label} connected`, `Posting as ${escHtml(as)}. You can close this tab and go back to the planner.`);
+        return page(`${label} connected`, `${name === 'drive' ? 'Videos will be kept in your Drive as' : 'Posting as'} ${escHtml(as)}. You can close this tab and go back to the planner.`);
       } catch (e) {
         if (!(e instanceof HttpError)) throw e;
         return page(`${label} did not connect`, escHtml(e.message), e.status);

@@ -40,12 +40,20 @@ const FIELDS = [
 ];
 const STATE_LABEL = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed' };
 
+/** Where the videos are kept: the Google Drive login and its folder. */
+function driveChip(d) {
+  const state = d.connected ? `<span class="ok">${esc(d.name ? `as ${d.name}` : 'connected')}</span>${d.folder ? ` · <a href="${esc(d.folder)}" target="_blank" rel="noopener">folder ↗</a>` : ''}`
+    : !d.setup ? '<span class="hint">not set up</span>'
+    : `<a href="/admin/api/drive/connect" target="_blank" rel="noopener">${d.broken ? 'Reconnect' : 'Connect'}</a>`;
+  return `<span class="pv-c"><b>Google Drive</b> ${state}</span>`;
+}
+
 /**
  * Draws the video part into el for one planner item, and keeps it up to date.
  * ctx: { api, item: () => current planner item, onChange: (index) => void, say: (msg, tone) => void }
  */
 export function mountVideo(el, id, ctx) {
-  let V = null;           // { video, connections, limits, ready }
+  let V = null;           // { video, connections, drive, limits, ready }
   let busy = '';
   let dirty = false;
   const item = () => ctx.item();
@@ -74,24 +82,45 @@ export function mountVideo(el, id, ctx) {
     return c;
   }
 
-  function upload(file) {
+  // Sends one piece of the file. Resolves with the server's answer.
+  function sendPiece(file, offset, piece, done) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', `/admin/api/video/upload?${new URLSearchParams({ id, offset: String(offset) })}`);
+      xhr.setRequestHeader('Content-Type', file.type);
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) note(`Sending to your Google Drive: ${Math.round(((done + e.loaded) / file.size) * 100)}% of ${mb(file.size)}…`); };
+      xhr.onload = () => {
+        let data = null;
+        try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+        if (xhr.status >= 200 && xhr.status < 300 && data) resolve(data);
+        else reject(new Error(data?.error || (xhr.status === 401 ? 'Your login ran out. Reload the page to sign in again.' : `Upload failed (${xhr.status}).`)));
+      };
+      xhr.onerror = () => reject(new Error('The upload stopped. Check your connection and try again.'));
+      xhr.send(piece);
+    });
+  }
+
+  async function upload(file) {
     if (!VIDEO_TYPES[file.type]) { note('Pick an MP4 or MOV video.', 'bad'); return; }
     if (file.size > MAX_VIDEO_BYTES) { note(`That file is ${mb(file.size)}. Export it under ${mb(MAX_VIDEO_BYTES)} (1080×1920, about 10 Mbps is plenty).`, 'bad'); return; }
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', `/admin/api/video/upload?${new URLSearchParams({ id, name: file.name })}`);
-    xhr.setRequestHeader('Content-Type', file.type);
     busy = 'upload';
     draw();
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) note(`Uploading ${Math.round((e.loaded / e.total) * 100)}% of ${mb(file.size)}…`); };
-    xhr.onload = () => {
+    note('Starting the upload to your Google Drive…');
+    try {
+      const start = await ctx.api('video/upload-start', { id, name: file.name, type: file.type, size: file.size });
+      const chunk = start.chunk;
+      let next = start.next || 0;
+      for (;;) {
+        const data = await sendPiece(file, next, file.slice(next, Math.min(next + chunk, file.size)), next);
+        if (data.video) { busy = ''; take(data, 'In your Google Drive. Check the captions, then schedule it.'); return; }
+        if (!(data.next > next)) throw new Error('Google Drive stopped taking the video. Pick the file again.');
+        next = data.next;
+      }
+    } catch (e) {
       busy = '';
-      let data = null;
-      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-      if (xhr.status >= 200 && xhr.status < 300 && data?.video) take(data, 'Uploaded. Check the captions, then schedule it.');
-      else { draw(); note(data?.error || (xhr.status === 401 ? 'Your login ran out. Reload the page to sign in again.' : `Upload failed (${xhr.status}).`), 'bad'); }
-    };
-    xhr.onerror = () => { busy = ''; draw(); note('The upload stopped. Check your connection and try again.', 'bad'); };
-    xhr.send(file);
+      draw();
+      note(e.message, 'bad');
+    }
   }
 
   function draw() {
@@ -111,7 +140,7 @@ export function mountVideo(el, id, ctx) {
     const fileLink = `/admin/api/video/file?id=${encodeURIComponent(id)}`;
 
     let why = '';
-    if (!V.ready?.storage) why = 'Video storage is not set up yet (the VIDEOS bucket in Cloudflare).';
+    if (!V.ready?.storage) why = 'Connect Google Drive first: it is where the videos are kept.';
     else if (!v.file) why = 'Upload the edited video first.';
     else if (!it.post) why = 'Give it a day first: drag it onto the week, or set “Goes out”.';
     else if (!where.length) why = 'Pick at least one place under Where.';
@@ -126,8 +155,8 @@ export function mountVideo(el, id, ctx) {
       <div class="pv-file">${v.file
         ? `<video controls preload="metadata" playsinline src="${fileLink}"></video>
            <div class="pv-fmeta"><b>${esc(v.file.name)}</b><span class="hint">${mb(v.file.size)} · uploaded ${esc(when(v.file.uploaded))}</span>
-             <span class="btns">${sched ? '' : '<label class="pv-up alt">Replace<input type="file" accept="video/mp4,video/quicktime" hidden /></label><button type="button" class="alt" data-v="remove-file">Remove</button>'}<a class="alt" href="${fileLink}&download=1">Download</a></span></div>`
-        : `<label class="pv-drop${busy === 'upload' ? ' busy' : ''}">${busy === 'upload' ? 'Uploading…' : `Drop the edited video here, or pick a file<small>MP4 or MOV, vertical 9:16, under ${mb(MAX_VIDEO_BYTES)}</small>`}<input type="file" accept="video/mp4,video/quicktime" hidden ${busy ? 'disabled' : ''} /></label>`}
+             <span class="btns">${sched ? '' : '<label class="pv-up alt">Replace<input type="file" accept="video/mp4,video/quicktime" hidden /></label><button type="button" class="alt" data-v="remove-file" title="Takes it off this video. The file stays in your Google Drive.">Unlink</button>'}${v.file.link ? `<a class="alt" href="${esc(v.file.link)}" target="_blank" rel="noopener">Open in Drive</a>` : ''}<a class="alt" href="${fileLink}&download=1">Download</a></span></div>`
+        : `<label class="pv-drop${busy === 'upload' ? ' busy' : ''}">${busy === 'upload' ? 'Sending to Drive…' : `Drop the edited video here, or pick a file<small>MP4 or MOV, vertical 9:16, under ${mb(MAX_VIDEO_BYTES)}. It goes into your Google Drive.</small>`}<input type="file" accept="video/mp4,video/quicktime" hidden ${busy ? 'disabled' : ''} /></label>`}
       </div>
 
       <div class="pd-grid pv-when">
@@ -144,7 +173,7 @@ export function mountVideo(el, id, ctx) {
           : own ? `<a href="/admin/api/${p.toLowerCase()}/connect" target="_blank" rel="noopener">${c.broken ? 'Reconnect' : 'Connect'}</a>`
           : '<span class="hint">connect it under Notes</span>';
         return `<span class="pv-c${on ? '' : ' off'}"><b>${p}</b> ${state}</span>`;
-      }).join('')}<span class="pv-c"><b>Substack</b> <span class="hint">by hand: download it and copy the caption</span></span></div>
+      }).join('')}${driveChip(V.drive || {})}<span class="pv-c"><b>Substack</b> <span class="hint">by hand: download it and copy the caption</span></span></div>
 
       <div class="pv-caps">
         <div class="pd-sh"><span class="k">Captions</span><span class="btns">${sched ? '' : `<button type="button" class="alt" data-v="captions" ${busy ? 'disabled' : ''}>${busy === 'video/captions' ? 'Writing…' : 'Draft from the script'}</button>`}</span></div>
@@ -206,8 +235,8 @@ export function mountVideo(el, id, ctx) {
       if (dirty && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Replace your edits?'; return; }
       await call('video/captions', {}, 'Drafted from the script. Read them before you schedule.');
     } else if (v === 'remove-file') {
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to remove'; return; }
-      await call('video/remove-file', {}, 'Removed the file.');
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to unlink'; return; }
+      await call('video/remove-file', {}, 'Unlinked.');
     } else if (v === 'schedule') {
       const it = item();
       const where = VIDEO_PLATFORMS.filter((p) => it.platforms.includes(p));

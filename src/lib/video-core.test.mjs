@@ -85,11 +85,11 @@ test('ranges', () => {
 
 test('signed file links: right key, not run out, not changed', async () => {
   const s = 'x'.repeat(32);
-  const key = 'videos/abcd1234/abcdef123456.mp4';
+  const key = '1AbCdEfGhIjKlMnOpQ_rs-tu';
   const exp = Date.now() + 60e3;
   const sig = await signFile(s, key, exp);
   assert.equal(await checkFileSig(s, key, String(exp), sig), true);
-  assert.equal(await checkFileSig(s, 'videos/abcd1234/zzzzzz123456.mp4', String(exp), sig), false);
+  assert.equal(await checkFileSig(s, '1AbCdEfGhIjKlMnOpQ_rs-tZ', String(exp), sig), false);
   assert.equal(await checkFileSig(s, key, String(exp + 1), sig), false);
   assert.equal(await checkFileSig(s, key, String(Date.now() - 1), await signFile(s, key, Date.now() - 1)), false);
   assert.equal(await checkFileSig('', key, String(exp), sig), false);
