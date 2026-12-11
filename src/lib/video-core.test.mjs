@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   slotAt, ist, captionProblems, cleanCaptions, defaultCaptions, nextStep, dueWork, parseRange, signFile, checkFileSig,
-  sameSecret, summary, allDone, anyGoneOut, readRecord, PREP_MS, STUCK_MS, LATE_MS, LIMITS,
+  sameSecret, summary, allDone, anyGoneOut, readRecord, stepOf, PREP_MS, STUCK_MS, LATE_MS, LIMITS,
 } from './video-core.mjs';
 
 test('slot times are India time', () => {
@@ -117,4 +117,17 @@ test('file names: by note, else by id; newest file per name; only MP4 and MOV', 
   assert.equal(by.x.id, '1bbbbbbbbbbb');
   assert.equal(typeOf('a.MOV', ''), 'video/quicktime');
   assert.equal(typeOf('a.mov', 'video/mp4'), 'video/mp4');
+});
+
+test('stepOf says where a video stands and what comes next', () => {
+  const it = (status, hasScript = false) => ({ status, hasScript });
+  assert.deepEqual(stepOf(it('Picked')), { done: 0, next: 'script' });
+  assert.deepEqual(stepOf(it('Scripted', true)), { done: 1, next: 'shoot' });
+  assert.deepEqual(stepOf(it('Shot', true)), { done: 2, next: 'edit' });
+  // The file came and went: back to waiting for it.
+  assert.deepEqual(stepOf(it('Edited', true), { file: false }), { done: 2, next: 'edit' });
+  assert.deepEqual(stepOf(it('Scripted', true), { file: true }), { done: 3, next: 'schedule' });
+  assert.deepEqual(stepOf(it('Scheduled', true), { file: true, at: 5, posts: { YouTube: 'waiting' } }), { done: 4, next: 'scheduled' });
+  assert.deepEqual(stepOf(it('Scheduled', true), { file: true, at: 5, posts: { YouTube: 'posted', X: 'failed' } }), { done: 4, next: 'failed' });
+  assert.deepEqual(stepOf(it('Posted', true), { file: true, at: 5, posts: { YouTube: 'posted', X: 'posted' } }), { done: 4, next: 'posted' });
 });

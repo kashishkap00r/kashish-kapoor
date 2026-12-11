@@ -1,14 +1,16 @@
 // The admin's Planner screen: a board of video ideas from your notes.
-// Drag an idea onto a day to put it in that week; "Plan week" fills Tue/Thu/Sat from the
-// shortlist and writes the scripts; every video carries a status, like a row in a sheet.
+// Every video goes through four steps: Script, Shoot, Put in Drive, Schedule. The Steps view
+// shows each of the week's videos with where it stands and the one thing to do next; the
+// Calendar view is for dragging ideas onto days; All videos is the whole list as a sheet.
 //
 // The board lives in Cloudflare KV through /admin/api/planner* (never in the public repo).
 // Changes are shown at once and saved in order, one request at a time.
 
 import {
-  STATUSES, PLATFORMS, rankOf, weekStart, weekDays, addDays, todayIST, planWeek, placeOn, unplace, importRows, sortItems,
+  STATUSES, PLATFORMS, WEEK_SLOTS, rankOf, atLeast, weekStart, weekDays, addDays, todayIST, planWeek, placeOn, unplace, importRows, sortItems,
 } from './planner-core.mjs';
-import { loadVideoIndex, videoBadge, isScheduled, mountVideo } from './video-app.mjs';
+import { loadVideoIndex, videoBadge, videoInfo, isScheduled, mountVideo, stepFor, stepState, tracker, stepBox } from './video-app.mjs';
+import { fileStems } from './video-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -39,7 +41,7 @@ let canWrite = false;             // OPENROUTER_API_KEY is set
 let settings = { drafters: [], judge: '' }; // which models write drafts, and who judges
 let notes = [];                   // { slug, title, date } from the site's list.json
 let week = weekStart(addDays(todayIST(), 7)); // you plan the week ahead
-let view = 'week';
+let view = 'steps';  // steps (one row per video, what to do next), week (calendar) or sheet
 let side = 'short';
 let sheetSort = { key: 'post', dir: 1 };
 let sheetFilter = 'All';
@@ -94,14 +96,12 @@ async function loadNotes() {
 }
 
 /* ─── Drawing ─── */
-const pill = (s) => `<span class="pl-pill s${rankOf(s)}">${esc(s)}</span>`;
-const plats = (i) => (i.platforms.length ? `<span class="pl-plats">${i.platforms.map((p) => esc(p === 'Instagram' ? 'IG' : p === 'YouTube' ? 'YT' : p === 'LinkedIn' ? 'LI' : p)).join(' · ')}</span>` : '');
 function card(i, { inShort = false } = {}) {
   const busy = writing.has(i.id);
   return `<div class="pl-card" data-drag data-id="${esc(i.id)}" ${inShort ? `data-before="${esc(i.id)}"` : ''} tabindex="0" role="button" aria-label="${esc(i.title)}, ${esc(i.status)}">
     <span class="grip" aria-hidden="true">⠿</span>
     <span class="t">${esc(i.title)}</span>
-    <span class="m">${pill(i.status)} ${videoBadge(i.id)} ${busy ? '<span class="pl-sc busy">Writing script…</span>' : i.hasScript ? '<span class="pl-sc ok">Script</span>' : ''} ${plats(i)}</span>
+    <span class="m">${busy ? '<span class="pl-sc busy">Writing script…</span>' : !i.post ? (i.hasScript ? '<span class="pl-sc ok">Script ready</span>' : '') : stepFor(i).done === 4 ? videoBadge(i.id) : `<span class="pl-next n-${stepFor(i).next}">${SHORT_NEXT[stepFor(i).next]}</span>`}</span>
   </div>`;
 }
 
@@ -110,7 +110,7 @@ function renderSide() {
   $('#pl-short-n').textContent = short.length ? `(${short.length})` : '';
   $('#pl-short').innerHTML = short.length
     ? short.map((i) => card(i, { inShort: true })).join('')
-    : `<p class="pl-empty">${loaded ? 'Nothing on the shortlist. Drag notes here from “From notes”, or import a list (More → Import).' : 'Loading…'}</p>`;
+    : `<p class="pl-empty">${loaded ? 'No ideas yet. Add notes from “From notes”, or type one below.' : 'Loading…'}</p>`;
   const q = ($('#pl-search').value || '').trim().toLowerCase();
   const taken = onBoard();
   const list = notes.filter((n) => !taken.has(n.slug) && (!q || n.title.toLowerCase().includes(q) || n.slug.includes(q))).slice(0, 80);
@@ -123,27 +123,89 @@ function renderSide() {
   $('#pl-notes').hidden = side !== 'notes';
 }
 
-function renderWeek() {
+const STEP_LABELS = ['Script', 'Shoot', 'Put in Drive', 'Schedule'];
+const SHORT_NEXT = { script: 'Needs a script', shoot: 'To shoot', edit: 'Waiting for the video', schedule: 'Ready to schedule' };
+const btn = (label, attrs, cls = '') => `<button type="button" class="pl-mini ${cls}" ${attrs}>${esc(label)}</button>`;
+const inWeek = () => B.items.filter((i) => i.post && weekStart(i.post) === week).sort((a, b) => (a.post < b.post ? -1 : a.post > b.post ? 1 : a.order - b.order));
+
+function renderWeekNav() {
   const days = weekDays(week);
-  const today = todayIST();
-  const thisWeek = weekStart(today);
+  const thisWeek = weekStart(todayIST());
   $('#pl-range').textContent = `${dayName(days[0], { day: 'numeric', month: 'short' })} – ${dayName(days[6], { day: 'numeric', month: 'short' })}${week === thisWeek ? ' · this week' : week === addDays(thisWeek, 7) ? ' · next week' : ''}`;
-  // Shoot days that belong to this week's videos sit just before it, so show them above the grid.
-  const vids = B.items.filter((i) => i.post && weekStart(i.post) === week);
-  const shoots = [...new Set(vids.map((i) => i.shoot).filter(Boolean))].sort();
+  const vids = inWeek();
   const toScript = vids.filter((i) => !i.hasScript).length;
   $('#pl-write').textContent = toScript ? `Write ${toScript} script${toScript === 1 ? '' : 's'}` : 'Scripts done';
   $('#pl-write').disabled = !toScript;
-  $('#pl-weekhead').innerHTML = `<span>${vids.length} of 3 videos${vids.length ? ` · ${vids.filter((i) => i.hasScript).length} scripted` : ''}</span>${shoots.map((d) => `<span class="pl-shoot">Shoot ${esc(dayName(d))}: ${vids.filter((i) => i.shoot === d).length} video${vids.filter((i) => i.shoot === d).length === 1 ? '' : 's'}</span>`).join('')}`;
+  $('#pl-write').hidden = !canWrite;
+  $('#pl-plan').hidden = vids.length >= WEEK_SLOTS.length;
+  // The four steps, with how many of this week's videos are past each one.
+  const steps = vids.map(stepFor);
+  const now = steps.length ? Math.min(...steps.map((s) => s.done)) : -1;
+  $('#pl-weekhead').innerHTML = vids.length
+    ? STEP_LABELS.map((name, k) => {
+      const n = steps.filter((s) => s.done > k).length;
+      return `<span class="pl-stepc${n === vids.length ? ' done' : k === now ? ' now' : ''}"><b>${n === vids.length ? '✓' : k + 1}</b>${esc(name)} <em>${n}/${vids.length}</em></span>`;
+    }).join('<span class="pl-arrow" aria-hidden="true">→</span>')
+    : '<span class="pl-stepc now"><b>1</b>Pick this week’s videos: drag ideas onto the days below, or press “Fill the week”.</span>';
+}
+
+/** The calendar: seven days, drag ideas and videos between them. */
+function renderCalendar() {
+  const days = weekDays(week);
+  const today = todayIST();
   $('#pl-weekview').innerHTML = days.map((d) => {
     const here = B.items.filter((i) => i.post === d);
-    const shootHere = B.items.filter((i) => i.shoot === d);
+    const shootHere = B.items.filter((i) => i.shoot === d && stepFor(i).done < 2);
     return `<div class="pl-day${d === today ? ' today' : ''}${d < today ? ' past' : ''}" data-drop="${d}">
       <div class="pl-dh"><b>${esc(dayName(d, { weekday: 'short' }))}</b> ${esc(dayName(d, { day: 'numeric', month: 'short' }))}</div>
-      ${shootHere.length ? `<div class="pl-shootday">Shoot day · ${shootHere.length}</div>` : ''}
+      ${shootHere.length ? `<div class="pl-shootday">Shoot ${shootHere.length} here</div>` : ''}
       ${here.map((i) => card(i)).join('') || '<div class="pl-slot">Drop a video here</div>'}
     </div>`;
   }).join('');
+}
+
+/** The steps view: one row per video this week, with where it stands and the one thing to do next. */
+function renderSteps() {
+  const vids = inWeek();
+  const stems = fileStems(B.items);
+  const slotDays = WEEK_SLOTS.map((o) => addDays(week, o));
+  const days = [...new Set([...slotDays, ...vids.map((i) => i.post)])].sort();
+  const today = todayIST();
+  const dayCell = (d) => `<div class="pl-rday${d === today ? ' today' : ''}"><b>${esc(dayName(d, { weekday: 'short' }))}</b>${esc(dayName(d, { day: 'numeric', month: 'short' }))}</div>`;
+  const row = (i) => {
+    const s = stepFor(i);
+    const id = esc(i.id);
+    const open = (k, label, cls = '') => btn(label, `data-open="${id}" data-step="${k}"`, cls);
+    const v = videoInfo(i.id);
+    const name = `${stems[i.id] || i.id}.mp4`;
+    const [next, acts] = {
+      script: [writing.has(i.id) ? esc(writing.get(i.id)) : 'Write the script, or paste yours in.', open(1, 'Open script', 'go')],
+      shoot: [`Record it${i.shoot ? ` on ${esc(dayName(i.shoot))}` : ''}. Press “I’ve shot it” when it’s done.`, open(1, 'Read script') + btn('I’ve shot it', `data-shot="${id}"`, 'go')],
+      edit: [`Edit it, then put it in the Edited folder in Drive, named <code>${esc(name)}</code>. The site picks it up by itself.`, btn('Copy name', `data-copy="${esc(name)}"`) + open(3, 'Open')],
+      schedule: ['The video is in. Check the captions and schedule it.', open(4, 'Schedule', 'go')],
+      scheduled: [`Scheduled. It goes out ${esc(dayName(i.post))}${v.time ? ` at ${esc(v.time)}` : ''}.`, open(4, 'Open')],
+      posted: ['Posted.', open(4, 'Open')],
+      failed: ['A post failed. Open it to see why and retry.', open(4, 'Open', 'go')],
+    }[s.next];
+    return `<div class="pl-row n-${s.next}" data-drop="${esc(i.post)}">
+      ${dayCell(i.post)}
+      <div class="pl-rmain">
+        <button type="button" class="pl-rtitle" data-open="${id}">${esc(i.title)}</button>
+        ${tracker(s)}
+        <p class="pl-rnext">${next}</p>
+      </div>
+      <div class="pl-racts">${acts}</div>
+    </div>`;
+  };
+  const toShoot = vids.filter((i) => stepFor(i).next === 'shoot');
+  const shootDay = [...new Set(toShoot.map((i) => i.shoot).filter(Boolean))].sort()[0];
+  $('#pl-steps').innerHTML = `
+    ${toShoot.length > 1 ? `<div class="pl-bulk"><span><b>Shoot day${shootDay ? `, ${esc(dayName(shootDay))}` : ''}:</b> ${toShoot.length} videos to record.</span>${btn(`I’ve shot all ${toShoot.length}`, 'data-shotall="1"', 'go')}</div>` : ''}
+    ${days.map((d) => {
+      const here = vids.filter((i) => i.post === d);
+      return here.length ? here.map(row).join('')
+        : `<div class="pl-row empty" data-drop="${d}">${dayCell(d)}<div class="pl-rmain"><span class="pl-rnext">No video yet. Drag an idea here from the list, or press “Fill the week”.</span></div></div>`;
+    }).join('')}`;
 }
 
 const SHEET_COLS = [
@@ -176,10 +238,14 @@ function renderSheet() {
 function render() {
   if (document.body.dataset.s !== 'planner') return;
   renderSide();
-  renderWeek();
+  renderWeekNav();
+  if (view === 'steps') renderSteps();
+  if (view === 'week') renderCalendar();
   if (view === 'sheet') renderSheet();
   $$('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
-  $('#pl-weekwrap').hidden = view !== 'week';
+  $('#pl-weekwrap').hidden = view === 'sheet';
+  $('#pl-steps').hidden = view !== 'steps';
+  $('#pl-weekview').hidden = view !== 'week';
   $('#pl-sheet').hidden = view !== 'sheet';
   if (openId) fillDrawerMeta();
 }
@@ -244,57 +310,105 @@ async function planThisWeek() {
   await writeWeek();
 }
 
-/* ─── The video panel ─── */
+/* ─── The video panel: the four steps, one under the other; the next one is open ─── */
 let openId = null;
-function openDrawer(id) {
+let openSteps = new Set();
+let videoPanel = null;
+let videoSig = '';
+
+/** A message at the top of the panel (and on the page behind it). */
+function dsay(msg, tone = '') {
+  const p = $('#pd-msg');
+  if (p) { p.textContent = msg; p.className = `pd-msg ${tone}`; }
+  say(msg, tone);
+}
+
+function openDrawer(id, step = 0) {
   const i = byId(id);
   if (!i) return;
   openId = id;
+  const s = stepFor(i);
+  openSteps = new Set([step || Math.min(s.done + 1, 4)]);
   const d = $('#pl-drawer');
+  const scriptBody = `
+    <div class="pd-sh"><span class="hint" id="pd-sstate"></span><span class="btns">${canWrite ? '<button type="button" id="pd-write">Write drafts</button>' : ''}<button type="button" id="pd-copy" class="alt">Copy</button></span></div>
+    <textarea id="pd-script" rows="14" placeholder="Loading…"></textarea>
+    <div class="pd-sh"><span></span><button type="button" id="pd-ssave">Save script</button></div>
+    <div class="pd-drafts" id="pd-drafts" hidden></div>`;
+  const shootBody = `
+    <div class="pd-grid two"><div><label class="k" for="pd-shoot">Shoot day</label><input id="pd-shoot" type="date" data-f="shoot" /></div></div>
+    <p class="hint">Record it with the week’s other videos on your shoot day, then press the button.</p>
+    <div id="pd-shotbtn"></div>`;
   d.innerHTML = `<form method="dialog" class="pd" autocomplete="off">
     <header><span class="k">Video</span><button value="close" class="pl-x" aria-label="Close">×</button></header>
-    <label class="k" for="pd-title">Title</label><input id="pd-title" data-f="title" maxlength="200" />
-    <label class="k" for="pd-line">The video in one line</label><input id="pd-line" data-f="line" maxlength="300" />
+    <input id="pd-title" class="pd-title" data-f="title" maxlength="200" aria-label="Title" />
     <p class="hint" id="pd-note"></p>
-    <div class="pd-grid">
-      <div><label class="k" for="pd-status">Status</label><select id="pd-status" data-f="status">${STATUSES.map((s) => `<option>${s}</option>`).join('')}</select></div>
-      <div><label class="k" for="pd-post">Goes out</label><input id="pd-post" type="date" data-f="post" /></div>
-      <div><label class="k" for="pd-shoot">Shoot</label><input id="pd-shoot" type="date" data-f="shoot" /></div>
-    </div>
-    <span class="k lbl">Where</span><div class="row" id="pd-pf">${PLATFORMS.map((p) => `<button type="button" class="chip" data-pf="${p}">${p}</button>`).join('')}</div>
-    <label class="k" for="pd-notes">Your notes for this video</label><textarea id="pd-notes" data-f="notes" rows="3" placeholder="Angle, what to show, anything the script should know"></textarea>
-    <div class="pd-script">
-      <div class="pd-sh"><span class="k">Script</span><span class="btns"><button type="button" id="pd-write">Write drafts</button><button type="button" id="pd-copy" class="alt">Copy</button></span></div>
-      <textarea id="pd-script" rows="14" placeholder="Loading…"></textarea>
-      <div class="pd-sh"><span class="hint" id="pd-sstate"></span><button type="button" id="pd-ssave">Save script</button></div>
-    </div>
-    <div class="pd-drafts" id="pd-drafts" hidden></div>
+    <div id="pd-track"></div>
+    <p class="pd-msg" id="pd-msg" role="status" aria-live="polite"></p>
+    ${stepBox(1, 'Script', stepState(1, s), scriptBody, openSteps.has(1))}
+    ${stepBox(2, 'Shoot', stepState(2, s), shootBody, openSteps.has(2))}
     <div id="pd-video"></div>
-    <button type="button" class="danger" id="pd-remove">Remove from planner</button>
+    <details class="pd-more">
+      <summary>More: notes, status, remove</summary>
+      <label class="k" for="pd-line">The video in one line</label><input id="pd-line" data-f="line" maxlength="300" />
+      <label class="k" for="pd-notes">Your notes for this video</label><textarea id="pd-notes" data-f="notes" rows="3" placeholder="Angle, what to show, anything the script should know"></textarea>
+      <label class="k" for="pd-status">Status <small class="hint">(moves by itself as you go)</small></label><select id="pd-status" data-f="status">${STATUSES.map((x) => `<option>${x}</option>`).join('')}</select>
+      <button type="button" class="danger" id="pd-remove">Remove from planner</button>
+    </details>
   </form>`;
+  videoSig = '';
+  videoPanel = mountVideo($('#pd-video'), id, { api, item: () => byId(id), onChange: render, say: dsay, isOpen: (k) => openSteps.has(k) });
   fillDrawerMeta(true);
-  mountVideo($('#pd-video'), id, { api, item: () => byId(id), onChange: render, say });
   $('#pd-script').value = '';
-  api(`planner/script?id=${encodeURIComponent(id)}`).then((s) => {
+  api(`planner/script?id=${encodeURIComponent(id)}`).then((x) => {
     if (openId !== id) return;
-    $('#pd-script').value = s.text || '';
-    $('#pd-script').placeholder = 'No script yet. Write one here, or press “Write drafts”.';
-    $('#pd-sstate').textContent = s.updated ? `Saved ${new Date(s.updated).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${s.by && s.by !== 'you' ? ` · drafted by ${shortModel(s.by)}` : ''}` : '';
-    showDrafts(s.drafts);
+    $('#pd-script').value = x.text || '';
+    $('#pd-script').placeholder = canWrite ? 'No script yet. Paste or write one here, or press “Write drafts”.' : 'No script yet. Paste or write one here, then press Save script.';
+    $('#pd-sstate').textContent = x.updated ? `Saved ${new Date(x.updated).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${x.by && x.by !== 'you' ? ` · drafted by ${shortModel(x.by)}` : ''}` : '';
+    showDrafts(x.drafts);
   }).catch((e) => { $('#pd-sstate').textContent = e.message; });
   d.showModal();
 }
+
+/** Puts a step's header in line with where the video stands (its body stays as you left it). */
+function markStep(box, k, s) {
+  if (!box) return;
+  const state = stepState(k, s);
+  box.className = `pd-step ${state}`;
+  $('.pd-num', box).textContent = state === 'done' ? '✓' : String(k);
+  const now = $('.pd-now', box);
+  if (state === 'next' && !now) $('summary', box).insertAdjacentHTML('beforeend', '<span class="pd-now">Next</span>');
+  if (state !== 'next' && now) now.remove();
+}
+
 function fillDrawerMeta(all = false) {
   const i = byId(openId);
   if (!i) { $('#pl-drawer').close(); return; }
   const d = $('#pl-drawer');
+  const s = stepFor(i);
   for (const el of $$('[data-f]', d)) if (all || document.activeElement !== el) el.value = i[el.dataset.f] ?? '';
-  $$('#pd-pf [data-pf]', d).forEach((b) => b.setAttribute('aria-pressed', String(i.platforms.includes(b.dataset.pf))));
   const n = notes.find((x) => x.slug === i.slug);
   $('#pd-note', d).innerHTML = i.slug ? `From the note <a href="/notes/${esc(i.slug)}/" target="_blank" rel="noopener">${esc(n?.title || i.slug)} ↗</a>` : 'Not tied to a note: the script is written from the title and your notes.';
+  $('#pd-track', d).innerHTML = tracker(s);
+  markStep($('[data-step="1"]', d), 1, s);
+  markStep($('[data-step="2"]', d), 2, s);
+  $('#pd-shotbtn', d).innerHTML = s.done < 2
+    ? '<button type="button" id="pd-shot" class="go">I’ve shot it</button>'
+    : `<span class="pd-shotok">Shot ✓</span>${s.done === 2 ? ' <button type="button" id="pd-unshot" class="alt">Undo</button>' : ''}`;
   const w = $('#pd-write', d);
-  w.disabled = writing.has(i.id);
-  w.textContent = writing.get(i.id) || (i.hasScript ? 'Write again' : 'Write drafts');
+  if (w) {
+    w.disabled = writing.has(i.id);
+    w.textContent = writing.get(i.id) || (i.hasScript ? 'Write again' : 'Write drafts');
+  }
+  // The video steps redraw only when something they show has changed, so typing isn't lost.
+  const sig = JSON.stringify([i.post, i.platforms, i.status, i.hasScript, videoInfo(i.id)]);
+  if (sig !== videoSig) { videoSig = sig; videoPanel?.redraw(); }
+}
+
+/** Marks videos as shot (or takes it back). */
+function markShot(items, shot = true) {
+  const up = items.map((i) => ({ ...i, status: shot ? atLeast(i.status, 'Shot') : i.hasScript ? 'Scripted' : 'Picked' }));
+  if (up.length) save({ upsert: up });
 }
 
 /** The drafts behind the script: each model's try, its checks, the judge's scores, and a way to pick another. */
@@ -473,7 +587,10 @@ function wire() {
     if (b?.dataset.filter) { sheetFilter = b.dataset.filter; renderSheet(); return; }
     if (b?.dataset.sort) { sheetSort = { key: b.dataset.sort, dir: sheetSort.key === b.dataset.sort ? -sheetSort.dir : 1 }; renderSheet(); return; }
     if (b?.dataset.write) { writeScript(b.dataset.write); return; }
-    if (b?.dataset.open) { openDrawer(b.dataset.open); return; }
+    if (b?.dataset.open) { openDrawer(b.dataset.open, Number(b.dataset.step) || 0); return; }
+    if (b?.dataset.shot) { const i = byId(b.dataset.shot); if (i) { markShot([i]); say(`“${i.title}” is shot. Next: edit it and put it in Drive.`, 'good'); } return; }
+    if (b?.dataset.shotall) { const all = inWeek().filter((i) => stepFor(i).next === 'shoot'); markShot(all); say(`Marked ${all.length} videos as shot. Next: edit them and put them in Drive.`, 'good'); return; }
+    if (b?.dataset.copy) { navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy name'; }, 1500); }, () => {}); return; }
     if (b?.dataset.pf && b.closest('tr')) {
       const i = byId(b.closest('tr').dataset.row);
       if (i) save({ upsert: [{ ...i, platforms: i.platforms.includes(b.dataset.pf) ? i.platforms.filter((p) => p !== b.dataset.pf) : [...i.platforms, b.dataset.pf] }] });
@@ -517,7 +634,9 @@ function wire() {
 
   // The video panel
   const d = $('#pl-drawer');
-  d.addEventListener('close', () => { openId = null; });
+  d.addEventListener('close', () => { openId = null; videoPanel = null; });
+  // Remember which steps you opened or folded, so a redraw keeps them that way.
+  d.addEventListener('toggle', (e) => { const k = Number(e.target.dataset?.step); if (k) { if (e.target.open) openSteps.add(k); else openSteps.delete(k); } }, true);
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); // click outside
   d.addEventListener('change', (e) => { if (e.target.matches('[data-f]')) drawerField(e.target); });
   d.addEventListener('click', async (e) => {
@@ -526,6 +645,9 @@ function wire() {
     if (!b || !i) return;
     if (b.dataset.pf) {
       save({ upsert: [{ ...i, platforms: i.platforms.includes(b.dataset.pf) ? i.platforms.filter((p) => p !== b.dataset.pf) : [...i.platforms, b.dataset.pf] }] });
+    } else if (b.id === 'pd-shot' || b.id === 'pd-unshot') {
+      markShot([i], b.id === 'pd-shot');
+      if (b.id === 'pd-shot') { openSteps.add(3); const box = $('[data-step="3"]', d); if (box) box.open = true; dsay('Shot. Next: edit it and put it in the Edited folder (step 3).', 'good'); }
     } else if (b.id === 'pd-write') {
       if ($('#pd-script').value.trim() && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Replace your script?'; return; }
       delete b.dataset.sure;
@@ -553,7 +675,7 @@ function wire() {
     } else if (b.id === 'pd-copy') {
       navigator.clipboard?.writeText($('#pd-script').value).then(() => { $('#pd-sstate').textContent = 'Copied'; }, () => {});
     } else if (b.id === 'pd-remove') {
-      if (isScheduled(i.id)) { b.textContent = 'Unschedule it first (below)'; return; }
+      if (isScheduled(i.id)) { b.textContent = 'Unschedule it first (step 4)'; return; }
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to remove it and its script'; return; }
       d.close();
       save({ remove: [i.id] });

@@ -1,10 +1,10 @@
-// The "Video and posting" part of a planner video's panel: the edited file (picked up from the
-// Edited folder in Google Drive, by its name), the captions for
-// each place, the time it goes out, and the Schedule button. Pressing Schedule is your yes:
-// the posting job (src/lib/video-api.mjs) then sends it to each place at that time.
-// Substack has no posting API, so its part is a download and a copy button.
+// Steps 3 and 4 of a planner video's panel: the edited file (picked up from the Edited folder in
+// Google Drive, by its name), then the day, time, places and captions, and the Schedule button.
+// Pressing Schedule (twice) is your yes: the posting job (src/lib/video-api.mjs) then sends it to
+// each place at that time. Substack has no posting API, so its part is a download and a copy button.
+// Also the step tracker the planner shows on each video.
 
-import { VIDEO_PLATFORMS, LIMITS, MAX_VIDEO_BYTES, captionLength, captionProblems, slotAt, isTime } from './video-core.mjs';
+import { VIDEO_PLATFORMS, LIMITS, MAX_VIDEO_BYTES, STEPS, captionLength, captionProblems, slotAt, isTime, stepOf } from './video-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -18,6 +18,8 @@ export async function loadVideoIndex(api) {
   try { index = (await api('video/index')).videos || {}; } catch { /* storage not set up yet: no dots */ }
   return index;
 }
+/** The short form of one video ({ file, at, time, posts }), or {}. */
+export const videoInfo = (id) => index[id] || {};
 /** A scheduled video can't move day until it is unscheduled (the slot is part of your yes). */
 export const isScheduled = (id) => (index[id]?.at || 0) > 0;
 export function videoBadge(id) {
@@ -30,6 +32,24 @@ export function videoBadge(id) {
   return v.file ? '<span class="pl-vid" title="Edited video found in Drive">Video</span>' : '';
 }
 
+
+/* ─── Steps (the planner's row tracker and the panel's sections) ─── */
+/** Where a planner video stands: { done: 0..4, next }. */
+export const stepFor = (item) => stepOf(item, index[item.id]);
+/** 'done', 'next' or 'later' for step k (1..4). */
+export const stepState = (k, s) => (s.done >= k ? 'done' : s.done === k - 1 ? 'next' : 'later');
+/** Four labelled dots: done, the one that comes next, and the rest. */
+export function tracker(s) {
+  return `<span class="pl-track" aria-label="${s.done} of 4 steps done">${STEPS.map((name, k) => `<span class="${stepState(k + 1, s)}">${name}</span>`).join('')}</span>`;
+}
+/** One numbered step of the video panel; it folds away when done. */
+export function stepBox(k, title, state, body, open) {
+  return `<details class="pd-step ${state}" data-step="${k}" ${open ? 'open' : ''}>
+    <summary><span class="pd-num">${state === 'done' ? '✓' : k}</span><b>${esc(title)}</b>${state === 'next' ? '<span class="pd-now">Next</span>' : ''}</summary>
+    <div class="pd-body">${body}</div>
+  </details>`;
+}
+
 /* ─── The panel ─── */
 const FIELDS = [
   // [caption key, label, platform, rows]
@@ -40,14 +60,6 @@ const FIELDS = [
   ['x', 'X post', 'X', 2],
 ];
 const STATE_LABEL = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed' };
-
-/** Where the videos are kept: the Google Drive login and its Edited folder. */
-function driveChip(d) {
-  const state = d.connected ? `<span class="ok">${esc(d.name ? `as ${d.name}` : 'connected')}</span>${d.folder ? ` · <a href="${esc(d.folder)}" target="_blank" rel="noopener">Edited folder ↗</a>` : ''}`
-    : !d.setup ? '<span class="hint">not set up</span>'
-    : `<a href="/admin/api/drive/connect" target="_blank" rel="noopener">${d.broken ? 'Reconnect' : 'Connect'}</a>`;
-  return `<span class="pv-c"><b>Google Drive</b> ${state}</span>`;
-}
 
 /**
  * Draws the video part into el for one planner item, and keeps it up to date.
@@ -65,7 +77,12 @@ export function mountVideo(el, id, ctx) {
     index[id] = { file: !!v.file, at: v.at, time: v.time, posts: Object.fromEntries(Object.entries(v.posts).map(([p, s]) => [p, s.state])) };
     ctx.onChange?.();
   };
-  const note = (msg, tone = '') => { const p = $('.pv-msg', el); if (p) { p.textContent = msg; p.className = `pv-msg ${tone}`; } };
+  // Messages show under the Schedule button; when step 4 is folded away, at the top of the panel instead.
+  const note = (msg, tone = '') => {
+    const p = $('.pv-msg', el);
+    if (p) { p.textContent = msg; p.className = `pv-msg ${tone}`; }
+    if (msg && !p?.closest('details')?.open) ctx.say?.(msg, tone);
+  };
   const take = (r, msg = '', tone = 'good') => { V = r; dirty = false; setIndex(); draw(); if (msg) note(msg, tone); if (r.note) note(`${msg} ${r.note}`.trim(), tone); };
 
   async function call(route, body, msg) {
@@ -85,7 +102,7 @@ export function mountVideo(el, id, ctx) {
 
   function draw() {
     if (!el.isConnected) return;
-    if (!V) { el.innerHTML = '<div class="pv"><div class="pd-sh"><span class="k">Video and posting</span></div><p class="hint">Loading…</p></div>'; return; }
+    if (!V) { el.innerHTML = '<p class="hint pd-loading">Loading the video…</p>'; return; }
     const it = item();
     if (!it) return;
     const v = V.video;
@@ -98,49 +115,58 @@ export function mountVideo(el, id, ctx) {
     const problems = captionProblems({ ...v.captions, ...(dirty ? keep : {}) }, where);
     const off = where.filter((p) => !conn[p]?.connected);
     const fileLink = `/admin/api/video/file?id=${encodeURIComponent(id)}`;
+    const s = stepOf(it, index[id]);
+    const expect = V.pickup?.expect || 'the edited video';
+    const d = V.drive || {};
 
     let why = '';
-    if (!V.ready?.storage) why = 'Connect Google Drive first: it is where the videos are kept.';
-    else if (!v.file) why = `Put ${V.pickup?.expect || 'the edited video'} in the Edited folder in Google Drive first.`;
-    else if (!it.post) why = 'Give it a day first: drag it onto the week, or set “Goes out”.';
-    else if (!where.length) why = 'Pick at least one place under Where.';
-    else if (off.length) why = `Connect ${off.join(' and ')} first, or untick ${off.length === 1 ? 'it' : 'them'} under Where.`;
+    if (!V.ready?.storage) why = 'Connect Google Drive first (step 3): it is where the site finds the video.';
+    else if (!v.file) why = `Waiting for the edited video: put ${expect} in the Edited folder (step 3).`;
+    else if (!it.post) why = 'Pick the day it goes out.';
+    else if (!where.length) why = 'Pick at least one place for it to go.';
+    else if (off.length) why = `Connect ${off.join(' and ')} first, or switch ${off.length === 1 ? 'it' : 'them'} off above.`;
     else if (problems.length) why = problems[0];
-    else if (dirty) why = 'Save the captions to schedule.';
+    else if (dirty) why = 'Save the captions first.';
     else if (!V.ready?.secret) why = 'The posting job is not set up yet (VIDEO_SECRET).';
-    else if (at < Date.now() + 15 * 60e3) why = 'That time has passed or is under 15 minutes away.';
+    else if (at < Date.now() + 15 * 60e3) why = 'That time has passed or is under 15 minutes away. Pick a later day or time.';
 
-    el.innerHTML = `<div class="pv">
-      <div class="pd-sh"><span class="k">Video and posting</span>${sched ? `<span class="pl-vid on">Scheduled · ${esc(when(v.at))}</span>` : ''}</div>
-      <div class="pv-file">${v.file
-        ? `<video controls preload="metadata" playsinline src="${fileLink}"></video>
-           <div class="pv-fmeta"><b>${esc(v.file.name)}</b><span class="hint">${mb(v.file.size)} · from the Edited folder${v.file.modified ? `, saved ${esc(when(v.file.modified))}` : ''}</span>
-             <span class="btns">${sched ? '' : `<button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''} title="To swap the video, put the new one in the Edited folder with the same name.">${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive again'}</button>`}${v.file.link ? `<a class="alt" href="${esc(v.file.link)}" target="_blank" rel="noopener">Open in Drive</a>` : ''}<a class="alt" href="${fileLink}&download=1">Download</a></span></div>`
-        : `<div class="pv-drop">${V.ready?.storage
-            ? `Waiting for <b>${esc(V.pickup?.expect || '')}</b> in the Edited folder of your Google Drive<small>MP4 or MOV, vertical 9:16, under ${mb(MAX_VIDEO_BYTES)}. The site looks there every few minutes and links it by its name.${V.pickup?.at ? ` Last looked ${esc(when(V.pickup.at))}.` : ''}</small>`
-            : 'Connect Google Drive (below) so the site can find the edited video.'}
+    const look = `<button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''}>${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive now'}</button>`;
+    const fileStep = v.file
+      ? `<video controls preload="metadata" playsinline src="${fileLink}"></video>
+         <div class="pv-fmeta"><b>${esc(v.file.name)}</b><span class="hint">${mb(v.file.size)} · found in the Edited folder${v.file.modified ? `, saved ${esc(when(v.file.modified))}` : ''}. To swap it, put a new file there with the same name.</span>
+           <span class="btns">${sched ? '' : look.replace('Look in Drive now', 'Look again')}${v.file.link ? `<a class="alt" href="${esc(v.file.link)}" target="_blank" rel="noopener">Open in Drive</a>` : ''}<a class="alt" href="${fileLink}&download=1">Download</a></span></div>`
+      : !V.ready?.storage
+        ? `<div class="pv-drop">The site finds the edited video in your Google Drive. ${d.setup ? `<a href="/admin/api/drive/connect" target="_blank" rel="noopener">${d.broken ? 'Reconnect' : 'Connect'} Google Drive</a>` : 'Google Drive is not set up yet.'}</div>`
+        : `<div class="pv-drop">
+            <span>Put your edited video in the <b>Edited</b> folder${d.name ? ` of ${esc(d.name)}’s Drive` : ' in Google Drive'}, named</span>
+            <span class="pv-name"><code>${esc(expect)}</code><button type="button" class="alt" data-v="copyname">Copy name</button></span>
+            <small>MP4 or MOV, vertical 9:16, under ${mb(MAX_VIDEO_BYTES)}. The site checks the folder every few minutes and picks it up by that name.${V.pickup?.at ? ` Last checked ${esc(when(V.pickup.at))}.` : ''}</small>
             ${V.pickup?.error ? `<small class="bad">${esc(V.pickup.error)}</small>` : ''}
             ${V.pickup?.skipped ? `<small class="bad">${esc(V.pickup.skipped)}</small>` : ''}
-            ${V.pickup?.unmatched?.length ? `<small>In the folder but not matched to a video: ${esc(V.pickup.unmatched.slice(0, 5).join(', '))}${V.pickup.unmatched.length > 5 ? '…' : ''}</small>` : ''}
-            ${V.ready?.storage ? `<span class="btns"><button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''}>${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive now'}</button></span>` : ''}</div>`}
-      </div>
+            ${V.pickup?.unmatched?.length ? `<small>In the folder but not named after a video: ${esc(V.pickup.unmatched.slice(0, 5).join(', '))}${V.pickup.unmatched.length > 5 ? '…' : ''}</small>` : ''}
+            <span class="btns">${d.folder ? `<a class="alt" href="${esc(d.folder)}" target="_blank" rel="noopener">Open the Edited folder</a>` : ''}${look}</span>
+          </div>`;
 
+    const places = VIDEO_PLATFORMS.map((p) => {
+      const c = conn[p] || {};
+      const on = it.platforms.includes(p);
+      return `<button type="button" class="chip pv-pf" data-pf="${p}" aria-pressed="${on}" ${sched ? 'disabled' : ''}>${p}${on ? ` <small class="${c.connected ? 'ok' : 'bad'}">${c.connected ? '✓' : 'not connected'}</small>` : ''}</button>`;
+    }).join('');
+    const connect = off.map((p) => {
+      const c = conn[p] || {};
+      const own = p === 'YouTube' || p === 'Instagram';
+      return `<small>${p}: ${!c.setup ? 'not set up yet' : own ? `<a href="/admin/api/${p.toLowerCase()}/connect" target="_blank" rel="noopener">${c.broken ? 'reconnect' : 'connect'} ↗</a>` : 'connect it from a note (Notes tab)'}</small>`;
+    }).join('');
+
+    const scheduleStep = `
       <div class="pd-grid pv-when">
-        <div><span class="k lbl">Goes out</span><span class="pv-day">${it.post ? esc(new Date(`${it.post}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })) : 'No day yet'}</span></div>
+        <div><label class="k" for="pv-day">Day</label><input id="pv-day" type="date" data-f="post" value="${esc(it.post)}" ${sched ? 'disabled' : ''} /></div>
         <div><label class="k" for="pv-time">Time (India)</label><input id="pv-time" type="time" value="${esc(v.time)}" ${sched ? 'disabled' : ''} /></div>
       </div>
-
-      <div class="pv-conn">${VIDEO_PLATFORMS.map((p) => {
-        const c = conn[p] || {};
-        const on = it.platforms.includes(p);
-        const own = p === 'YouTube' || p === 'Instagram';
-        const state = c.connected ? `<span class="ok">${esc(c.name ? `as ${c.name}` : 'connected')}</span>`
-          : !c.setup ? '<span class="hint">not set up</span>'
-          : own ? `<a href="/admin/api/${p.toLowerCase()}/connect" target="_blank" rel="noopener">${c.broken ? 'Reconnect' : 'Connect'}</a>`
-          : '<span class="hint">connect it under Notes</span>';
-        return `<span class="pv-c${on ? '' : ' off'}"><b>${p}</b> ${state}</span>`;
-      }).join('')}${driveChip(V.drive || {})}<span class="pv-c"><b>Substack</b> <span class="hint">by hand: download it and copy the caption</span></span></div>
-
+      <span class="k lbl">Goes to</span>
+      <div class="row pv-places">${places}</div>
+      ${connect ? `<div class="pv-connect">${connect}</div>` : ''}
+      <small class="hint">Substack has no way to post automatically: download the video in step 3 and post it there by hand.</small>
       <div class="pv-caps">
         <div class="pd-sh"><span class="k">Captions</span><span class="btns">${sched ? '' : `<button type="button" class="alt" data-v="captions" ${busy ? 'disabled' : ''}>${busy === 'video/captions' ? 'Writing…' : 'Draft from the script'}</button>`}</span></div>
         ${FIELDS.filter(([, , p]) => where.includes(p)).map(([k, label, , rows]) => {
@@ -148,23 +174,24 @@ export function mountVideo(el, id, ctx) {
           const n = captionLength(k, val);
           const tag = rows === 1 ? `<input data-cap="${k}" id="pv-${k}" value="${esc(val)}" ${sched ? 'disabled' : ''} />` : `<textarea data-cap="${k}" id="pv-${k}" rows="${rows}" ${sched ? 'disabled' : ''}>${esc(val)}</textarea>`;
           return `<label class="k" for="pv-${k}">${label} <span class="pv-n${n > LIMITS[k] ? ' bad' : ''}" data-n="${k}">${n}/${LIMITS[k]}</span></label>${tag}`;
-        }).join('') || '<p class="hint">Pick where it goes (Where, above) to write its captions.</p>'}
+        }).join('') || '<p class="hint">Pick where it goes to write its captions.</p>'}
         <div class="pd-sh"><button type="button" class="alt" data-v="copy">Copy a caption for Substack</button>${sched ? '' : `<button type="button" data-v="save" ${busy ? 'disabled' : ''}>Save captions</button>`}</div>
       </div>
-
-      ${sched ? `<div class="pv-posts">${Object.entries(v.posts).map(([p, s]) => `<div class="pv-post ${esc(s.state)}">
-          <b>${p}</b><span>${esc(STATE_LABEL[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>
-          ${s.error ? `<small>${esc(s.error)}</small>` : ''}
-          ${s.state === 'failed' ? `<button type="button" class="alt" data-retry="${p}">Retry</button>` : ''}
+      ${sched ? `<div class="pv-posts">${Object.entries(v.posts).map(([p, st]) => `<div class="pv-post ${esc(st.state)}">
+          <b>${p}</b><span>${esc(STATE_LABEL[st.state] || st.state)}${st.url ? ` · <a href="${esc(st.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>
+          ${st.error ? `<small>${esc(st.error)}</small>` : ''}
+          ${st.state === 'failed' ? `<button type="button" class="alt" data-retry="${p}">Retry</button>` : ''}
         </div>`).join('')}</div>` : ''}
-
       <div class="pv-go">
         ${sched
-          ? `<button type="button" class="alt" data-v="unschedule" ${busy || Object.values(v.posts).some((s) => s.state === 'posted') ? 'disabled' : ''}>Unschedule</button>`
+          ? `<button type="button" class="alt" data-v="unschedule" ${busy || Object.values(v.posts).some((x) => x.state === 'posted') ? 'disabled' : ''}>Unschedule</button>`
           : `<button type="button" class="pv-sched" data-v="schedule" ${why || busy ? 'disabled' : ''}>${busy === 'video/schedule' ? 'Scheduling…' : at ? `Schedule for ${esc(when(at))}` : 'Schedule'}</button>`}
-        <p class="pv-msg hint">${sched ? 'Nothing goes out before its time. Unschedule takes it back while nothing has gone out.' : esc(why || `Pressing Schedule sends it to ${where.join(', ')} at that time.`)}</p>
-      </div>
-    </div>`;
+        <p class="pv-msg hint">${sched ? `Goes out ${esc(when(v.at))}. Nothing goes out before then, and Unschedule takes it back while nothing has gone out.` : esc(why || `Pressing Schedule (twice) posts it to ${where.join(', ')} at that time.`)}</p>
+      </div>`;
+
+    const open = (k) => ctx.isOpen?.(k) ?? true;
+    el.innerHTML = `<div class="pv">${stepBox(3, 'Put the edited video in Drive', stepState(3, s), fileStep, open(3))
+      }${stepBox(4, sched ? (s.next === 'posted' ? 'Posted' : 'Scheduled') : 'Captions and schedule', stepState(4, s), scheduleStep, open(4))}</div>`;
   }
 
   // Events (one set, on the container)
@@ -194,7 +221,7 @@ export function mountVideo(el, id, ctx) {
       const had = V.video.file?.drive || '';
       if (await call('video/pickup', {}, '')) {
         const f = V.video.file;
-        note(!f ? `No ${V.pickup?.expect || 'file'} in the Edited folder yet.` : f.drive !== had ? 'Found it in Drive. Check the captions, then schedule it.' : 'Still the same file.', f ? 'good' : '');
+        ctx.say?.(!f ? `No ${V.pickup?.expect || 'file'} in the Edited folder yet.` : f.drive !== had ? 'Found it in Drive. Next: check the captions and schedule it (step 4).' : 'Still the same file.', f ? 'good' : '');
       }
     } else if (v === 'schedule') {
       const it = item();
@@ -205,6 +232,8 @@ export function mountVideo(el, id, ctx) {
     } else if (v === 'unschedule') {
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to unschedule'; return; }
       await call('video/unschedule', {}, 'Unscheduled. Nothing went out.');
+    } else if (v === 'copyname') {
+      navigator.clipboard?.writeText(V.pickup?.expect || '').then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy name'; }, 1500); }, () => {});
     } else if (v === 'copy') {
       const c = captions();
       navigator.clipboard?.writeText(c.linkedin || c.instagram || c.youtube || '').then(() => note('Copied. Download the video and post both on Substack.'), () => {});
@@ -219,7 +248,7 @@ export function mountVideo(el, id, ctx) {
   window.addEventListener('focus', refresh);
 
   ctx.api(`video?id=${encodeURIComponent(id)}`).then((r) => { V = r; setIndex(); draw(); }).catch((e) => {
-    el.innerHTML = `<div class="pv"><div class="pd-sh"><span class="k">Video and posting</span></div><p class="hint">${esc(e.message)}</p></div>`;
+    el.innerHTML = `<p class="hint pd-loading">${esc(e.message)}</p>`;
   });
   draw();
   return { redraw: draw };

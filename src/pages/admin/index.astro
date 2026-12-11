@@ -144,7 +144,7 @@ import '../../styles/global.css';
       <p class="pl-msg" id="pl-msg" role="status" aria-live="polite"></p>
       <aside class="pl-side">
         <div class="pl-tabs" role="group" aria-label="Ideas">
-          <button type="button" data-side="short" aria-pressed="true">Shortlist <span id="pl-short-n"></span></button>
+          <button type="button" data-side="short" aria-pressed="true">Ideas <span id="pl-short-n"></span></button>
           <button type="button" data-side="notes" aria-pressed="false">From notes</button>
         </div>
         <div class="pl-drop pl-list" id="pl-short" data-drop="short"></div>
@@ -156,17 +156,18 @@ import '../../styles/global.css';
           <input id="pl-new" placeholder="New idea, not from a note" aria-label="New idea" maxlength="200" />
           <button type="submit">Add</button>
         </form>
-        <p class="hint">Drag an idea onto a day. On a phone, drag it by the ⠿ handle.</p>
+        <p class="hint">Drag an idea onto a day to make it one of the week’s videos. On a phone, drag it by the ⠿ handle.</p>
       </aside>
       <div class="pl-main">
         <div class="pl-top">
           <div class="pl-tabs" role="group" aria-label="View">
-            <button type="button" data-view="week" aria-pressed="true">Week</button>
-            <button type="button" data-view="sheet" aria-pressed="false">Sheet</button>
+            <button type="button" data-view="steps" aria-pressed="true">Steps</button>
+            <button type="button" data-view="week" aria-pressed="false">Calendar</button>
+            <button type="button" data-view="sheet" aria-pressed="false">All videos</button>
           </div>
           <div class="pl-acts">
-            <button type="button" class="go" id="pl-plan">Plan this week</button>
-            <button type="button" id="pl-write">Write scripts</button>
+            <button type="button" class="go" id="pl-plan" title="Puts ideas from your list on the week's empty Tue, Thu and Sat">Fill the week</button>
+            <button type="button" id="pl-write" hidden>Write scripts</button>
             <details class="pl-more" id="pl-more">
               <summary>More</summary>
               <div>
@@ -184,7 +185,8 @@ import '../../styles/global.css';
             <button type="button" id="pl-today" class="ghost">This week</button>
           </div>
           <div class="pl-weekhead" id="pl-weekhead"></div>
-          <div class="pl-week" id="pl-weekview"></div>
+          <div class="pl-steps" id="pl-steps"></div>
+          <div class="pl-week" id="pl-weekview" hidden></div>
         </div>
         <div id="pl-sheet" hidden></div>
       </div>
@@ -454,7 +456,7 @@ import '../../styles/global.css';
   .pl-vid.on { color: var(--accent); border-color: var(--accent); }
   .pl-vid.done { color: var(--up); border-color: var(--up); }
   .pl-vid.bad, .pv .bad { color: var(--down, #c0392b); border-color: currentColor; }
-  .pv { margin-top: 14px; border: 1px solid var(--rule-2); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .pv { display: contents; }
   .pv video { width: 100%; max-height: 420px; background: #000; border-radius: 6px; }
   .pv-fmeta { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
   .pv-fmeta .btns { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -482,6 +484,77 @@ import '../../styles/global.css';
   .pd button.pv-sched { background: var(--text); color: var(--bg); height: 46px; }
   .pd button.pv-sched:disabled { opacity: .45; }
   .pv-msg.good { color: var(--up); } .pv-msg.bad { color: var(--down, #c0392b); }
+
+  /* The Steps view and the step-by-step video panel */
+  .pl-week[hidden], .pl-steps[hidden] { display: none; }
+  .pl-weekhead { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13.5px; }
+  .pl-stepc { display: inline-flex; gap: 6px; align-items: center; padding: 5px 10px 5px 5px; border: 1px solid var(--rule-2); border-radius: 999px; color: var(--text-2); }
+  .pl-stepc b { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--panel); font: 600 12px var(--font-sans); }
+  .pl-stepc em { font: 12px var(--font-mono); font-style: normal; color: var(--muted); }
+  .pl-stepc.now { border-color: var(--accent); color: var(--text); }
+  .pl-stepc.now b { background: var(--accent); color: #fff; }
+  .pl-stepc.done { border-color: var(--up); }
+  .pl-stepc.done b { background: var(--up); color: #fff; }
+  .pl-arrow { color: var(--muted); }
+  .pl-steps { display: flex; flex-direction: column; gap: 8px; }
+  .pl-bulk { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; font-size: 14.5px; }
+  .pl-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; padding: 12px; border: 1px solid var(--rule-2); border-radius: 8px; background: var(--bg); }
+  .pl-row.empty { border-style: dashed; color: var(--muted); grid-template-columns: 64px minmax(0, 1fr); }
+  .pl-row.pl-over { border-color: var(--accent); background: var(--panel); }
+  .pl-rday { display: flex; flex-direction: column; font-size: 13px; color: var(--text-2); line-height: 1.3; }
+  .pl-rday b { font-size: 15px; color: var(--text); }
+  .pl-rday.today b { color: var(--accent); }
+  .pl-rmain { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .pl-rtitle { all: unset; cursor: pointer; font-family: var(--font-serif); font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+  .pl-rtitle:hover { text-decoration: underline; }
+  .pl-rtitle:focus-visible { outline: 2px solid var(--accent); }
+  .pl-rnext { margin: 0; font-size: 14px; color: var(--text-2); }
+  .pl-rnext code, .pv-name code { font: 12.5px var(--font-mono); background: var(--panel); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  .pl-racts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .pl-mini.go, .pd button.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .pl-row.n-posted .pl-rnext { color: var(--up); }
+  .pl-row.n-failed .pl-rnext { color: var(--down, #c0392b); }
+  .pl-track { display: flex; gap: 4px; flex-wrap: wrap; }
+  .pl-track span { font: 600 11px var(--font-sans); padding: 2px 8px 2px 18px; border-radius: 999px; border: 1px solid var(--rule-2); color: var(--muted); position: relative; }
+  .pl-track span::before { content: ''; position: absolute; left: 6px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; border: 1.5px solid currentColor; }
+  .pl-track .done { color: var(--up); border-color: var(--up); }
+  .pl-track .done::before { background: currentColor; }
+  .pl-track .next { color: var(--accent); border-color: var(--accent); }
+  .pl-next { font: 600 11px var(--font-sans); color: var(--text-2); }
+  .pl-next.n-shoot, .pl-next.n-schedule { color: var(--accent); }
+  .pd-title { font: 22px/1.25 var(--font-serif); border: 0 !important; padding: 0 !important; height: auto !important; background: none !important; }
+  .pd-msg { margin: 0; font-size: 14px; color: var(--text-2); }
+  .pd-msg:empty { display: none; }
+  .pd-msg.good { color: var(--up); } .pd-msg.bad { color: var(--down, #c0392b); }
+  .pd-step { border: 1px solid var(--rule-2); border-radius: 8px; margin-top: 10px; }
+  .pd-step > summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 10px 12px; font-size: 16px; }
+  .pd-step > summary::-webkit-details-marker { display: none; }
+  .pd-step > summary::after { content: '▾'; margin-left: auto; color: var(--muted); }
+  .pd-step:not([open]) > summary::after { content: '▸'; }
+  .pd-step.next { border-color: var(--accent); }
+  .pd-step.done > summary { color: var(--text-2); }
+  .pd-num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--panel); font: 600 13px var(--font-sans); flex: none; }
+  .pd-step.next .pd-num { background: var(--accent); color: #fff; }
+  .pd-step.done .pd-num { background: var(--up); color: #fff; }
+  .pd-now { font: 600 11px var(--font-sans); color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 1px 8px; }
+  .pd-body { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+  .pd-shotok { color: var(--up); font-weight: 600; }
+  .pd-grid.two { grid-template-columns: minmax(0, 220px); }
+  .pd-more { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
+  .pd-more > summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+  .pd-more[open] { display: flex; }
+  .pv-name { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+  .pv-places .chip small { font-size: 11px; margin-left: 4px; }
+  .pv-places .chip small.ok { color: var(--up); } .pv-places .chip small.bad { color: var(--down, #c0392b); }
+  .pv-places .chip[aria-pressed=false] { opacity: .55; text-decoration: line-through; }
+  .pv-connect { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+  .pv-connect a { color: var(--accent); }
+  .pd-loading { margin: 12px 0; }
+  @media (max-width: 700px) {
+    .pl-row { grid-template-columns: 52px minmax(0, 1fr); }
+    .pl-racts { grid-column: 1 / -1; justify-content: flex-start; }
+    .pl-arrow { display: none; }
+  }
   @media (max-width: 900px) {
     .planner { grid-template-columns: minmax(0, 1fr); }
     .pl-side { position: static; max-height: none; }

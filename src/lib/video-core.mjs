@@ -233,3 +233,27 @@ export function newestByStem(files) {
   }
   return out;
 }
+
+/* ─── Where a video stands (the planner's step tracker) ─── */
+
+/** The four steps every video goes through, in order. */
+export const STEPS = ['Script', 'Shoot', 'Edit', 'Schedule'];
+const SHOT_OR_LATER = new Set(['Shot', 'Edited', 'Scheduled', 'Posted']);
+
+/**
+ * How many of the four steps a planner video has done, and what comes next.
+ * item: the planner item; v: its short form from video/index ({ file, at, time, posts }) or undefined.
+ * Returns { done: 0..4, next: 'script'|'shoot'|'edit'|'schedule'|'scheduled'|'posted'|'failed' }.
+ */
+export function stepOf(item, v = {}) {
+  const posts = Object.values(v?.posts || {});
+  if (v?.at > 0) {
+    if (posts.length && posts.every((s) => s === 'posted')) return { done: 4, next: 'posted' };
+    if (posts.includes('failed')) return { done: 4, next: 'failed' };
+    return { done: 4, next: 'scheduled' };
+  }
+  if (v?.file) return { done: 3, next: 'schedule' };
+  if (SHOT_OR_LATER.has(item?.status)) return { done: 2, next: 'edit' };
+  if (item?.hasScript) return { done: 1, next: 'shoot' };
+  return { done: 0, next: 'script' };
+}
