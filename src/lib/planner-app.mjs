@@ -8,6 +8,7 @@
 import {
   STATUSES, PLATFORMS, rankOf, weekStart, weekDays, addDays, todayIST, planWeek, placeOn, unplace, importRows, sortItems,
 } from './planner-core.mjs';
+import { loadVideoIndex, videoBadge, isScheduled, mountVideo } from './video-app.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -77,6 +78,7 @@ async function load() {
     settings = { drafters: r.settings?.drafters || [], judge: r.judge || '' };
     loaded = true;
     render();
+    loadVideoIndex(api).then(render);
     if (!canWrite) say('Scripts can be typed in for now. To have them drafted for you, add the OPENROUTER_API_KEY secret in Cloudflare.', '');
   } catch (e) {
     say(e.message, 'bad');
@@ -99,7 +101,7 @@ function card(i, { inShort = false } = {}) {
   return `<div class="pl-card" data-drag data-id="${esc(i.id)}" ${inShort ? `data-before="${esc(i.id)}"` : ''} tabindex="0" role="button" aria-label="${esc(i.title)}, ${esc(i.status)}">
     <span class="grip" aria-hidden="true">⠿</span>
     <span class="t">${esc(i.title)}</span>
-    <span class="m">${pill(i.status)} ${busy ? '<span class="pl-sc busy">Writing script…</span>' : i.hasScript ? '<span class="pl-sc ok">Script</span>' : ''} ${plats(i)}</span>
+    <span class="m">${pill(i.status)} ${videoBadge(i.id)} ${busy ? '<span class="pl-sc busy">Writing script…</span>' : i.hasScript ? '<span class="pl-sc ok">Script</span>' : ''} ${plats(i)}</span>
   </div>`;
 }
 
@@ -267,9 +269,11 @@ function openDrawer(id) {
       <div class="pd-sh"><span class="hint" id="pd-sstate"></span><button type="button" id="pd-ssave">Save script</button></div>
     </div>
     <div class="pd-drafts" id="pd-drafts" hidden></div>
+    <div id="pd-video"></div>
     <button type="button" class="danger" id="pd-remove">Remove from planner</button>
   </form>`;
   fillDrawerMeta(true);
+  mountVideo($('#pd-video'), id, { api, item: () => byId(id), onChange: render, say });
   $('#pd-script').value = '';
   api(`planner/script?id=${encodeURIComponent(id)}`).then((s) => {
     if (openId !== id) return;
@@ -319,10 +323,13 @@ function drawerField(el) {
   const i = byId(openId);
   if (!i) return;
   let next = { ...i, [el.dataset.f]: el.value };
+  if (el.dataset.f === 'post' && isScheduled(i.id)) { el.value = i.post; say(MOVE_LOCKED, 'bad'); return; }
   if (el.dataset.f === 'post') next = el.value ? placeOn({ ...i }, el.value) : unplace(i);
   if (el.dataset.f === 'title' && !el.value.trim()) { el.value = i.title; return; }
   save({ upsert: [next] });
 }
+
+const MOVE_LOCKED = 'That video is scheduled for its day. Open it and unschedule it before you move it.';
 
 /* ─── Drag and drop (pointer events: mouse anywhere on a card, touch on its grip) ─── */
 let drag = null;
@@ -393,6 +400,7 @@ function drop(d, { zone, before }) {
     item = { id: uid(), slug: n.slug, title: n.title, line: '', status: 'Shortlisted', post: '', shoot: '', platforms: [...PLATFORMS], notes: '', order: nextOrder(), hasScript: false };
   }
   if (!item) return;
+  if (item.post !== where && isScheduled(item.id)) { say(MOVE_LOCKED, 'bad'); return; }
   if (where === 'short') {
     let next = item.post ? unplace(item) : { ...item };
     if (before) {
@@ -487,6 +495,7 @@ function wire() {
     const f = el.dataset.f;
     if (f === 'title' && !el.value.trim()) { el.value = i.title; return; }
     let next = { ...i, [f]: el.value };
+    if (f === 'post' && isScheduled(i.id)) { el.value = i.post; say(MOVE_LOCKED, 'bad'); return; }
     if (f === 'post') next = el.value ? placeOn(i, el.value) : unplace(i);
     if (f === 'status' && el.value === 'Posted' && !i.post) next.post = todayIST();
     save({ upsert: [next] });
@@ -544,6 +553,7 @@ function wire() {
     } else if (b.id === 'pd-copy') {
       navigator.clipboard?.writeText($('#pd-script').value).then(() => { $('#pd-sstate').textContent = 'Copied'; }, () => {});
     } else if (b.id === 'pd-remove') {
+      if (isScheduled(i.id)) { b.textContent = 'Unschedule it first (below)'; return; }
       if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to remove it and its script'; return; }
       d.close();
       save({ remove: [i.id] });

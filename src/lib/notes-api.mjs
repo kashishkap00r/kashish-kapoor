@@ -13,7 +13,8 @@
 //   GITHUB_REPO      e.g. kashishkap00r/kashish-kapoor
 //   GITHUB_BRANCH    optional, default main
 //   LinkedIn posting: see src/lib/linkedin.mjs (LINKEDIN_CLIENT_ID/SECRET, ADMIN_KV)
-//   Video planner: see src/lib/planner-api.mjs (ADMIN_KV; ANTHROPIC_API_KEY for script writing)
+//   Video planner: see src/lib/planner-api.mjs (ADMIN_KV; OPENROUTER_API_KEY for script writing)
+//   Video calendar and posting: see src/lib/video-api.mjs (VIDEOS R2 bucket, VIDEO_SECRET)
 //
 // Server rules: paths are built here from the slug and date, never taken
 // from the request; every note passes validateNote() before any commit.
@@ -27,6 +28,7 @@ import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
 import { plannerRoute } from './planner-api.mjs';
+import { videoRoute, beforeRemove, dropVideo } from './video-api.mjs';
 
 export { HttpError };
 
@@ -531,7 +533,11 @@ export async function handle(request, env, route) {
     const q = url.searchParams;
     const gh = () => github(env);
     const key = `${request.method} ${route}`;
-    if (request.method !== 'GET') checkSameOrigin(request);
+    // The video upload is a raw file, not JSON; it still has to come from this page.
+    if (key === 'PUT video/upload') {
+      const origin = request.headers.get('Origin');
+      if (!origin || origin !== url.origin) throw new HttpError(403, 'Uploads must come from the admin page.');
+    } else if (request.method !== 'GET') checkSameOrigin(request);
 
     if (route === 'planner' || route.startsWith('planner/')) {
       const readNote = async (slug) => {
@@ -543,7 +549,12 @@ export async function handle(request, env, route) {
         const { fm, body } = parseMarkdown(file.text);
         return { title: fm.title || slug, body, url: noteUrl(slug) };
       };
-      const res = await plannerRoute(key, request, env, q, { readNote }, { json, readJson });
+      const helpers = { readNote, beforeRemove: (ids) => beforeRemove(env, ids), dropVideo: (id) => dropVideo(env, id) };
+      const res = await plannerRoute(key, request, env, q, helpers, { json, readJson });
+      if (res) return res;
+    }
+    if (/^(video|youtube|instagram)(\/|$)/.test(route)) {
+      const res = await videoRoute(key, request, env, q, { json, readJson, page, escHtml });
       if (res) return res;
     }
 

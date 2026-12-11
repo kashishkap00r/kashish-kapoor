@@ -157,3 +157,38 @@ export async function postThread(env, login, { parts, pictures = [] }, { progres
 }
 
 export const postUrl = (login, id) => `https://x.com/${login.username || 'i/web'}/status/${id}`;
+
+/* ─── Video (for the video calendar) ─── */
+const X_CHUNK = 4 * 1024 * 1024;
+
+/** Uploads a video in 4 MB parts. read(offset, length) gives an ArrayBuffer. Returns the media id. */
+export async function uploadVideo(env, login, { size, type, read }) {
+  const init = await (await call(env, login, 'POST', '/2/media/upload/initialize', { media_type: type, total_bytes: size, media_category: 'amplify_video' })).json().catch(() => ({}));
+  const id = init?.data?.id;
+  if (!id) throw new HttpError(502, 'X did not give a place to upload the video.');
+  for (let i = 0, off = 0; off < size; i++, off += X_CHUNK) {
+    const len = Math.min(X_CHUNK, size - off);
+    const form = new FormData();
+    form.append('media', new Blob([await read(off, len)], { type: 'application/octet-stream' }), 'part');
+    form.append('segment_index', String(i));
+    await call(env, login, 'POST', `/2/media/upload/${encodeURIComponent(id)}/append`, null, form);
+  }
+  await call(env, login, 'POST', `/2/media/upload/${encodeURIComponent(id)}/finalize`);
+  return String(id);
+}
+
+/** 'ready' | 'busy', or throws with X's reason. */
+export async function videoState(env, login, id) {
+  const j = await (await call(env, login, 'GET', `/2/media/upload?command=STATUS&media_id=${encodeURIComponent(id)}`)).json().catch(() => ({}));
+  const p = j?.data?.processing_info;
+  if (!p || p.state === 'succeeded') return 'ready';
+  if (p.state === 'failed') throw new HttpError(502, `X could not process the video: ${p.error?.message || p.error?.name || 'no reason given'}.`);
+  return 'busy';
+}
+
+/** Posts the video with its text. Returns the post's address. */
+export async function postVideo(env, login, { text, mediaId }) {
+  const j = await (await call(env, login, 'POST', '/2/tweets', { text, media: { media_ids: [mediaId] } })).json().catch(() => ({}));
+  if (!j?.data?.id) throw new HttpError(502, 'X took the post but did not say where it is. Check your profile before retrying.');
+  return postUrl(login, String(j.data.id));
+}

@@ -59,7 +59,7 @@ function kv(env) {
   if (!env.ADMIN_KV) throw new HttpError(503, 'The planner needs the ADMIN_KV storage binding in Cloudflare.');
   return env.ADMIN_KV;
 }
-async function readBoard(env) {
+export async function readBoard(env) {
   const raw = await kv(env).get(BOARD_KEY);
   if (!raw) return emptyBoard();
   try {
@@ -67,7 +67,7 @@ async function readBoard(env) {
     return { items: Array.isArray(b.items) ? b.items : [], updated: b.updated || 0 };
   } catch { return emptyBoard(); }
 }
-const writeBoard = (env, board) => kv(env).put(BOARD_KEY, JSON.stringify(board));
+export const writeBoard = (env, board) => kv(env).put(BOARD_KEY, JSON.stringify(board));
 const findItem = (board, id) => {
   if (!ID.test(String(id || ''))) throw new HttpError(400, 'Which video?');
   const it = board.items.find((i) => i.id === id);
@@ -238,6 +238,8 @@ export async function plannerRoute(key, request, env, q, helpers, { json, readJs
       }
       case 'POST planner/items': {
         const body = await readJson(request);
+        // A video with posts still to go out has to be unscheduled before it leaves the planner.
+        if ((body.remove || []).length && helpers.beforeRemove) await helpers.beforeRemove(body.remove);
         const board = applyChanges(await readBoard(env), { upsert: body.upsert || [], remove: body.remove || [] });
         const drafters = (body.remove || []).length ? (await readSettings(env)).drafters : [];
         // Drop the scripts and drafts of removed videos.
@@ -246,6 +248,7 @@ export async function plannerRoute(key, request, env, q, helpers, { json, readJs
           await kv(env).delete(scriptKey(id));
           await kv(env).delete(draftsKey(id));
           for (const m of drafters) await kv(env).delete(oneDraftKey(id, m));
+          if (helpers.dropVideo) await helpers.dropVideo(id);
         }
         await writeBoard(env, board);
         return json({ board });

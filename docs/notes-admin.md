@@ -128,6 +128,70 @@ you set as the work moves.
 `{slug, title, line, status, platforms, notes}`. Videos already on the board
 (same slug) are skipped.
 
+## Video calendar and posting (inside the planner)
+Open a video in the planner: under the script is **Video and posting**. Upload
+the edited video, check the captions, pick the time, and press **Schedule**
+(twice: the second press is your yes). At that time it goes out to the places
+ticked under *Where*. Nothing is posted before you press Schedule, and
+**Unschedule** takes it back while nothing has gone out.
+
+- **The file** is kept in a private Cloudflare R2 bucket, never in this repo.
+  MP4 or MOV, vertical 9:16, under 95 MB (1080×1920 at about 10 Mbps is plenty).
+- **Captions**: one per place (YouTube title and description, Instagram,
+  LinkedIn, X), with live counts. *Draft from the script* writes them with the
+  first draft model; read them before you schedule.
+- **When**: the video's *Goes out* day, at the time you set (India time,
+  default 19:00). A scheduled video can't be dragged to another day until you
+  unschedule it.
+- **How each place gets it**:
+  - *YouTube*: uploaded right away as private with a publish time; YouTube
+    makes it public at the slot itself.
+  - *Instagram, LinkedIn, X*: uploaded 90 minutes before, so processing is
+    done, then posted at the slot by the posting job.
+  - *Substack*: has no posting API. Download the video and copy a caption.
+- **The posting job** runs every 5 minutes (`.github/workflows/video-tick.yml`
+  knocks on `/api/video-tick`). GitHub can run it a few minutes late, so
+  Instagram, LinkedIn and X can go out a few minutes after the slot.
+- **If a post fails**, the panel says why and offers **Retry**. A post that
+  failed *while posting* is never retried by itself, since it may have gone out:
+  check the platform first. A post still not out 6 hours after its slot stops.
+  When everything is out, the video's status becomes *Posted*.
+
+**Setup, once** (all in your own accounts):
+1. **Video storage.** Cloudflare → R2 → Create bucket (for example
+   `kashish-videos`; keep it private, no public access). R2's free allowance
+   covers 10 GB; Cloudflare may ask for a payment method to turn R2 on. Then
+   Pages → `kashish-kapoor` → Settings → Bindings → Add → R2 bucket, variable
+   name `VIDEOS`, that bucket.
+2. **The job's key.** Make a long random string (40+ characters, for example
+   `openssl rand -hex 32`). Add it twice with the same value:
+   - Pages → Settings → Variables and Secrets → Production: `VIDEO_SECRET` (encrypted).
+   - GitHub repo → Settings → Secrets and variables → Actions → New repository
+     secret: `VIDEO_SECRET`.
+3. **YouTube.** In Google Cloud console: make a project, enable *YouTube Data
+   API v3*, set up the OAuth consent screen (External) and **publish it to
+   In production** (in *Testing*, Google ends the login after 7 days; the
+   "unverified app" warning only shows to you). Create an OAuth client ID of
+   type *Web application* with the redirect URI
+   `https://kashish-kapoor.pages.dev/admin/api/youtube/callback`. Add
+   `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` (encrypted) in Pages.
+   *Catch:* Google keeps videos uploaded through an API project that it has not
+   audited **private**, even with a publish time. Fill in Google's *YouTube API
+   Services audit and quota extension* form for the project. Until it passes,
+   the panel tells you after the slot, and you make the video public in
+   YouTube Studio with one click.
+4. **Instagram.** The account must be a professional one (Creator or Business).
+   On developers.facebook.com create an app with the *Instagram API with
+   Instagram login* use case, add your Instagram account under App roles, and
+   set the redirect URL to
+   `https://kashish-kapoor.pages.dev/admin/api/instagram/callback`. Add the
+   Instagram app ID and secret from that setup page as `INSTAGRAM_APP_ID` and
+   `INSTAGRAM_APP_SECRET` (encrypted) in Pages. Instagram fetches the video from
+   a signed link on this site that runs out after 6 hours.
+5. **LinkedIn and X** use the logins you already connected for notes. X bills
+   each post against your API credits.
+6. Redeploy, open a video, and press *Connect* next to YouTube and Instagram.
+
 ## If something goes wrong
 - **"Not signed in" / "login ran out":** reload the page; Access asks you to sign in again. Your draft is kept.
 - **"GitHub refused the token":** the token expired. Make a new one (step 1) and update `GITHUB_TOKEN`.
@@ -135,6 +199,6 @@ you set as the work moves.
 - **"This note changed since you opened it":** it was edited somewhere else. Open it again from All notes.
 
 ## For developers
-- `npm test`: the note rules, the planner rules and the admin API (fake GitHub, fake KV, fake OpenRouter and Claude + real signed logins), and the script checks.
+- `npm test`: the note rules, the planner rules, the admin API (fake GitHub, fake KV, fake OpenRouter and Claude + real signed logins), the script checks, and the video calendar and posting job (fake R2, fake YouTube, Instagram, LinkedIn and X).
 - `npm run build && npm run check`: the build, and the deploy check (now also checks notes and both RSS feeds).
 - `npm run import:linkedin -- Shares.csv [--write]`: import past LinkedIn posts as notes.

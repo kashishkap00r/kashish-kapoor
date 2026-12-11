@@ -1,0 +1,34 @@
+name: Video posting job
+
+# Every 5 minutes, asks the site to send out any scheduled video post that is due.
+# The site does the work (src/lib/video-api.mjs); this only knocks on the door.
+# Needs the repository secret VIDEO_SECRET (the same value as in Cloudflare Pages).
+# GitHub can run a scheduled job a few minutes late; YouTube posts at its exact time on its own.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: video-tick
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Run due posting steps
+        env:
+          VIDEO_SECRET: ${{ secrets.VIDEO_SECRET }}
+        run: |
+          if [ -z "$VIDEO_SECRET" ]; then echo "VIDEO_SECRET is not set; nothing to do."; exit 0; fi
+          for i in $(seq 1 12); do
+            out=$(curl -sS --max-time 120 -X POST \
+              -H "Authorization: Bearer $VIDEO_SECRET" \
+              https://kashish-kapoor.pages.dev/api/video-tick) || { echo "The site did not answer."; exit 1; }
+            echo "$out"
+            case "$out" in *'"more":true'*) ;; *) break ;; esac
+          done

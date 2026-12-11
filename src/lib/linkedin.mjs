@@ -186,3 +186,48 @@ async function publishPost(env, login, text, content) {
   if (!urn) throw new HttpError(502, 'LinkedIn took the post but did not say where it is. Check your profile before posting again.');
   return `https://www.linkedin.com/feed/update/${urn}/`;
 }
+
+/* ─── Video (for the video calendar) ─── */
+
+/**
+ * Uploads a video in the parts LinkedIn asks for. read(offset, length) gives the bytes of one
+ * part (a stream or ArrayBuffer). Returns the video id; LinkedIn then processes it.
+ */
+export async function uploadVideo(env, login, { size, read }) {
+  const init = await (await call(env, login, 'POST', '/rest/videos?action=initializeUpload', {
+    initializeUploadRequest: { owner: login.person, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false },
+  })).json();
+  const { video, uploadInstructions, uploadToken } = init?.value || {};
+  if (!video || !Array.isArray(uploadInstructions) || !uploadInstructions.length) throw new HttpError(502, 'LinkedIn did not give a place to upload the video.');
+  const parts = [];
+  for (const u of uploadInstructions) {
+    if (!/^https:\/\//.test(u.uploadUrl || '')) throw new HttpError(502, 'LinkedIn gave a bad upload address.');
+    const length = Number(u.lastByte) - Number(u.firstByte) + 1;
+    const put = await fetch(u.uploadUrl, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${login.token}`, 'Content-Type': 'application/octet-stream', 'Content-Length': String(length) },
+      body: await read(Number(u.firstByte), length),
+      duplex: 'half', // a streamed body (Node needs this; Cloudflare ignores it)
+    });
+    if (!put.ok) throw new HttpError(502, `LinkedIn would not take part of the video (${put.status}).`);
+    const etag = put.headers.get('etag') || put.headers.get('ETag');
+    if (!etag) throw new HttpError(502, 'LinkedIn took part of the video but did not confirm it.');
+    parts.push(etag);
+  }
+  await call(env, login, 'POST', '/rest/videos?action=finalizeUpload', {
+    finalizeUploadRequest: { video, uploadToken: uploadToken || '', uploadedPartIds: parts },
+  });
+  return video;
+}
+
+/** 'ready' | 'busy', or throws if LinkedIn could not process the video. */
+export async function videoState(env, login, video) {
+  const s = await (await call(env, login, 'GET', `/rest/videos/${encodeURIComponent(video)}`)).json().catch(() => ({}));
+  if (s?.status === 'AVAILABLE') return 'ready';
+  if (s?.status === 'PROCESSING_FAILED') throw new HttpError(502, `LinkedIn could not process the video${s.processingFailureReason ? `: ${s.processingFailureReason}` : ''}.`);
+  return 'busy';
+}
+
+/** Posts a processed video to the member's profile. Returns the post's address. */
+export const postVideo = (env, login, { text, video, title }) =>
+  publishPost(env, login, text, { media: { id: video, title: String(title || '').slice(0, 400) } });
