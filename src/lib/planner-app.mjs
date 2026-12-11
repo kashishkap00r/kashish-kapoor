@@ -34,7 +34,8 @@ async function api(route, body) {
 
 /* ─── State ─── */
 let B = { items: [] };            // the board
-let canWrite = false;             // ANTHROPIC_API_KEY is set
+let canWrite = false;             // OPENROUTER_API_KEY is set
+let settings = { drafters: [], judge: '' }; // which models write drafts, and who judges
 let notes = [];                   // { slug, title, date } from the site's list.json
 let week = weekStart(addDays(todayIST(), 7)); // you plan the week ahead
 let view = 'week';
@@ -43,7 +44,7 @@ let sheetSort = { key: 'post', dir: 1 };
 let sheetFilter = 'All';
 let loaded = false;
 let queue = Promise.resolve();
-const writing = new Set();        // ids whose script is being written
+const writing = new Map();        // id → what the writing is up to
 
 const byId = (id) => B.items.find((i) => i.id === id);
 const onBoard = () => new Set(B.items.map((i) => i.slug).filter(Boolean));
@@ -73,9 +74,10 @@ async function load() {
     const r = await api('planner');
     B = r.board;
     canWrite = r.canWrite;
+    settings = { drafters: r.settings?.drafters || [], judge: r.judge || '' };
     loaded = true;
     render();
-    if (!canWrite) say('Scripts can be typed in for now. To have Claude write them, add the ANTHROPIC_API_KEY secret in Cloudflare.', '');
+    if (!canWrite) say('Scripts can be typed in for now. To have them drafted for you, add the OPENROUTER_API_KEY secret in Cloudflare.', '');
   } catch (e) {
     say(e.message, 'bad');
   }
@@ -163,7 +165,7 @@ function renderSheet() {
         <td><input class="cell" type="date" data-f="post" value="${esc(i.post)}" aria-label="Goes out" /></td>
         <td><input class="cell" type="date" data-f="shoot" value="${esc(i.shoot)}" aria-label="Shoot day" /></td>
         <td class="pl-pf">${PLATFORMS.map((p) => `<button type="button" data-pf="${p}" aria-pressed="${i.platforms.includes(p)}" title="${p}">${p === 'Instagram' ? 'IG' : p === 'YouTube' ? 'YT' : p === 'LinkedIn' ? 'LI' : p}</button>`).join('')}</td>
-        <td>${writing.has(i.id) ? '<span class="pl-sc busy">Writing…</span>' : i.hasScript ? '<span class="pl-sc ok">Done</span>' : `<button type="button" class="pl-mini" data-write="${esc(i.id)}">Write</button>`}</td>
+        <td>${writing.has(i.id) ? '<span class="pl-sc busy">${esc(writing.get(i.id))}</span>' : i.hasScript ? '<span class="pl-sc ok">Done</span>' : `<button type="button" class="pl-mini" data-write="${esc(i.id)}">Write</button>`}</td>
         <td><button type="button" class="pl-mini" data-open="${esc(i.id)}">Open</button></td>
       </tr>`).join('') || `<tr><td colspan="7" class="pl-empty">No videos${sheetFilter === 'All' ? ' yet' : ` marked ${esc(sheetFilter)}`}.</td></tr>`}</tbody>
     </table></div>`;
@@ -181,16 +183,32 @@ function render() {
 }
 
 /* ─── Scripts ─── */
-async function writeScript(id) {
-  if (!canWrite) { say('To have Claude write scripts, add the ANTHROPIC_API_KEY secret in Cloudflare Pages settings. You can type a script in the meantime.', 'bad'); return false; }
-  if (writing.has(id)) return false;
-  writing.add(id);
+const shortModel = (m) => (m === 'you' ? 'you' : String(m || '').split('/').pop());
+const newRun = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+function progress(id, text) {
+  writing.set(id, text);
   render();
+  if (openId === id) { const w = $('#pd-write'); if (w) w.textContent = text; }
+}
+
+/** Every drafter writes at once; the judge then picks one, and it becomes the script. */
+async function writeScript(id) {
+  if (!canWrite) { say('To have scripts drafted, add the OPENROUTER_API_KEY secret in Cloudflare Pages settings. You can type a script in the meantime.', 'bad'); return false; }
+  if (writing.has(id)) return false;
+  const models = settings.drafters;
+  const run = newRun();
+  let done = 0;
+  progress(id, `Drafting 0 of ${models.length}…`);
   try {
     await queue; // the video must be saved before the server can write for it
-    const r = await api('planner/write', { id });
+    const results = await Promise.allSettled(models.map((model) => api('planner/draft', { id, model, run }).finally(() => progress(id, `Drafting ${++done} of ${models.length}…`))));
+    const failed = results.filter((x) => x.status === 'rejected');
+    if (failed.length === results.length) throw failed[0].reason;
+    if (failed.length) say(`${byId(id)?.title || 'Script'}: ${failed.length} model${failed.length === 1 ? '' : 's'} failed (${failed[0].reason.message}). Judging the rest.`, 'bad');
+    progress(id, 'Judging…');
+    const r = await api('planner/judge', { id, run });
     B = r.board;
-    if (openId === id) $('#pd-script').value = r.script.text;
+    if (openId === id) { $('#pd-script').value = r.script.text; showDrafts(r.drafts); }
     return true;
   } catch (e) {
     say(`${byId(id)?.title || 'Script'}: ${e.message}`, 'bad');
@@ -242,12 +260,13 @@ function openDrawer(id) {
       <div><label class="k" for="pd-shoot">Shoot</label><input id="pd-shoot" type="date" data-f="shoot" /></div>
     </div>
     <span class="k lbl">Where</span><div class="row" id="pd-pf">${PLATFORMS.map((p) => `<button type="button" class="chip" data-pf="${p}">${p}</button>`).join('')}</div>
-    <label class="k" for="pd-notes">Your notes for this video</label><textarea id="pd-notes" data-f="notes" rows="3" placeholder="Angle, what to show, anything Claude should know"></textarea>
+    <label class="k" for="pd-notes">Your notes for this video</label><textarea id="pd-notes" data-f="notes" rows="3" placeholder="Angle, what to show, anything the script should know"></textarea>
     <div class="pd-script">
-      <div class="pd-sh"><span class="k">Script</span><span class="btns"><button type="button" id="pd-write">Write with Claude</button><button type="button" id="pd-copy" class="alt">Copy</button></span></div>
+      <div class="pd-sh"><span class="k">Script</span><span class="btns"><button type="button" id="pd-write">Write drafts</button><button type="button" id="pd-copy" class="alt">Copy</button></span></div>
       <textarea id="pd-script" rows="14" placeholder="Loading…"></textarea>
       <div class="pd-sh"><span class="hint" id="pd-sstate"></span><button type="button" id="pd-ssave">Save script</button></div>
     </div>
+    <div class="pd-drafts" id="pd-drafts" hidden></div>
     <button type="button" class="danger" id="pd-remove">Remove from planner</button>
   </form>`;
   fillDrawerMeta(true);
@@ -255,8 +274,9 @@ function openDrawer(id) {
   api(`planner/script?id=${encodeURIComponent(id)}`).then((s) => {
     if (openId !== id) return;
     $('#pd-script').value = s.text || '';
-    $('#pd-script').placeholder = 'No script yet. Write one here, or press “Write with Claude”.';
-    $('#pd-sstate').textContent = s.updated ? `Saved ${new Date(s.updated).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${s.by && s.by !== 'you' ? ' · written by Claude' : ''}` : '';
+    $('#pd-script').placeholder = 'No script yet. Write one here, or press “Write drafts”.';
+    $('#pd-sstate').textContent = s.updated ? `Saved ${new Date(s.updated).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${s.by && s.by !== 'you' ? ` · drafted by ${shortModel(s.by)}` : ''}` : '';
+    showDrafts(s.drafts);
   }).catch((e) => { $('#pd-sstate').textContent = e.message; });
   d.showModal();
 }
@@ -267,10 +287,33 @@ function fillDrawerMeta(all = false) {
   for (const el of $$('[data-f]', d)) if (all || document.activeElement !== el) el.value = i[el.dataset.f] ?? '';
   $$('#pd-pf [data-pf]', d).forEach((b) => b.setAttribute('aria-pressed', String(i.platforms.includes(b.dataset.pf))));
   const n = notes.find((x) => x.slug === i.slug);
-  $('#pd-note', d).innerHTML = i.slug ? `From the note <a href="/notes/${esc(i.slug)}/" target="_blank" rel="noopener">${esc(n?.title || i.slug)} ↗</a>` : 'Not tied to a note: Claude writes from the title and your notes.';
+  $('#pd-note', d).innerHTML = i.slug ? `From the note <a href="/notes/${esc(i.slug)}/" target="_blank" rel="noopener">${esc(n?.title || i.slug)} ↗</a>` : 'Not tied to a note: the script is written from the title and your notes.';
   const w = $('#pd-write', d);
   w.disabled = writing.has(i.id);
-  w.textContent = writing.has(i.id) ? 'Writing…' : i.hasScript ? 'Write again' : 'Write with Claude';
+  w.textContent = writing.get(i.id) || (i.hasScript ? 'Write again' : 'Write drafts');
+}
+
+/** The drafts behind the script: each model's try, its checks, the judge's scores, and a way to pick another. */
+function showDrafts(rec) {
+  const box = $('#pd-drafts');
+  if (!box) return;
+  if (!rec?.drafts?.length) { box.hidden = true; box.innerHTML = ''; return; }
+  const v = rec.verdict || {};
+  box.hidden = false;
+  box.innerHTML = `<div class="pd-sh"><span class="k">Drafts</span><span class="hint">${v.judge ? `Judged by ${esc(shortModel(v.judge))}` : ''}</span></div>
+    ${v.why ? `<p class="pd-why">${esc(v.why)}</p>` : ''}
+    ${v.fixes?.length ? `<ul class="pd-fixes">${v.fixes.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
+    ${rec.drafts.map((d, n) => {
+      const sc = v.scores?.[n];
+      const tags = [n === v.winner ? '<b class="pd-tag win">Judge’s pick</b>' : '', n === rec.chosen && n !== v.winner ? '<b class="pd-tag">Your pick</b>' : ''].join('');
+      return `<details class="pd-draft${n === rec.chosen ? ' on' : ''}">
+        <summary><span class="m">${esc(shortModel(d.model))}</span>${tags}
+          <span class="hint">${d.words} words · ~${d.seconds}s · ${d.ok ? 'passes the checks' : `${d.problems.length} problem${d.problems.length === 1 ? '' : 's'}`}${sc ? ` · score ${sc.total}` : ''}${d.repaired ? ' · fixed once' : ''}</span></summary>
+        ${d.problems.length ? `<ul class="pd-probs">${d.problems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        <pre>${esc(d.text)}</pre>
+        ${n === rec.chosen ? '' : `<button type="button" data-use="${n}">Use this one</button>`}
+      </details>`;
+    }).join('')}`;
 }
 function drawerField(el) {
   const i = byId(openId);
@@ -391,6 +434,17 @@ export function openPlanner() {
   render();
 }
 
+function fillSettings(r) {
+  if (r.settings) { $('#pl-set-models').value = r.settings.drafters.join('\n'); $('#pl-set-judge').value = r.settings.judge; }
+  $('#pl-set-guide').value = r.guide;
+  $('#pl-set-who').textContent = `Judging now: ${r.judge === 'claude' ? 'Claude' : shortModel(r.judge)}${r.hasClaude === false && r.settings?.judge === 'claude' ? ' (needs the ANTHROPIC_API_KEY secret)' : ''}.${r.guideIsDefault ? ' The guide is the built-in one.' : ' The guide is your own.'}${r.hasOpenRouter === false ? ' Add the OPENROUTER_API_KEY secret to start drafting.' : ''}`;
+  if (!r.stats) return;
+  const rows = Object.entries(r.stats.models || {}).sort((a, b) => b[1].wins + b[1].picked - a[1].wins - a[1].picked);
+  $('#pl-set-stats').innerHTML = rows.length
+    ? `<table><thead><tr><th>Model</th><th>Drafts</th><th>Passed</th><th>Judge picked</th><th>You picked</th></tr></thead><tbody>${rows.map(([m, x]) => `<tr><td>${esc(shortModel(m))}</td><td>${x.drafts}</td><td>${x.passed}</td><td>${x.wins}</td><td>${x.picked}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="hint">No drafts yet. This table shows which models win as you go.</p>';
+}
+
 function wire() {
   wired = true;
   const root = $('.planner');
@@ -466,7 +520,17 @@ function wire() {
     } else if (b.id === 'pd-write') {
       if ($('#pd-script').value.trim() && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Replace your script?'; return; }
       delete b.dataset.sure;
-      if (await writeScript(i.id)) $('#pd-sstate').textContent = 'Written by Claude just now';
+      if (await writeScript(i.id)) $('#pd-sstate').textContent = 'Drafted and judged just now';
+    } else if (b.dataset.use) {
+      const id = i.id;
+      b.disabled = true;
+      try {
+        await queue;
+        const r = await api('planner/choose', { id, index: Number(b.dataset.use) });
+        B = r.board;
+        if (openId === id) { $('#pd-script').value = r.script.text; $('#pd-sstate').textContent = `Using the ${shortModel(r.script.by)} draft`; showDrafts(r.drafts); }
+        render();
+      } catch (err) { $('#pd-sstate').textContent = err.message; b.disabled = false; }
     } else if (b.id === 'pd-ssave') {
       const id = i.id;
       b.disabled = true;
@@ -490,24 +554,22 @@ function wire() {
   $('#pl-open-import').addEventListener('click', () => { $('#pl-more').open = false; $('#pl-import').showModal(); });
   $('#pl-import-file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importText(await f.text()); });
   $('#pl-import-go').addEventListener('click', () => importText($('#pl-import-text').value));
-  $('#pl-open-guide').addEventListener('click', async () => {
+  $('#pl-open-settings').addEventListener('click', async () => {
     $('#pl-more').open = false;
-    $('#pl-guide').showModal();
-    $('#pl-guide-text').value = 'Loading…';
-    try {
-      const g = await api('planner/guide');
-      $('#pl-guide-text').value = g.text;
-      $('#pl-guide-state').textContent = g.isDefault ? 'This is the built-in guide.' : 'This is your own guide.';
-    } catch (err) { $('#pl-guide-state').textContent = err.message; }
+    $('#pl-settings').showModal();
+    $('#pl-set-state').textContent = 'Loading…';
+    try { fillSettings(await api('planner/settings')); $('#pl-set-state').textContent = ''; } catch (err) { $('#pl-set-state').textContent = err.message; }
   });
-  $('#pl-guide-save').addEventListener('click', async () => {
+  const saveSettings = async (guide) => {
     try {
-      const g = await api('planner/guide', { text: $('#pl-guide-text').value });
-      $('#pl-guide-text').value = g.text;
-      $('#pl-guide-state').textContent = g.isDefault ? 'Back to the built-in guide.' : 'Saved. New scripts follow it.';
-    } catch (err) { $('#pl-guide-state').textContent = err.message; }
-  });
-  $('#pl-guide-reset').addEventListener('click', async () => { $('#pl-guide-text').value = ''; $('#pl-guide-save').click(); });
+      const r = await api('planner/settings', { drafters: $('#pl-set-models').value.split(/[\s,]+/).filter(Boolean), judge: $('#pl-set-judge').value.trim() || 'auto', guide });
+      settings = { drafters: r.settings.drafters, judge: r.judge };
+      fillSettings(r);
+      $('#pl-set-state').textContent = 'Saved. New drafts follow these settings.';
+    } catch (err) { $('#pl-set-state').textContent = err.message; }
+  };
+  $('#pl-set-save').addEventListener('click', () => saveSettings($('#pl-set-guide').value));
+  $('#pl-set-reset').addEventListener('click', () => saveSettings(''));
   $$('.pl-dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 }
 

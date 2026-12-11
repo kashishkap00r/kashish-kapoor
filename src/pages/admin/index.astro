@@ -171,7 +171,7 @@ import '../../styles/global.css';
               <summary>More</summary>
               <div>
                 <button type="button" id="pl-open-import">Import a list</button>
-                <button type="button" id="pl-open-guide">Script guide</button>
+                <button type="button" id="pl-open-settings">Script settings</button>
               </div>
             </details>
           </div>
@@ -196,12 +196,21 @@ import '../../styles/global.css';
         <textarea id="pl-import-text" rows="6" placeholder='[{"slug": "…", "title": "…", "status": "Shortlisted"}]'></textarea>
         <button type="button" class="go" id="pl-import-go">Import</button>
       </dialog>
-      <dialog class="pl-dialog" id="pl-guide" aria-label="Script guide">
-        <header><b>Script guide</b><button type="button" class="pl-x" data-close aria-label="Close">×</button></header>
-        <p class="hint">Claude follows this when it writes a script. Edit it to change how scripts come out.</p>
-        <textarea id="pl-guide-text" rows="16"></textarea>
-        <p class="hint" id="pl-guide-state"></p>
-        <div class="row"><button type="button" class="go" id="pl-guide-save">Save guide</button><button type="button" class="ghost" id="pl-guide-reset">Use the built-in guide</button></div>
+      <dialog class="pl-dialog" id="pl-settings" aria-label="Script settings">
+        <header><b>Script settings</b><button type="button" class="pl-x" data-close aria-label="Close">×</button></header>
+        <label class="k" for="pl-set-models">Models that write drafts (OpenRouter ids, one per line, up to 4)</label>
+        <textarea id="pl-set-models" rows="3" spellcheck="false"></textarea>
+        <label class="k" for="pl-set-judge">Judge</label>
+        <input id="pl-set-judge" list="pl-judges" spellcheck="false" />
+        <datalist id="pl-judges"><option value="auto"></option><option value="claude"></option></datalist>
+        <p class="hint">auto: Claude when the ANTHROPIC_API_KEY secret is set, otherwise the first model above. You can also name any OpenRouter model.</p>
+        <p class="hint" id="pl-set-who"></p>
+        <label class="k" for="pl-set-guide">Script guide (how every draft is written; the format and checks are always added)</label>
+        <textarea id="pl-set-guide" rows="12"></textarea>
+        <p class="hint" id="pl-set-state"></p>
+        <div class="row"><button type="button" class="go" id="pl-set-save">Save settings</button><button type="button" class="ghost" id="pl-set-reset">Use the built-in guide</button></div>
+        <span class="k">How each model is doing</span>
+        <div id="pl-set-stats" class="pl-stats"></div>
       </dialog>
     </section>
 
@@ -422,6 +431,21 @@ import '../../styles/global.css';
   .pd .hint a { color: var(--accent); }
   .pl-x { border: 0; background: none; font-size: 26px; line-height: 1; min-width: 44px; min-height: 44px; color: var(--muted); }
   .pl-dialog { width: min(620px, 94vw); }
+  .pl-dialog input { width: 100%; font: 15px var(--font-sans); color: var(--text); background: var(--bg); border: 1px solid var(--rule-2); border-radius: 6px; height: 42px; padding: 0 10px; }
+  .pl-dialog textarea#pl-set-models { font: 13.5px/1.5 var(--font-mono); }
+  .pl-stats table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .pl-stats th, .pl-stats td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--rule); }
+  .pl-stats td + td, .pl-stats th + th { text-align: right; }
+  .pd-drafts { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .pd-why { margin: 0; font-size: 14px; }
+  .pd-fixes, .pd-probs { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--text-2); }
+  .pd-draft { border: 1px solid var(--rule-2); border-radius: 8px; padding: 8px 10px; }
+  .pd-draft.on { border-color: var(--accent); }
+  .pd-draft summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+  .pd-draft .m { font-weight: 600; }
+  .pd-draft pre { white-space: pre-wrap; font: 12.5px/1.5 var(--font-mono); max-height: 320px; overflow: auto; margin: 8px 0; }
+  .pd-tag { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--rule-2); }
+  .pd-tag.win { border-color: var(--accent); color: var(--accent); }
   .pl-dialog { padding: 14px 18px 18px; }
   .pl-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
   .pl-dialog .pick { align-self: flex-start; display: inline-grid; place-items: center; }

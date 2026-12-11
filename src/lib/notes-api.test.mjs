@@ -2,6 +2,7 @@
 import { test, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { handle, blockedHost, readPreview, _resetAccessCache } from './notes-api.mjs';
+import { NOTE, GOOD } from './script-fixture.mjs';
 
 const ENV = { CF_ACCESS_TEAM: 'team', CF_ACCESS_AUD: 'aud-1', GITHUB_TOKEN: 't', GITHUB_REPO: 'me/site', OWNER_EMAIL: 'me@example.com' };
 const ORIGIN = 'https://kashishkapoor.com';
@@ -82,6 +83,7 @@ beforeEach(() => {
     if (s.startsWith('https://api.github.com/')) return fakeGitHub(s, init);
     if (s.startsWith('https://api.x.com/')) return fakeX(s, init);
     if (s.startsWith('https://api.anthropic.com/')) return fakeClaude(s, init);
+    if (s.startsWith('https://openrouter.ai/')) return fakeOpenRouter(s, init);
     if (s.startsWith('https://api.linkedin.com/') || s.startsWith('https://www.linkedin.com/oauth/') || s.startsWith('https://upload.linkedin.test/')) return fakeLinkedIn(s, init);
     if (web[s]) return web[s]();
     throw new Error(`unexpected fetch ${s}`);
@@ -722,7 +724,19 @@ async function fakeClaude(url, init) {
     stop_reason: claude.stop || 'end_turn', stop_details: null, usage: { input_tokens: 10, output_tokens: 20 },
   }), { headers: { 'content-type': 'application/json' } });
 }
-beforeEach(() => { claude = { calls: [], reply: '**Point:** Foxconn climbed the ladder.', status: 0, stop: '' }; });
+let router;
+async function fakeOpenRouter(url, init) {
+  const body = JSON.parse(init.body);
+  router.calls.push({ url, body, headers: new Headers(init.headers) });
+  const status = typeof router.status === 'function' ? router.status(body) : router.status;
+  if (status) return new Response(JSON.stringify({ error: { message: 'nope' } }), { status });
+  const content = typeof router.reply === 'function' ? router.reply(body, router.calls.length) : router.reply;
+  return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }), { headers: { 'content-type': 'application/json' } });
+}
+beforeEach(() => {
+  claude = { calls: [], reply: '{"scores":[],"winner":1}', status: 0, stop: '' };
+  router = { calls: [], reply: GOOD, status: 0 };
+});
 const PE = (over = {}) => ({ ...ENV, ADMIN_KV: kv(), ...over });
 const vid = (over = {}) => ({ id: 'vid01', title: 'Foxconn makes AI servers', slug: 'quick-commerce', status: 'Shortlisted', ...over });
 
@@ -766,54 +780,165 @@ test('planner: a script you type marks the video; clearing it unmarks it', async
   assert.equal((await call('planner/script?id=nope1', { env })).status, 404);
 });
 
-test('planner: Write script sends the note to Claude and stores the answer', async () => {
-  const env = PE({ ANTHROPIC_API_KEY: 'sk-test' });
-  putFile('src/content/notes/2026-12-08-quick-commerce.md', '---\ntitle: "Quick commerce"\ndate: 2026-12-08T09:41:00+05:30\n---\nThe moat is real estate.\n');
-  await call('planner/items', { method: 'POST', env, body: { upsert: [vid({ notes: 'Keep it under a minute' })] } });
-  const r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
+const KIMI = 'moonshotai/kimi-k3.1-pro';
+const GLM = 'z-ai/glm-5.3';
+const DS = 'deepseek/deepseek-v4.1-flash';
+const RE = (over = {}) => PE({ OPENROUTER_API_KEY: 'or-test', ...over });
+async function withNote(env, over = {}) {
+  putFile('src/content/notes/2026-12-08-quick-commerce.md', `---\ntitle: "Foxconn"\ndate: 2026-12-08T09:41:00+05:30\n---\n${NOTE}\n`);
+  await call('planner/items', { method: 'POST', env, body: { upsert: [vid(over)] } });
+}
+const draft = (env, model, run = 'run0001') => call('planner/draft', { method: 'POST', env, body: { id: 'vid01', model, run } });
+const draftKeys = (env) => [...env.ADMIN_KV.m.keys()].filter((k) => k.startsWith('planner:draft:'));
+
+test('planner: a draft goes to OpenRouter with the note and the format, and passes the checks', async () => {
+  const env = RE();
+  assert.equal((await call('planner', { env })).data.canWrite, true);
+  await withNote(env, { notes: 'Keep it under a minute' });
+  const r = await draft(env, KIMI);
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.script.text, '**Point:** Foxconn climbed the ladder.');
-  assert.equal(r.data.board.items[0].status, 'Scripted');
-  assert.equal(r.data.board.items[0].hasScript, true);
-  const sent = claude.calls[0];
-  assert.equal(sent.body.model, 'claude-opus-5-5');
-  assert.equal(sent.headers.get('authorization'), 'Bearer sk-test');
-  assert.match(sent.headers.get('anthropic-beta') || '', /server-side-fallback/);
-  assert.match(sent.body.messages[0].content, /The moat is real estate\./);
-  assert.match(sent.body.messages[0].content, /Keep it under a minute/);
-  assert.match(sent.body.system, /one limited point/);
-  assert.equal(sent.body.thinking, undefined);
-  assert.equal(JSON.parse(env.ADMIN_KV.m.get('planner:script:vid01')).by, 'claude-opus-5-5');
+  assert.equal(r.data.draft.ok, true, r.data.draft.problems?.join('; '));
+  assert.equal(r.data.draft.repaired, false);
+  assert.equal(r.data.draft.text, undefined, 'the text stays on the server until judged');
+  assert.equal(router.calls.length, 1);
+  const sent = router.calls[0];
+  assert.equal(sent.headers.get('authorization'), 'Bearer or-test');
+  assert.equal(sent.body.model, KIMI);
+  assert.deepEqual(sent.body.reasoning, { effort: 'medium', exclude: true });
+  assert.equal(sent.body.messages[0].role, 'system');
+  assert.match(sent.body.messages[0].content, /one limited point/);
+  assert.match(sent.body.messages[0].content, /Row 1 is Face/);
+  assert.match(sent.body.messages[1].content, /AI server revenue rose 170%/);
+  assert.match(sent.body.messages[1].content, /Keep it under a minute/);
+  assert.equal(draftKeys(env).length, 1);
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get(draftKeys(env)[0])).run, 'run0001');
+  const stats = JSON.parse(env.ADMIN_KV.m.get('planner:stats'));
+  assert.deepEqual(stats.models[KIMI], { drafts: 1, passed: 1, wins: 0, picked: 0 });
 });
 
-test('planner: Write script explains what is missing or what went wrong', async () => {
+test('planner: a draft that breaks the rules gets one repair pass', async () => {
+  const env = RE();
+  await withNote(env);
+  router.reply = (body, n) => (n === 1 ? GOOD.replace('rose 170%', 'rose 250%') : GOOD);
+  const r = await draft(env, GLM);
+  assert.equal(r.data.draft.ok, true);
+  assert.equal(r.data.draft.repaired, true);
+  assert.equal(router.calls.length, 2);
+  const fix = router.calls[1].body.messages;
+  assert.equal(fix.at(-2).role, 'assistant');
+  assert.match(fix.at(-1).content, /not in the note: 250/);
+  // When the repair is worse, the first version stays.
+  router.calls = [];
+  router.reply = (body, n) => (n === 1 ? GOOD.replace('rose 170%', 'rose 250%') : 'Sorry, I cannot.');
+  const worse = await draft(env, GLM);
+  assert.equal(worse.data.draft.ok, false);
+  assert.equal(worse.data.draft.repaired, false);
+  assert.equal(worse.data.draft.problems.length, 1);
+});
+
+test('planner: drafting explains what is missing or what went wrong', async () => {
   const env = PE();
-  await call('planner/items', { method: 'POST', env, body: { upsert: [vid({ slug: '' })] } });
-  let r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
+  await withNote(env);
+  let r = await draft(env, KIMI);
   assert.equal(r.status, 503);
-  assert.match(r.data.error, /ANTHROPIC_API_KEY/);
-  env.ANTHROPIC_API_KEY = 'sk-bad';
-  claude.status = 401;
-  r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
-  assert.equal(r.status, 502);
-  assert.match(r.data.error, /refused the API key/);
-  claude.status = 0;
-  claude.stop = 'refusal';
-  r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
-  assert.equal(r.status, 422);
-  assert.ok(!env.ADMIN_KV.m.has('planner:script:vid01'), 'nothing stored on failure');
-  claude.stop = '';
-  r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
-  assert.equal(r.status, 200, 'a video with no note is written from its title and notes');
-  assert.match(claude.calls.at(-1).body.messages[0].content, /no source note/);
+  assert.match(r.data.error, /OPENROUTER_API_KEY/);
+  env.OPENROUTER_API_KEY = 'or-test';
+  assert.equal((await draft(env, 'openai/gpt-9')).status, 400, 'only your chosen models');
+  assert.equal((await draft(env, KIMI, 'x')).status, 400, 'needs a run id');
+  router.status = 402;
+  r = await draft(env, KIMI);
+  assert.equal(r.status, 402);
+  assert.match(r.data.error, /credit/);
+  router.status = 401;
+  assert.match((await draft(env, KIMI)).data.error, /refused the API key/);
+  router.status = 0;
+  router.reply = '';
+  assert.equal((await draft(env, KIMI)).status, 502, 'empty answer');
+  assert.equal(draftKeys(env).length, 0, 'nothing stored on failure');
 });
 
-test('planner: the script guide can be replaced and reset', async () => {
-  const env = PE();
-  assert.equal((await call('planner/guide', { env })).data.isDefault, true);
-  let r = await call('planner/guide', { method: 'POST', env, body: { text: 'My method.' } });
-  assert.equal(r.data.text, 'My method.');
-  assert.equal((await call('planner/guide', { env })).data.isDefault, false);
-  r = await call('planner/guide', { method: 'POST', env, body: { text: '' } });
-  assert.equal(r.data.isDefault, true);
+test('planner: Claude judges the drafts that pass, and the winner becomes the script', async () => {
+  const env = RE({ ANTHROPIC_API_KEY: 'sk-test' });
+  await withNote(env);
+  router.reply = (body) => (body.model === DS ? 'Here is a script about Foxconn.' : body.model === GLM ? GOOD.replace('The lesson is simple.', 'The lesson, put simply.') : GOOD);
+  await draft(env, KIMI, 'oldrun1'); // an older run is overwritten by the current one
+  for (const m of [KIMI, GLM, DS]) assert.equal((await draft(env, m)).status, 200);
+  claude.reply = '{"scores":[{"draft":1,"point":7,"chain":7,"hook":7,"truth":8,"voice":7,"visuals":7},{"draft":2,"point":8,"chain":8,"hook":9,"truth":9,"voice":8,"visuals":8}],"winner":2,"why":"Sharper hook.","fixes":["Cut row 5"]}';
+  const r = await call('planner/judge', { method: 'POST', env, body: { id: 'vid01', run: 'run0001' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.script.by, GLM);
+  assert.match(r.data.script.text, /put simply/);
+  assert.equal(r.data.board.items[0].status, 'Scripted');
+  assert.equal(r.data.drafts.drafts.length, 3);
+  assert.equal(r.data.drafts.chosen, 1);
+  assert.equal(r.data.drafts.verdict.judge, 'claude-opus-5-5');
+  assert.equal(r.data.drafts.verdict.scores[2], null, 'the failing draft was not judged');
+  assert.equal(claude.calls.length, 1);
+  const sent = claude.calls[0];
+  assert.equal(sent.headers.get('authorization'), 'Bearer sk-test');
+  assert.match(sent.body.messages[0].content, /<draft n="2">/);
+  assert.doesNotMatch(sent.body.messages[0].content, /<draft n="3">/);
+  assert.match(sent.body.messages[0].content, /AI server revenue rose 170%/);
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get('planner:stats')).models[GLM].wins, 1);
+  assert.equal((await call('planner/script?id=vid01', { env })).data.drafts.chosen, 1);
+});
+
+test('planner: without Claude an OpenRouter model judges; one passing draft needs no judge', async () => {
+  const env = RE();
+  await withNote(env);
+  for (const m of [KIMI, GLM]) await draft(env, m);
+  router.reply = '```json\n{"scores":[{"draft":1,"truth":9},{"draft":2,"truth":3}],"winner":1,"why":"Truer."}\n```';
+  let r = await call('planner/judge', { method: 'POST', env, body: { id: 'vid01', run: 'run0001' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.script.by, KIMI);
+  assert.equal(r.data.drafts.verdict.judge, KIMI, 'the first drafter judges by default');
+  assert.equal(claude.calls.length, 0);
+  router.reply = 'not json';
+  assert.equal((await call('planner/judge', { method: 'POST', env, body: { id: 'vid01', run: 'run0001' } })).status, 502);
+  // A new run where only one draft passes.
+  router.reply = (body) => (body.model === GLM ? 'Nope.' : GOOD);
+  router.calls = [];
+  for (const m of [KIMI, GLM]) await draft(env, m, 'run0002');
+  r = await call('planner/judge', { method: 'POST', env, body: { id: 'vid01', run: 'run0002' } });
+  assert.equal(r.data.script.by, KIMI);
+  assert.equal(router.calls.length, 3, 'two drafts and one repair, no judge call');
+  assert.equal((await call('planner/judge', { method: 'POST', env, body: { id: 'vid01', run: 'run0009' } })).status, 400, 'no drafts in that run');
+});
+
+test('planner: you can pick another draft, and it counts', async () => {
+  const env = RE();
+  await withNote(env);
+  for (const m of [KIMI, GLM]) await draft(env, m);
+  router.reply = '{"scores":[],"winner":1}';
+  await call('planner/judge', { method: 'POST', env, body: { id: 'vid01', run: 'run0001' } });
+  const r = await call('planner/choose', { method: 'POST', env, body: { id: 'vid01', index: 1 } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.script.by, GLM);
+  assert.equal(r.data.drafts.chosen, 1);
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get('planner:stats')).models[GLM].picked, 1);
+  assert.equal((await call('planner/choose', { method: 'POST', env, body: { id: 'vid01', index: 5 } })).status, 400);
+  // Removing the video clears its drafts too.
+  await call('planner/items', { method: 'POST', env, body: { remove: ['vid01'] } });
+  assert.ok(![...env.ADMIN_KV.m.keys()].some((k) => k.startsWith('planner:draft')), 'drafts gone');
+});
+
+test('planner: script settings pick the models, the judge and the guide', async () => {
+  const env = RE();
+  let r = await call('planner/settings', { env });
+  assert.deepEqual(r.data.settings.drafters, [KIMI, GLM, DS]);
+  assert.equal(r.data.judge, KIMI);
+  assert.equal(r.data.hasClaude, false);
+  assert.equal(r.data.guideIsDefault, true);
+  assert.equal((await call('planner/settings', { method: 'POST', env, body: { drafters: [] } })).status, 400);
+  assert.equal((await call('planner/settings', { method: 'POST', env, body: { drafters: ['not a model'] } })).status, 400);
+  assert.equal((await call('planner/settings', { method: 'POST', env, body: { drafters: [GLM], judge: 'whoever' } })).status, 400);
+  r = await call('planner/settings', { method: 'POST', env, body: { drafters: [GLM, DS], judge: 'claude', guide: 'My method.' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.judge, 'claude');
+  assert.equal(r.data.guide, 'My method.');
+  assert.equal((await call('planner/settings', { env })).data.guideIsDefault, false);
+  await withNote(env);
+  assert.equal((await draft(env, KIMI)).status, 400, 'Kimi is no longer a drafter');
+  r = await call('planner/settings', { method: 'POST', env, body: { drafters: [GLM], judge: 'auto', guide: '' } });
+  assert.equal(r.data.guideIsDefault, true);
 });

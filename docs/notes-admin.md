@@ -77,13 +77,18 @@ preview answers "not set up" and can't publish. That is on purpose.
 
 ## Video planner (/admin#planner)
 A board for the weekly videos: ideas from your notes, a week calendar, a sheet
-view, a status on every video and scripts written by Claude.
+view, a status on every video, and scripts drafted by several cheap models with
+the best one picked by a judge.
 
 **Setup, once.** In Pages → Settings → Variables and Secrets (Production):
 - `ADMIN_KV`: the KV namespace binding LinkedIn and X already use. The board,
-  scripts and script guide are stored there, never in this public repo.
-- `ANTHROPIC_API_KEY` (encrypted): an API key from console.anthropic.com. Without
-  it the planner still works, and you type scripts in yourself.
+  scripts, drafts and settings are stored there, never in this public repo.
+- `OPENROUTER_API_KEY` (encrypted): a key from openrouter.ai, with a few dollars
+  of credit. The drafts are written through it. Without it the planner still
+  works, and you type scripts in yourself.
+- `ANTHROPIC_API_KEY` (encrypted, optional): only for Claude as the judge. It
+  reads 2 or 3 short drafts per video, so it costs little. Without it the first
+  draft model judges instead.
 Redeploy after adding them.
 
 **Each week.**
@@ -94,14 +99,30 @@ Redeploy after adding them.
    week**: it fills Tue, Thu and Sat from the top of the shortlist and writes the
    missing scripts. Shoot day is the Saturday before the week.
 3. Open a video to read or edit its script, change its status, dates and
-   platforms, or remove it. *Write with Claude* writes from the note's text,
-   following the *Script guide* (More → Script guide), which you can edit.
+   platforms, or remove it. *Write drafts* sends the note to every draft model
+   at once, then the judge picks one (see below). Every draft stays under the
+   script, with its checks and scores, and *Use this one* swaps it in.
 4. **Sheet** shows every video as a row: sort by any column, filter by status
    and edit cells in place.
 
 **Statuses:** Idea → Shortlisted → Picked → Scripted → Shot → Edited → Scheduled → Posted.
 Putting a video on a day makes it Picked; a script makes it Scripted; the rest
 you set as the work moves.
+
+**How scripts are written.**
+1. Each draft model gets the *Script guide* (the method) plus a fixed format: a
+   one-line point, a chain, a table of rows (voiceover, layout, on screen),
+   what was left out, and what to check.
+2. The code checks every draft: 80 to 170 words, 5 to 14 rows, the hook row on
+   your face and under 22 words, no stock phrases, hashtags or emoji, and no
+   number that isn't in the note. A draft that fails gets the list of problems
+   and one try to fix it.
+3. The drafts that pass go to the judge, which scores point, chain, hook,
+   truth (counted twice), voice and visuals, picks one and says what to fix.
+4. *More → Script settings* sets the draft models (OpenRouter ids, 1 to 4), the
+   judge (auto, claude or an OpenRouter id) and the guide, and shows how often
+   each model passes, wins and gets picked by you. Defaults: Kimi K3.1 Pro,
+   GLM 5.3 and DeepSeek V4.1 Flash.
 
 **Import a list:** More → Import a list takes a JSON list of
 `{slug, title, line, status, platforms, notes}`. Videos already on the board
@@ -114,6 +135,6 @@ you set as the work moves.
 - **"This note changed since you opened it":** it was edited somewhere else. Open it again from All notes.
 
 ## For developers
-- `npm test`: the note rules, the planner rules and the admin API (fake GitHub, fake KV, fake Claude + real signed logins).
+- `npm test`: the note rules, the planner rules and the admin API (fake GitHub, fake KV, fake OpenRouter and Claude + real signed logins), and the script checks.
 - `npm run build && npm run check`: the build, and the deploy check (now also checks notes and both RSS feeds).
 - `npm run import:linkedin -- Shares.csv [--write]`: import past LinkedIn posts as notes.

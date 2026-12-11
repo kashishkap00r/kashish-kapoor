@@ -10,7 +10,7 @@
     "sync": "npm run sync:videos && npm run sync:writings && npm run sync:images",
     "sync:images": "node scripts/sync-images.mjs",
     "check": "node scripts/check-site.mjs",
-    "test": "node --test src/lib/notes-core.test.mjs src/lib/planner-core.test.mjs src/lib/notes-api.test.mjs scripts/import-linkedin.test.mjs",
+    "test": "node --test src/lib/notes-core.test.mjs src/lib/planner-core.test.mjs src/lib/script-harness.test.mjs src/lib/notes-api.test.mjs scripts/import-linkedin.test.mjs",
     "import:linkedin": "node scripts/import-linkedin.mjs"
   },
   "dependencies": {
