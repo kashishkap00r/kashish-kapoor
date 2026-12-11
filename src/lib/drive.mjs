@@ -1,14 +1,15 @@
-// Google Drive as the video calendar's storage: each edited video you upload in the planner
-// goes into one folder in your Drive ("kashishkapoor.com videos"), and the posting job reads
-// it from there. Drive stays the main copy: removing a video from the planner never deletes
-// the file from Drive.
+// Google Drive as the video calendar's storage. You edit on your laptop and put each finished
+// video in the "Edited" folder inside "kashishkapoor.com videos" in Drive, named after the
+// planner video (its note's slug, like foxconn-ai-servers.mp4). The site finds it there by
+// name, links it to the video, and the posting job reads it from Drive at post time. The site
+// only reads: it never changes or deletes anything in Drive.
 //
 // Env (Cloudflare Pages → Settings): the same Google OAuth client as YouTube
 //   YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET   with a second redirect address, .../admin/api/drive/callback
-//   ADMIN_KV                                    holds the Drive login and the folder's id
+//   ADMIN_KV                                    holds the Drive login and the folders' ids
 //
-// Scope: drive.file, so this app sees only the files and the folder it made itself, not the
-// rest of your Drive.
+// Scope: drive.readonly, because the files are put there by you, not by this site. Connect it
+// with the separate Google account that holds the videos folder, not your main one.
 
 import { HttpError } from './http-error.mjs';
 import { ADMIN_ORIGIN } from './notes-core.mjs';
@@ -16,17 +17,16 @@ import { ADMIN_ORIGIN } from './notes-core.mjs';
 const AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN = 'https://oauth2.googleapis.com/token';
 const API = 'https://www.googleapis.com/drive/v3';
-const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 export const REDIRECT_URI = `${ADMIN_ORIGIN}/admin/api/drive/callback`;
 const LOGIN_KEY = 'drive:login';
 const FOLDER_KEY = 'drive:folder';
 export const FOLDER_NAME = 'kashishkapoor.com videos';
+export const EDITED_NAME = 'Edited';
+const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const RECONNECT = { drive: 'reconnect' };
 /** A Drive file id, as Drive gives them. */
 export const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
-/** Each piece of an upload: a multiple of 256 KiB, as Drive asks, and well under the 100 MB a request may carry. */
-export const CHUNK = 8 * 1024 * 1024;
 
 export const isSetUp = (env) => !!(env.YOUTUBE_CLIENT_ID && env.YOUTUBE_CLIENT_SECRET && env.ADMIN_KV);
 function needSetup(env) {
@@ -69,7 +69,7 @@ export async function finishConnect(env, params) {
   const { ok, tok, status } = await tokenCall(env, { grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI });
   if (!ok) throw new HttpError(502, `Google refused the sign-in: ${tok.error_description || tok.error || status}`);
   if (!tok.refresh_token) throw new HttpError(502, 'Google did not give a lasting login. Remove the app from your Google account’s third-party access, then connect again.');
-  if (!String(tok.scope || SCOPE).includes('auth/drive.file')) throw new HttpError(400, 'Drive access was not ticked on Google’s screen. Connect again and allow it.');
+  if (!/auth\/drive(\.readonly)?(\s|$)/.test(String(tok.scope || SCOPE))) throw new HttpError(400, 'Drive access was not ticked on Google’s screen. Connect again and allow it.');
   const login = { token: tok.access_token, refresh: tok.refresh_token, expiresAt: Date.now() + (Number(tok.expires_in) || 3600) * 1000 };
   const about = await (await call(env, login, 'GET', `${API}/about?fields=user(displayName,emailAddress)`)).json().catch(() => ({}));
   Object.assign(login, { name: about?.user?.displayName || '', email: about?.user?.emailAddress || '' });
@@ -89,7 +89,7 @@ export async function loginStatus(env) {
   const login = await readLogin(env);
   if (!login?.refresh) return { setup: true, connected: false };
   const folder = await readFolder(env);
-  return { setup: true, connected: !login.broken, broken: !!login.broken, name: login.email || login.name, folder: folder?.id ? folderLink(folder.id) : '' };
+  return { setup: true, connected: !login.broken, broken: !!login.broken, name: login.email || login.name, folder: folder?.edited ? folderLink(folder.edited) : '' };
 }
 
 /** The login with a fresh access token. */
@@ -122,61 +122,50 @@ async function call(env, login, method, url, { body, headers = {}, raw, ok = [] 
   const reason = j?.error?.errors?.[0]?.reason || '';
   const msg = j?.error?.message || r.statusText;
   if (r.status === 401) throw new HttpError(409, 'Google Drive no longer accepts the login. Press Connect Google Drive, then retry.', RECONNECT);
-  if (r.status === 404) throw new HttpError(410, 'The video file is gone from Google Drive (deleted, or moved out of reach). Upload it again.');
-  if (reason === 'storageQuotaExceeded') throw new HttpError(507, 'Your Google Drive is full. Free some space, then upload again.');
-  if (r.status === 429 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') throw new HttpError(503, 'Google Drive is busy just now. Try again in a minute.');
+  if (r.status === 404) throw new HttpError(410, 'The video file is gone from Google Drive (deleted, or moved out of the Edited folder). Put it back, then retry.');
+    if (r.status === 429 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') throw new HttpError(503, 'Google Drive is busy just now. Try again in a minute.');
   if (r.status >= 500) throw new HttpError(503, `Google Drive error ${r.status}: ${msg}`);
   throw new HttpError(502, `Google Drive error ${r.status}: ${msg}`);
 }
 
-/** The folder the videos go in; made on the first upload, and again if it was deleted. */
-export async function ensureFolder(env, login) {
-  const saved = await readFolder(env);
-  if (saved?.id) {
-    const r = await call(env, login, 'GET', `${API}/files/${encodeURIComponent(saved.id)}?fields=id,trashed`, { ok: [404] });
-    const f = r.status === 404 ? null : await r.json().catch(() => null);
-    if (f?.id && !f.trashed) return saved.id;
-  }
-  const made = await (await call(env, login, 'POST', `${API}/files?fields=id`, { body: { name: FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' } })).json().catch(() => ({}));
-  if (!made?.id) throw new HttpError(502, 'Google Drive did not make the videos folder. Try again.');
-  await env.ADMIN_KV.put(FOLDER_KEY, JSON.stringify({ id: made.id }));
-  return made.id;
-}
-
-/** Starts an upload into the folder. Returns the upload's private address (it is the key to it). */
-export async function startUpload(env, login, { name, type, size }) {
-  const folder = await ensureFolder(env, login);
-  const r = await call(env, login, 'POST', `${UPLOAD}?uploadType=resumable&fields=id,name,size,mimeType,parents`, {
-    body: { name, mimeType: type, parents: [folder] },
-    headers: { 'X-Upload-Content-Type': type, 'X-Upload-Content-Length': String(size) },
-  });
-  const where = r.headers.get('Location') || '';
-  if (!where.startsWith(`${UPLOAD}?`)) throw new HttpError(502, 'Google Drive did not give a place to upload the video.');
-  return { session: where, folder };
+const quote = (v) => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+async function list(env, login, q, fields = 'files(id,name)') {
+  const url = `${API}/files?${new URLSearchParams({ q, fields: `nextPageToken,${fields}`, pageSize: '200', orderBy: 'modifiedTime desc', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true' })}`;
+  return ((await (await call(env, login, 'GET', url)).json().catch(() => ({})))?.files) || [];
 }
 
 /**
- * Sends one piece of the file. Returns { next } while Drive wants more (the next byte it expects),
- * or { file: { id, name, size, mimeType, parents } } once the whole file is in.
+ * The Edited folder's id: "Edited" inside "kashishkapoor.com videos". Remembered, and looked
+ * up again if it was moved or deleted. Throws a plain message when it isn't there.
  */
-export async function sendChunk(env, login, session, { bytes, offset, total, type }) {
-  if (!String(session).startsWith(`${UPLOAD}?`)) throw new HttpError(400, 'That upload is not one of ours.');
-  const end = offset + bytes.byteLength - 1;
-  const r = await call(env, login, 'PUT', session, {
-    raw: bytes,
-    headers: { 'Content-Type': type, 'Content-Range': `bytes ${offset}-${end}/${total}` },
-    ok: [308],
-  });
-  if (r.status === 308) {
-    const m = /bytes=0-(\d+)/.exec(r.headers.get('Range') || '');
-    return { next: m ? Number(m[1]) + 1 : 0 };
+export async function editedFolder(env, login) {
+  const saved = await readFolder(env);
+  if (saved?.edited) {
+    const r = await call(env, login, 'GET', `${API}/files/${encodeURIComponent(saved.edited)}?fields=id,trashed,name&supportsAllDrives=true`, { ok: [404] });
+    const f = r.status === 404 ? null : await r.json().catch(() => null);
+    if (f?.id && !f.trashed && f.name === EDITED_NAME) return saved.edited;
   }
-  const file = await r.json().catch(() => ({}));
-  if (!file?.id) throw new HttpError(502, 'Google Drive took the video but gave no file id. Check the folder in Drive, then upload again.');
-  return { file };
+  const roots = await list(env, login, `name = ${quote(FOLDER_NAME)} and mimeType = ${quote(FOLDER_TYPE)} and trashed = false`);
+  for (const root of roots) {
+    const [edited] = await list(env, login, `${quote(root.id)} in parents and name = ${quote(EDITED_NAME)} and mimeType = ${quote(FOLDER_TYPE)} and trashed = false`);
+    if (edited?.id) {
+      await env.ADMIN_KV.put(FOLDER_KEY, JSON.stringify({ root: root.id, edited: edited.id }));
+      return edited.id;
+    }
+  }
+  throw new HttpError(404, `There is no "${EDITED_NAME}" folder inside "${FOLDER_NAME}" in this Google Drive (${(await readLogin(env))?.email || 'the connected account'}).`);
 }
 
-/** The file's details, to check an upload landed whole and where we put it. */
+/** The videos in the Edited folder, newest first: [{ id, name, size, type, modified }]. */
+export async function editedVideos(env, login) {
+  const folder = await editedFolder(env, login);
+  const files = await list(env, login, `${quote(folder)} in parents and trashed = false and mimeType != ${quote(FOLDER_TYPE)}`, 'files(id,name,size,mimeType,modifiedTime)');
+  return files.filter((f) => DRIVE_ID.test(f.id || '')).map((f) => ({
+    id: f.id, name: String(f.name || ''), size: Number(f.size) || 0, type: String(f.mimeType || ''), modified: Date.parse(f.modifiedTime) || 0,
+  }));
+}
+
+/** The file's details. */
 export async function fileInfo(env, login, id) {
   if (!DRIVE_ID.test(String(id || ''))) throw new HttpError(400, 'That is not a Drive file.');
   return (await call(env, login, 'GET', `${API}/files/${encodeURIComponent(id)}?fields=id,name,size,mimeType,trashed,parents`)).json();

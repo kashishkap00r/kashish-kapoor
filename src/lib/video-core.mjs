@@ -200,3 +200,36 @@ export function parseRange(header, size) {
   if (start > end || start >= size) return false;
   return { offset: start, length: end - start + 1 };
 }
+
+/* ─── Finding the edited file in Drive ─── */
+/**
+ * The name each planner video's file goes by in the Edited folder, less .mp4 or .mov: the
+ * note's address (slug), or the video's id when it has no note or shares its note with another
+ * video. items: the planner's items. Returns { [id]: stem }.
+ */
+export function fileStems(items) {
+  const count = {};
+  for (const it of items) if (it.slug) count[it.slug] = (count[it.slug] || 0) + 1;
+  return Object.fromEntries(items.map((it) => [it.id, it.slug && count[it.slug] === 1 ? it.slug : it.id]));
+}
+/** A file name's stem when it is an MP4 or MOV ("Foxconn-AI-Servers.MP4" → "foxconn-ai-servers"), else ''. */
+export function stemOf(name) {
+  const m = /^(.+)\.(mp4|mov)$/i.exec(String(name || '').trim());
+  return m ? m[1].trim().toLowerCase() : '';
+}
+const TYPE_OF_EXT = { mp4: 'video/mp4', mov: 'video/quicktime' };
+/** The file type from the name, when Drive's own is not a video one. */
+export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT[/\.(mp4|mov)$/i.exec(String(name || ''))?.[1]?.toLowerCase()] || 'video/mp4');
+/**
+ * Pairs each stem with the newest file in the Edited folder that has that name.
+ * files: [{ id, name, size, type, modified }] → { [stem]: file }
+ */
+export function newestByStem(files) {
+  const out = {};
+  for (const f of files) {
+    const stem = stemOf(f.name);
+    if (!stem || !FILE_KEY.test(f.id || '')) continue;
+    if (!out[stem] || f.modified > out[stem].modified) out[stem] = f;
+  }
+  return out;
+}

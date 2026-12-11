@@ -4,8 +4,7 @@
 // Admin routes (behind the same login gate as the rest of /admin/api, see notes-api.mjs):
 //   GET  video?id=            one video's file, captions, schedule and post states
 //   GET  video/index          a short form of every video, for the calendar
-//   POST video/upload-start   starts sending the edited video to your Google Drive
-//   PUT  video/upload?id=&offset=   one 8 MB piece of it (raw body); the last piece files it
+//   POST video/pickup         looks in the Edited folder in Google Drive now (the job also looks every few minutes)
 //   GET  video/file?id=       the file from Drive, to watch or download (Substack is posted by hand)
 //   POST video/save           time and captions
 //   POST video/captions       drafts captions from the script (OpenRouter)
@@ -18,8 +17,9 @@
 //   GET  /api/video-file      the file, on a signed link that lasts a few hours (Instagram fetches it)
 //
 // Env (Cloudflare Pages → Settings):
-//   ADMIN_KV      video:<id> records, video:index, and uploads under way
-//   The files themselves live in your Google Drive (see drive.mjs); Drive is the main copy.
+//   ADMIN_KV      video:<id> records, video:index, and drive:checked (when Drive was last looked at)
+//   The files themselves live in your Google Drive (see drive.mjs): you put each finished video in
+//   the Edited folder, named after the planner video, and the site links it by that name.
 //   VIDEO_SECRET  a long random string; the same value as the GitHub secret the job workflow uses
 //   YouTube and Instagram: see youtube.mjs and instagram.mjs
 
@@ -31,6 +31,7 @@ import {
   VIDEO_PLATFORMS, VIDEO_TYPES, MAX_VIDEO_BYTES, MIN_LEAD_MS, LATE_MS, LIMITS, FILE_KEY,
   readRecord, summary, cleanCaptions, captionProblems, defaultCaptions, captionKey, isId, isTime, slotAt, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange,
+  fileStems, newestByStem, typeOf,
 } from './video-core.mjs';
 import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
@@ -42,13 +43,15 @@ const INDEX_KEY = 'video:index';
 const recKey = (id) => `video:${id}`;
 const FILE_LINK_MS = 6 * 3600 * 1000;
 const YT_PRIVATE_GRACE_MS = 30 * 60 * 1000;
+const CHECKED_KEY = 'drive:checked';
+/** How often the job looks in the Edited folder (it runs every 5 minutes). */
+const PICKUP_MS = 4 * 60 * 1000;
 
 /* ─── Storage ─── */
 function kv(env) {
   if (!env.ADMIN_KV) throw new HttpError(503, 'The video calendar needs the ADMIN_KV storage binding in Cloudflare.');
   return env.ADMIN_KV;
 }
-const upKey = (id) => `video:upload:${id}`;
 const getRecord = async (env, id) => readRecord(await kv(env).get(recKey(id)));
 async function readIndex(env) {
   try { return JSON.parse((await kv(env).get(INDEX_KEY)) || '{}') || {}; } catch { return {}; }
@@ -94,7 +97,7 @@ function sized(stream, size) {
 }
 /** The file from Google Drive (all of it, or range: { offset, length }), as Drive's response. */
 async function fileBody(env, rec, range) {
-  if (!rec.file?.drive) throw new HttpError(409, 'There is no video file yet. Upload the edited video first.');
+  if (!rec.file?.drive) throw new HttpError(409, 'There is no video file yet. Put the edited video in the Edited folder in Google Drive first.');
   return drive.read(env, await drive.requireLogin(env), rec.file.drive, range);
 }
 const reader = (env, rec, as) => async (offset, length) => {
@@ -144,6 +147,70 @@ async function draftCaptions(env, item, script) {
   const link = item.slug ? noteUrl(item.slug) : '';
   const prompt = [`Video title: ${item.title}`, item.line ? `The video in one line: ${item.line}` : '', link ? `The note's link: ${link}` : 'There is no note link.', `The script:\n<script>\n${script || '(no script yet: work from the title and line)'}\n</script>`].filter(Boolean).join('\n\n');
   return parseCaptions(await callOpenRouter(env, { model, system: CAPTION_SYSTEM, messages: [{ role: 'user', content: prompt }] }));
+}
+
+/* ─── Picking up finished videos from Drive ─── */
+async function readChecked(env) {
+  try { return JSON.parse((await kv(env).get(CHECKED_KEY)) || 'null') || {}; } catch { return {}; }
+}
+/**
+ * Looks in the Edited folder and links each file to the planner video it is named after.
+ * Only videos that are not scheduled change: a new file is linked (the newest one, if there
+ * are several with the name), and a file that is gone is unlinked. A scheduled video keeps the
+ * file it was scheduled with. Unless force, does nothing if it looked under 4 minutes ago.
+ * Returns { at, found, linked, unlinked, skipped, unmatched, error } (what was saved).
+ */
+export async function syncDrive(env, { now = Date.now(), force = false } = {}) {
+  const last = await readChecked(env);
+  if (!force && last.at && now - last.at < PICKUP_MS) return last;
+  const status = await drive.loginStatus(env).catch(() => ({ connected: false }));
+  if (!status.connected) return last;
+  let files;
+  try {
+    files = await drive.editedVideos(env, await drive.requireLogin(env));
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    const out = { at: now, error: e.message };
+    await kv(env).put(CHECKED_KEY, JSON.stringify(out));
+    if (force) throw e;
+    return out;
+  }
+  const board = await readBoard(env);
+  const stems = fileStems(board.items);
+  const byStem = newestByStem(files);
+  const index = await readIndex(env);
+  const out = { at: now, found: files.length, linked: [], unlinked: [], skipped: {}, unmatched: [] };
+  const used = new Set();
+  for (const item of board.items) {
+    const stem = stems[item.id];
+    const f = byStem[stem];
+    if (f) used.add(stem);
+    if (!f && !index[item.id]?.file) continue;
+    const rec = await getRecord(env, item.id);
+    if (rec.at) continue; // scheduled: it keeps the file it was scheduled with
+    if (!f) {
+      if (!rec.file) continue;
+      rec.file = null; // gone from the Edited folder (or renamed)
+      await putRecord(env, item.id, rec);
+      out.unlinked.push(item.id);
+      continue;
+    }
+    if (f.size > MAX_VIDEO_BYTES) {
+      out.skipped[item.id] = `${f.name} is over ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB. Export it smaller (1080×1920, about 10 Mbps).`;
+      if (rec.file) { rec.file = null; await putRecord(env, item.id, rec); }
+      continue;
+    }
+    if (!f.size) { out.skipped[item.id] = `${f.name} is empty, or Drive is still taking it in.`; continue; }
+    if (rec.file?.drive === f.id && rec.file.size === f.size && rec.file.modified === f.modified) continue;
+    rec.file = { drive: f.id, name: f.name, size: f.size, type: typeOf(f.name, f.type), modified: f.modified, linked: now };
+    if (!rec.captions.youtubeTitle && !rec.captions.linkedin) rec.captions = defaultCaptions(item);
+    await putRecord(env, item.id, rec);
+    await setStatus(env, item.id, 'Edited');
+    out.linked.push(item.id);
+  }
+  out.unmatched = Object.keys(byStem).filter((s) => !used.has(s)).map((s) => byStem[s].name).slice(0, 20);
+  await kv(env).put(CHECKED_KEY, JSON.stringify(out));
+  return out;
 }
 
 /* ─── The posting job ─── */
@@ -230,6 +297,8 @@ async function step(env, id, rec, p, kind, now) {
  * are due. only: limit to one video. Each call does one step, so no call runs long.
  */
 export async function runTick(env, { now = Date.now(), only = '' } = {}) {
+  // First, every few minutes, pick up finished videos from Drive. A failure there never stops posting.
+  if (!only) await syncDrive(env, { now }).catch((e) => console.error('drive pickup', e));
   const index = await readIndex(env);
   const ids = Object.keys(index).filter((id) => index[id]?.at && (!only || id === only));
   const records = {};
@@ -311,7 +380,11 @@ async function view(env, id) {
   const store = await drive.loginStatus(env).catch(() => ({ setup: false, connected: false }));
   const video = await getRecord(env, id);
   if (video.file?.drive) video.file.link = drive.fileLink(video.file.drive);
-  return { video, connections: await connections(env), drive: store, limits: LIMITS, ready: { storage: !!store.connected, secret: !!env.VIDEO_SECRET } };
+  const board = await readBoard(env);
+  const stem = fileStems(board.items)[id] || id;
+  const checked = await readChecked(env);
+  const pickup = { expect: `${stem}.mp4`, at: checked.at || 0, error: checked.error || '', skipped: checked.skipped?.[id] || '', unmatched: checked.unmatched || [] };
+  return { video, connections: await connections(env), drive: store, pickup, limits: LIMITS, ready: { storage: !!store.connected, secret: !!env.VIDEO_SECRET } };
 }
 
 /** For the planner: refuse to remove a video whose posts are still to go out. */
@@ -324,13 +397,7 @@ export async function beforeRemove(env, ids) {
 }
 /** For the planner: a removed video's record goes too. Its file stays in your Google Drive. */
 export async function dropVideo(env, id) {
-  await kv(env).delete(upKey(id)).catch(() => {});
   await dropRecord(env, id);
-}
-
-function checkUploadOrigin(request) {
-  const origin = request.headers.get('Origin');
-  if (!origin || origin !== new URL(request.url).origin) throw new HttpError(403, 'Uploads must come from the admin page.');
 }
 
 /** Handles video/*, youtube/* and instagram/*. Returns a Response, or null. */
@@ -344,53 +411,12 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       await findItem(env, id);
       return json(await view(env, id));
     }
-    case 'POST video/upload-start': {
+    case 'POST video/pickup': {
       const body = await readJson(request);
-      const id = String(body.id || '');
-      await findItem(env, id);
-      const rec = await getRecord(env, id);
-      if (rec.at) throw new HttpError(409, 'This video is scheduled. Unschedule it before you change the file.');
-      const type = String(body.type || '').toLowerCase();
-      if (!VIDEO_TYPES[type]) throw new HttpError(415, 'Upload an MP4 or MOV video.');
-      const size = Number(body.size);
-      if (!Number.isInteger(size) || size < 1) throw new HttpError(400, 'The video has no size. Pick it again.');
-      if (size > MAX_VIDEO_BYTES) throw new HttpError(413, `The video is over ${Math.round(MAX_VIDEO_BYTES / 1048576)} MB. Export it smaller (1080×1920, about 10 Mbps).`);
-      const name = String(body.name || 'video').replace(/[^\w. ()-]+/g, '').trim().slice(0, 120) || `video.${VIDEO_TYPES[type]}`;
-      const login = await drive.requireLogin(env);
-      const { session, folder } = await drive.startUpload(env, login, { name, type, size });
-      await kv(env).put(upKey(id), JSON.stringify({ session, folder, name, type, size, next: 0, started: now }), { expirationTtl: 2 * 86400 });
-      return json({ next: 0, size, chunk: drive.CHUNK });
-    }
-    case 'PUT video/upload': {
-      checkUploadOrigin(request);
-      const id = q.get('id') || '';
-      const { item } = await findItem(env, id);
-      const rec = await getRecord(env, id);
-      if (rec.at) throw new HttpError(409, 'This video is scheduled. Unschedule it before you change the file.');
-      let up = null;
-      try { up = JSON.parse((await kv(env).get(upKey(id))) || 'null'); } catch { /* none */ }
-      if (!up?.session) throw new HttpError(409, 'This upload ran out. Pick the file again.');
-      const offset = Number(q.get('offset'));
-      if (offset !== up.next) throw new HttpError(409, 'The upload got out of step. Pick the file again.');
-      const bytes = new Uint8Array(await request.arrayBuffer());
-      const last = offset + bytes.byteLength === up.size;
-      if (!bytes.byteLength || bytes.byteLength > drive.CHUNK || offset + bytes.byteLength > up.size || (!last && bytes.byteLength % (256 * 1024))) {
-        throw new HttpError(400, 'A piece of the upload was the wrong size. Pick the file again.');
-      }
-      const sent = await drive.sendChunk(env, await drive.requireLogin(env), up.session, { bytes, offset, total: up.size, type: up.type });
-      if (!sent.file) {
-        up.next = sent.next;
-        await kv(env).put(upKey(id), JSON.stringify(up), { expirationTtl: 2 * 86400 });
-        return json({ next: sent.next, size: up.size });
-      }
-      const f = sent.file;
-      if (Number(f.size) !== up.size || !(f.parents || []).includes(up.folder)) throw new HttpError(502, 'Google Drive did not get the whole video. Upload it again.');
-      rec.file = { drive: f.id, name: up.name, size: up.size, type: up.type, uploaded: now };
-      if (!rec.captions.youtubeTitle && !rec.captions.linkedin) rec.captions = defaultCaptions(item);
-      await putRecord(env, id, rec);
-      await kv(env).delete(upKey(id));
-      await setStatus(env, id, 'Edited');
-      return json(await view(env, id));
+      await syncDrive(env, { now, force: true });
+      if (!body.id) return json({ ok: true });
+      await findItem(env, body.id);
+      return json(await view(env, body.id));
     }
     case 'GET video/file': {
       const id = q.get('id') || '';
@@ -428,7 +454,13 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const { item } = await findItem(env, id);
       const rec = await getRecord(env, id);
       if (rec.at) throw new HttpError(409, 'This video is already scheduled.');
-      if (!rec.file) throw new HttpError(409, 'Upload the edited video first.');
+      if (!rec.file) {
+        const stem = fileStems((await readBoard(env)).items)[id] || id;
+        throw new HttpError(409, `Put the edited video in the Edited folder in Google Drive first, named ${stem}.mp4.`);
+      }
+      // The file must still be there: it is read from Drive at post time.
+      const info = await drive.fileInfo(env, await drive.requireLogin(env), rec.file.drive);
+      if (info.trashed || Number(info.size) !== rec.file.size) throw new HttpError(409, 'The video file in Drive changed or was deleted. Press “Look in Drive now”, then schedule again.');
       if (!item.post) throw new HttpError(409, 'Give the video a day first: drag it onto the week, or set “Goes out”.');
       const at = slotAt(item.post, rec.time);
       if (at < now + MIN_LEAD_MS) throw new HttpError(409, `${ist(at)} India time has passed (or is under 15 minutes away). Pick a later day or time.`);
@@ -480,15 +512,6 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       await putRecord(env, id, rec);
       return json(await view(env, id));
     }
-    case 'POST video/remove-file': {
-      const { id } = await readJson(request);
-      await findItem(env, id);
-      const rec = await getRecord(env, id);
-      if (rec.at) throw new HttpError(409, 'This video is scheduled. Unschedule it first.');
-      rec.file = null; // the file itself stays in your Google Drive
-      await putRecord(env, id, rec);
-      return json({ ...(await view(env, id)), note: 'The file is still in your Google Drive.' });
-    }
   }
   for (const [name, mod, label] of [['drive', drive, 'Google Drive'], ['youtube', youtube, 'YouTube'], ['instagram', instagram, 'Instagram']]) {
     if (key === `GET ${name}/status`) return json(await mod.loginStatus(env));
@@ -497,7 +520,8 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       try {
         const who = await mod.finishConnect(env, q);
         const as = who.handle || (who.username ? `@${who.username}` : who.name) || 'you';
-        return page(`${label} connected`, `${name === 'drive' ? 'Videos will be kept in your Drive as' : 'Posting as'} ${escHtml(as)}. You can close this tab and go back to the planner.`);
+        if (name === 'drive') await syncDrive(env, { force: true }).catch(() => {});
+        return page(`${label} connected`, `${name === 'drive' ? 'Finished videos will be picked up from the Drive of' : 'Posting as'} ${escHtml(as)}. You can close this tab and go back to the planner.`);
       } catch (e) {
         if (!(e instanceof HttpError)) throw e;
         return page(`${label} did not connect`, escHtml(e.message), e.status);

@@ -458,11 +458,12 @@ import '../../styles/global.css';
   .pv video { width: 100%; max-height: 420px; background: #000; border-radius: 6px; }
   .pv-fmeta { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
   .pv-fmeta .btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  .pv-fmeta a.alt, .pv-up { display: inline-grid; place-items: center; height: 40px; padding: 0 14px; border: 1px solid var(--rule-2); border-radius: 6px; color: var(--text); text-decoration: none; cursor: pointer; font-size: 14px; }
-  .pv-drop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 28px 12px; border: 1.5px dashed var(--rule-2); border-radius: 8px; text-align: center; cursor: pointer; color: var(--text-2); }
+  .pv-fmeta a.alt { display: inline-grid; place-items: center; height: 40px; padding: 0 14px; border: 1px solid var(--rule-2); border-radius: 6px; color: var(--text); text-decoration: none; cursor: pointer; font-size: 14px; }
+  .pv-drop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 24px 12px; border: 1.5px dashed var(--rule-2); border-radius: 8px; text-align: center; color: var(--text-2); }
+  .pv-drop b { color: var(--text); word-break: break-all; }
   .pv-drop small { color: var(--muted); font-size: 12px; }
-  .pv-drop.over, .pv-drop:hover { border-color: var(--accent); color: var(--text); }
-  .pv-drop.busy { cursor: progress; }
+  .pv-drop small.bad { color: var(--down, #c0392b); }
+  .pv-drop .btns { display: flex; gap: 6px; margin-top: 4px; }
   .pv-when { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; }
   .pv-day { display: block; height: 42px; line-height: 42px; }
   .pv-conn { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
