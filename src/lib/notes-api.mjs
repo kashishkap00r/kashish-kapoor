@@ -13,6 +13,7 @@
 //   GITHUB_REPO      e.g. kashishkap00r/kashish-kapoor
 //   GITHUB_BRANCH    optional, default main
 //   LinkedIn posting: see src/lib/linkedin.mjs (LINKEDIN_CLIENT_ID/SECRET, ADMIN_KV)
+//   Video planner: see src/lib/planner-api.mjs (ADMIN_KV; ANTHROPIC_API_KEY for script writing)
 //
 // Server rules: paths are built here from the slug and date, never taken
 // from the request; every note passes validateNote() before any commit.
@@ -20,11 +21,12 @@
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
   validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, pickPictures, youtubeId, MAX_PDF,
-  xLength, X_LIMIT,
+  xLength, X_LIMIT, noteUrl,
 } from './notes-core.mjs';
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
+import { plannerRoute } from './planner-api.mjs';
 
 export { HttpError };
 
@@ -530,6 +532,20 @@ export async function handle(request, env, route) {
     const gh = () => github(env);
     const key = `${request.method} ${route}`;
     if (request.method !== 'GET') checkSameOrigin(request);
+
+    if (route === 'planner' || route.startsWith('planner/')) {
+      const readNote = async (slug) => {
+        if (slugError(slug)) return null;
+        const g = gh();
+        const f = await findNote(g, slug);
+        const file = f && (await g.file(f.path));
+        if (!file) return null;
+        const { fm, body } = parseMarkdown(file.text);
+        return { title: fm.title || slug, body, url: noteUrl(slug) };
+      };
+      const res = await plannerRoute(key, request, env, q, { readNote }, { json, readJson });
+      if (res) return res;
+    }
 
     switch (key) {
       case 'GET me':

@@ -75,6 +75,38 @@ preview answers "not set up" and can't publish. That is on purpose.
 4. **All notes** lists drafts on this device and every published note. Tap
    *Edit* to change one, or *Delete* it under *More options*.
 
+## Video planner (/admin#planner)
+A board for the weekly videos: ideas from your notes, a week calendar, a sheet
+view, a status on every video and scripts written by Claude.
+
+**Setup, once.** In Pages → Settings → Variables and Secrets (Production):
+- `ADMIN_KV`: the KV namespace binding LinkedIn and X already use. The board,
+  scripts and script guide are stored there, never in this public repo.
+- `ANTHROPIC_API_KEY` (encrypted): an API key from console.anthropic.com. Without
+  it the planner still works, and you type scripts in yourself.
+Redeploy after adding them.
+
+**Each week.**
+1. *Shortlist* holds ideas not yet on a day. *From notes* lists every note not on
+   the board: drag one in, or press *+ Shortlist*. *New idea* adds one that is
+   not from a note.
+2. Drag ideas onto days (on a phone, drag by the ⠿ handle), or press **Plan this
+   week**: it fills Tue, Thu and Sat from the top of the shortlist and writes the
+   missing scripts. Shoot day is the Saturday before the week.
+3. Open a video to read or edit its script, change its status, dates and
+   platforms, or remove it. *Write with Claude* writes from the note's text,
+   following the *Script guide* (More → Script guide), which you can edit.
+4. **Sheet** shows every video as a row: sort by any column, filter by status
+   and edit cells in place.
+
+**Statuses:** Idea → Shortlisted → Picked → Scripted → Shot → Edited → Scheduled → Posted.
+Putting a video on a day makes it Picked; a script makes it Scripted; the rest
+you set as the work moves.
+
+**Import a list:** More → Import a list takes a JSON list of
+`{slug, title, line, status, platforms, notes}`. Videos already on the board
+(same slug) are skipped.
+
 ## If something goes wrong
 - **"Not signed in" / "login ran out":** reload the page; Access asks you to sign in again. Your draft is kept.
 - **"GitHub refused the token":** the token expired. Make a new one (step 1) and update `GITHUB_TOKEN`.
@@ -82,6 +114,6 @@ preview answers "not set up" and can't publish. That is on purpose.
 - **"This note changed since you opened it":** it was edited somewhere else. Open it again from All notes.
 
 ## For developers
-- `npm test`: the note rules and the admin API (fake GitHub + real signed logins).
+- `npm test`: the note rules, the planner rules and the admin API (fake GitHub, fake KV, fake Claude + real signed logins).
 - `npm run build && npm run check`: the build, and the deploy check (now also checks notes and both RSS feeds).
 - `npm run import:linkedin -- Shares.csv [--write]`: import past LinkedIn posts as notes.

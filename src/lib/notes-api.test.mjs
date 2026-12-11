@@ -81,6 +81,7 @@ beforeEach(() => {
     if (s === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') { certs.fetches++; return new Response(JSON.stringify({ keys: certs.keys })); }
     if (s.startsWith('https://api.github.com/')) return fakeGitHub(s, init);
     if (s.startsWith('https://api.x.com/')) return fakeX(s, init);
+    if (s.startsWith('https://api.anthropic.com/')) return fakeClaude(s, init);
     if (s.startsWith('https://api.linkedin.com/') || s.startsWith('https://www.linkedin.com/oauth/') || s.startsWith('https://upload.linkedin.test/')) return fakeLinkedIn(s, init);
     if (web[s]) return web[s]();
     throw new Error(`unexpected fetch ${s}`);
@@ -706,4 +707,113 @@ test('X renews an expired login with the refresh token (which rotates); credits 
   const gone = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['hi'] } });
   assert.equal(gone.status, 409);
   assert.equal(gone.data.x, 'reconnect');
+});
+
+/* ─── Video planner ─── */
+
+let claude;
+async function fakeClaude(url, init) {
+  const body = JSON.parse(init.body);
+  claude.calls.push({ url, body, headers: new Headers(init.headers) });
+  if (claude.status) return new Response(JSON.stringify({ type: 'error', error: { type: 'x', message: 'no' } }), { status: claude.status, headers: { 'content-type': 'application/json' } });
+  return new Response(JSON.stringify({
+    id: 'msg_1', type: 'message', role: 'assistant', model: body.model,
+    content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: claude.reply }],
+    stop_reason: claude.stop || 'end_turn', stop_details: null, usage: { input_tokens: 10, output_tokens: 20 },
+  }), { headers: { 'content-type': 'application/json' } });
+}
+beforeEach(() => { claude = { calls: [], reply: '**Point:** Foxconn climbed the ladder.', status: 0, stop: '' }; });
+const PE = (over = {}) => ({ ...ENV, ADMIN_KV: kv(), ...over });
+const vid = (over = {}) => ({ id: 'vid01', title: 'Foxconn makes AI servers', slug: 'quick-commerce', status: 'Shortlisted', ...over });
+
+test('planner: needs a login and the KV binding; starts empty', async () => {
+  assert.equal((await call('planner', { auth: false, env: PE() })).status, 401);
+  assert.equal((await call('planner')).status, 503, 'no ADMIN_KV');
+  const r = await call('planner', { env: PE() });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.board.items, []);
+  assert.equal(r.data.canWrite, false);
+  assert.equal((await call('planner/nope', { env: PE() })).status, 404);
+});
+
+test('planner: saves changes in private storage, never in the repo', async () => {
+  const env = PE();
+  const r = await call('planner/items', { method: 'POST', env, body: { upsert: [vid()] } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.board.items[0].title, 'Foxconn makes AI servers');
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get('planner:board')).items.length, 1);
+  assert.ok(!gh.calls.some((c) => c.startsWith('POST') || c.startsWith('PATCH') || c.startsWith('PUT')), 'nothing written to GitHub');
+  const bad = await call('planner/items', { method: 'POST', env, body: { upsert: [vid({ post: 'tomorrow' })] } });
+  assert.equal(bad.status, 400);
+  const cross = await call('planner/items', { method: 'POST', env, body: { upsert: [vid()] }, headers: { Origin: 'https://evil.example' } });
+  assert.equal(cross.status, 403);
+  await call('planner/script', { method: 'POST', env, body: { id: 'vid01', text: 'my script' } });
+  assert.ok(env.ADMIN_KV.m.has('planner:script:vid01'));
+  const gone = await call('planner/items', { method: 'POST', env, body: { remove: ['vid01'] } });
+  assert.deepEqual(gone.data.board.items, []);
+  assert.ok(!env.ADMIN_KV.m.has('planner:script:vid01'), 'its script goes too');
+});
+
+test('planner: a script you type marks the video; clearing it unmarks it', async () => {
+  const env = PE();
+  await call('planner/items', { method: 'POST', env, body: { upsert: [vid()] } });
+  let r = await call('planner/script', { method: 'POST', env, body: { id: 'vid01', text: 'Line one' } });
+  assert.equal(r.data.board.items[0].hasScript, true);
+  assert.equal(r.data.board.items[0].status, 'Shortlisted', 'typing a script does not change the status');
+  assert.equal((await call('planner/script?id=vid01', { env })).data.text, 'Line one');
+  r = await call('planner/script', { method: 'POST', env, body: { id: 'vid01', text: '  ' } });
+  assert.equal(r.data.board.items[0].hasScript, false);
+  assert.equal((await call('planner/script?id=nope1', { env })).status, 404);
+});
+
+test('planner: Write script sends the note to Claude and stores the answer', async () => {
+  const env = PE({ ANTHROPIC_API_KEY: 'sk-test' });
+  putFile('src/content/notes/2026-12-08-quick-commerce.md', '---\ntitle: "Quick commerce"\ndate: 2026-12-08T09:41:00+05:30\n---\nThe moat is real estate.\n');
+  await call('planner/items', { method: 'POST', env, body: { upsert: [vid({ notes: 'Keep it under a minute' })] } });
+  const r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.script.text, '**Point:** Foxconn climbed the ladder.');
+  assert.equal(r.data.board.items[0].status, 'Scripted');
+  assert.equal(r.data.board.items[0].hasScript, true);
+  const sent = claude.calls[0];
+  assert.equal(sent.body.model, 'claude-opus-5-5');
+  assert.equal(sent.headers.get('authorization'), 'Bearer sk-test');
+  assert.match(sent.headers.get('anthropic-beta') || '', /server-side-fallback/);
+  assert.match(sent.body.messages[0].content, /The moat is real estate\./);
+  assert.match(sent.body.messages[0].content, /Keep it under a minute/);
+  assert.match(sent.body.system, /one limited point/);
+  assert.equal(sent.body.thinking, undefined);
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get('planner:script:vid01')).by, 'claude-opus-5-5');
+});
+
+test('planner: Write script explains what is missing or what went wrong', async () => {
+  const env = PE();
+  await call('planner/items', { method: 'POST', env, body: { upsert: [vid({ slug: '' })] } });
+  let r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
+  assert.equal(r.status, 503);
+  assert.match(r.data.error, /ANTHROPIC_API_KEY/);
+  env.ANTHROPIC_API_KEY = 'sk-bad';
+  claude.status = 401;
+  r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
+  assert.equal(r.status, 502);
+  assert.match(r.data.error, /refused the API key/);
+  claude.status = 0;
+  claude.stop = 'refusal';
+  r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
+  assert.equal(r.status, 422);
+  assert.ok(!env.ADMIN_KV.m.has('planner:script:vid01'), 'nothing stored on failure');
+  claude.stop = '';
+  r = await call('planner/write', { method: 'POST', env, body: { id: 'vid01' } });
+  assert.equal(r.status, 200, 'a video with no note is written from its title and notes');
+  assert.match(claude.calls.at(-1).body.messages[0].content, /no source note/);
+});
+
+test('planner: the script guide can be replaced and reset', async () => {
+  const env = PE();
+  assert.equal((await call('planner/guide', { env })).data.isDefault, true);
+  let r = await call('planner/guide', { method: 'POST', env, body: { text: 'My method.' } });
+  assert.equal(r.data.text, 'My method.');
+  assert.equal((await call('planner/guide', { env })).data.isDefault, false);
+  r = await call('planner/guide', { method: 'POST', env, body: { text: '' } });
+  assert.equal(r.data.isDefault, true);
 });

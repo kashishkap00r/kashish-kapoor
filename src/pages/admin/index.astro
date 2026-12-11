@@ -34,6 +34,7 @@ import '../../styles/global.css';
       <nav class="k" aria-label="Admin">
         <a href="#compose" data-nav="compose" id="nav-new">New</a>
         <a href="#list" data-nav="list">All notes</a>
+        <a href="#planner" data-nav="planner">Planner</a>
         <a href="/notes/" target="_blank" rel="noopener">Site ↗</a>
       </nav>
     </div>
@@ -136,6 +137,72 @@ import '../../styles/global.css';
     <section class="pad list" data-v="list">
       <input class="search" id="search" type="search" placeholder="Search your notes" aria-label="Search your notes" />
       <div id="list"></div>
+    </section>
+
+    <!-- 4. Video planner -->
+    <section class="planner" data-v="planner" aria-label="Video planner">
+      <p class="pl-msg" id="pl-msg" role="status" aria-live="polite"></p>
+      <aside class="pl-side">
+        <div class="pl-tabs" role="group" aria-label="Ideas">
+          <button type="button" data-side="short" aria-pressed="true">Shortlist <span id="pl-short-n"></span></button>
+          <button type="button" data-side="notes" aria-pressed="false">From notes</button>
+        </div>
+        <div class="pl-drop pl-list" id="pl-short" data-drop="short"></div>
+        <div id="pl-notes" hidden>
+          <input class="search" id="pl-search" type="search" placeholder="Search your notes" aria-label="Search your notes" />
+          <div class="pl-list" id="pl-notes-list"></div>
+        </div>
+        <form class="pl-addform" id="pl-addform">
+          <input id="pl-new" placeholder="New idea, not from a note" aria-label="New idea" maxlength="200" />
+          <button type="submit">Add</button>
+        </form>
+        <p class="hint">Drag an idea onto a day. On a phone, drag it by the ⠿ handle.</p>
+      </aside>
+      <div class="pl-main">
+        <div class="pl-top">
+          <div class="pl-tabs" role="group" aria-label="View">
+            <button type="button" data-view="week" aria-pressed="true">Week</button>
+            <button type="button" data-view="sheet" aria-pressed="false">Sheet</button>
+          </div>
+          <div class="pl-acts">
+            <button type="button" class="go" id="pl-plan">Plan this week</button>
+            <button type="button" id="pl-write">Write scripts</button>
+            <details class="pl-more" id="pl-more">
+              <summary>More</summary>
+              <div>
+                <button type="button" id="pl-open-import">Import a list</button>
+                <button type="button" id="pl-open-guide">Script guide</button>
+              </div>
+            </details>
+          </div>
+        </div>
+        <div id="pl-weekwrap">
+          <div class="pl-weeknav">
+            <button type="button" id="pl-prev" aria-label="Previous week">←</button>
+            <b id="pl-range"></b>
+            <button type="button" id="pl-next" aria-label="Next week">→</button>
+            <button type="button" id="pl-today" class="ghost">This week</button>
+          </div>
+          <div class="pl-weekhead" id="pl-weekhead"></div>
+          <div class="pl-week" id="pl-weekview"></div>
+        </div>
+        <div id="pl-sheet" hidden></div>
+      </div>
+      <dialog class="pl-drawer" id="pl-drawer" aria-label="Video"></dialog>
+      <dialog class="pl-dialog" id="pl-import" aria-label="Import a list">
+        <header><b>Import a list</b><button type="button" class="pl-x" data-close aria-label="Close">×</button></header>
+        <p class="hint">A JSON list of videos, each with a title and, if it comes from a note, its slug. Videos already on the planner are skipped.</p>
+        <label class="pick chip">Choose a file<input type="file" id="pl-import-file" accept=".json,application/json" hidden /></label>
+        <textarea id="pl-import-text" rows="6" placeholder='[{"slug": "…", "title": "…", "status": "Shortlisted"}]'></textarea>
+        <button type="button" class="go" id="pl-import-go">Import</button>
+      </dialog>
+      <dialog class="pl-dialog" id="pl-guide" aria-label="Script guide">
+        <header><b>Script guide</b><button type="button" class="pl-x" data-close aria-label="Close">×</button></header>
+        <p class="hint">Claude follows this when it writes a script. Edit it to change how scripts come out.</p>
+        <textarea id="pl-guide-text" rows="16"></textarea>
+        <p class="hint" id="pl-guide-state"></p>
+        <div class="row"><button type="button" class="go" id="pl-guide-save">Save guide</button><button type="button" class="ghost" id="pl-guide-reset">Use the built-in guide</button></div>
+      </dialog>
     </section>
 
     <div class="dock" data-v="compose">
@@ -260,4 +327,111 @@ import '../../styles/global.css';
   [data-v] { display: none !important; }
   body[data-s=compose] [data-v=compose], body[data-s=done] [data-v=done], body[data-s=list] [data-v=list] { display: flex !important; }
   body[data-s=compose] .dock[data-v=compose] { display: grid !important; }
+  /* Video planner */
+  body[data-s=planner] [data-v=planner] { display: grid !important; }
+  body[data-s=planner] .app { max-width: 1280px; }
+  .planner { grid-template-columns: 290px minmax(0, 1fr); gap: 18px; padding: 16px 16px 60px; align-items: start; }
+  .pl-msg { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
+  .pl-msg:empty { display: none; }
+  .pl-msg.bad { color: var(--accent); } .pl-msg.good { color: var(--up); }
+  .pl-side { position: sticky; top: 74px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 90px); }
+  .pl-side .pl-list { overflow-y: auto; }
+  #pl-notes { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  #pl-notes[hidden], .pl-list[hidden] { display: none; }
+  .pl-list { display: flex; flex-direction: column; gap: 6px; min-height: 60px; padding: 4px; border-radius: 8px; }
+  .pl-tabs { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 8px; overflow: hidden; align-self: flex-start; }
+  .pl-tabs button { height: 38px; padding: 0 14px; border: 0; background: var(--bg); }
+  .pl-tabs button + button { border-left: 1px solid var(--rule-2); }
+  .pl-tabs button[aria-pressed=true] { background: var(--text); color: var(--bg); }
+  .pl-card { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 6px; padding: 9px 10px 9px 6px; border: 1px solid var(--rule-2); border-radius: 7px; background: var(--bg); cursor: grab; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+  .pl-card:hover { border-color: var(--text-2); }
+  .pl-card:focus-visible { outline: 2px solid var(--accent); }
+  .pl-card .grip { grid-row: 1 / 3; color: var(--muted); font-size: 16px; line-height: 1.2; touch-action: none; cursor: grab; text-align: center; }
+  .pl-card .t { font-family: var(--font-serif); font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
+  .pl-card .m { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; }
+  .pl-card.note { background: var(--panel); }
+  .pl-pill { font: 600 11px var(--font-sans); padding: 2px 7px; border-radius: 999px; background: var(--panel); border: 1px solid var(--rule-2); color: var(--text-2); }
+  .pl-pill.s2, select.s2 { border-color: #c9a227; } .pl-pill.s3, select.s3 { border-color: #3b82c4; }
+  .pl-pill.s4, .pl-pill.s5, select.s4, select.s5 { border-color: #8a5cc2; }
+  .pl-pill.s6, select.s6 { border-color: var(--accent); } .pl-pill.s7, select.s7 { border-color: var(--up); color: var(--up); }
+  .pl-sc { font: 600 11px var(--font-sans); color: var(--muted); }
+  .pl-sc.ok { color: var(--up); } .pl-sc.busy { color: var(--accent); }
+  .pl-plats, .pl-date { font: 11px var(--font-mono); color: var(--muted); }
+  .pl-add { margin-left: auto; height: 28px; padding: 0 8px; border: 1px solid var(--rule-2); border-radius: 6px; background: var(--bg); font-size: 12px; }
+  .pl-empty { color: var(--muted); font-size: 14px; padding: 10px 4px; }
+  .pl-addform { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+  .pl-addform input { padding: 9px 11px; font-size: 15px; }
+  .pl-addform button, .pl-acts button, .pl-weeknav button:not(.ghost), .pl-mini, .pl-dialog .go, .pd button:not(.chip):not(.pl-x):not(.danger) { height: 40px; padding: 0 14px; border: 1.5px solid var(--text); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .pl-acts .go, .pl-dialog .go { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .pl-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .pl-top { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; }
+  .pl-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pl-more { position: relative; }
+  .pl-more summary { list-style: none; height: 40px; display: grid; place-items: center; padding: 0 12px; border: 1px solid var(--rule-2); border-radius: 6px; }
+  .pl-more summary::-webkit-details-marker { display: none; }
+  .pl-more > div { position: absolute; right: 0; top: 46px; z-index: 4; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--bg); border: 1px solid var(--rule-2); border-radius: 8px; min-width: 170px; }
+  .pl-weeknav { display: flex; align-items: center; gap: 10px; }
+  .pl-weeknav b { font-family: var(--font-serif); font-weight: 400; font-size: 20px; }
+  .pl-weekhead { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted); margin: 6px 0 10px; }
+  .pl-shoot, .pl-shootday { font: 600 11px var(--font-sans); padding: 2px 8px; border-radius: 999px; background: var(--text); color: var(--bg); }
+  .pl-shootday { align-self: flex-start; }
+  .pl-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .pl-day { display: flex; flex-direction: column; gap: 6px; min-height: 190px; padding: 8px 6px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); }
+  .pl-day.today { border-color: var(--accent); }
+  .pl-day.past { opacity: .7; }
+  .pl-dh { font-size: 12px; color: var(--muted); } .pl-dh b { color: var(--text); }
+  .pl-slot { flex: 1; display: grid; place-items: center; text-align: center; font-size: 12px; color: var(--muted); border: 1px dashed var(--rule-2); border-radius: 6px; padding: 8px 4px; }
+  .pl-over { outline: 2px dashed var(--accent); outline-offset: 2px; }
+  .pl-card.pl-over { outline-offset: -2px; box-shadow: 0 -3px 0 var(--accent); }
+  .pl-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; opacity: .92; box-shadow: 0 8px 24px rgba(0,0,0,.18); cursor: grabbing; }
+  .pl-dragging { opacity: .35; }
+  body.pl-is-dragging, body.pl-is-dragging * { cursor: grabbing !important; user-select: none; }
+  .pl-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .pl-filters button { height: 32px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--rule-2); background: var(--bg); font-size: 12px; }
+  .pl-filters button span { color: var(--muted); font-weight: 400; }
+  .pl-filters button[aria-pressed=true] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .pl-tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; }
+  .pl-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .pl-table th { text-align: left; background: var(--panel); border-bottom: 1px solid var(--rule-2); padding: 0; position: sticky; top: 0; }
+  .pl-table th button { width: 100%; text-align: left; border: 0; background: none; padding: 9px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .pl-table td { border-bottom: 1px solid var(--rule); padding: 4px 6px; vertical-align: middle; }
+  .pl-table td:first-child { min-width: 240px; }
+  .pl-table small { display: block; color: var(--muted); font-size: 12px; padding: 0 7px 4px; }
+  .pl-table .cell { width: 100%; border: 1px solid transparent; background: transparent; padding: 6px 7px; font-size: 14px; border-radius: 5px; }
+  .pl-table .cell:hover { border-color: var(--rule-2); }
+  .pl-table select.cell { border-color: var(--rule-2); font: 14px var(--font-sans); color: var(--text); background: var(--bg); min-width: 110px; }
+  .pl-table input[type=date] { min-width: 130px; }
+  .pl-pf { white-space: nowrap; }
+  .pl-pf button { height: 28px; min-width: 32px; margin-right: 3px; border: 1px solid var(--rule-2); border-radius: 5px; background: var(--bg); font: 11px var(--font-mono); }
+  .pl-pf button[aria-pressed=true] { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .pl-mini { height: 32px !important; padding: 0 10px !important; font-size: 13px; border-width: 1px !important; }
+  dialog { border: 1px solid var(--rule-2); border-radius: 10px; background: var(--bg); color: var(--text); padding: 0; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  .pl-drawer { margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(560px, 100vw); border-radius: 0; border-width: 0 0 0 1px; }
+  .pd { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px 40px; }
+  .pd header, .pl-dialog header { display: flex; justify-content: space-between; align-items: center; }
+  .pd label.k, .pd .k.lbl { margin: 12px 0 4px; }
+  .pd input, .pd select, .pd textarea { font-size: 15px; padding: 9px 11px; }
+  .pd select, .pl-dialog select { width: 100%; font: 15px var(--font-sans); color: var(--text); background: var(--bg); border: 1px solid var(--rule-2); border-radius: 6px; height: 42px; padding: 0 8px; }
+  .pd-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .pd-script { margin-top: 14px; border: 1px solid var(--rule-2); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .pd-script textarea { min-height: 320px; font: 13.5px/1.55 var(--font-mono); }
+  .pd-sh { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pd-sh .btns { display: flex; gap: 6px; }
+  .pd .hint a { color: var(--accent); }
+  .pl-x { border: 0; background: none; font-size: 26px; line-height: 1; min-width: 44px; min-height: 44px; color: var(--muted); }
+  .pl-dialog { width: min(620px, 94vw); }
+  .pl-dialog { padding: 14px 18px 18px; }
+  .pl-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+  .pl-dialog .pick { align-self: flex-start; display: inline-grid; place-items: center; }
+  @media (max-width: 900px) {
+    .planner { grid-template-columns: minmax(0, 1fr); }
+    .pl-side { position: static; max-height: none; }
+    .pl-side .pl-list { max-height: 46vh; }
+    .pl-week { grid-template-columns: minmax(0, 1fr); }
+    .pl-day { min-height: 0; }
+    .pl-slot { padding: 14px 4px; }
+    .pd-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  }
 </style>

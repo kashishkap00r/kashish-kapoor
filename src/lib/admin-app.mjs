@@ -1,8 +1,9 @@
-// The /admin/ page's script (bundled by Astro). Three screens: compose,
-// published (share to LinkedIn/X) and all notes. Drafts live on this device:
+// The /admin/ page's script (bundled by Astro). Screens: compose,
+// published (share to LinkedIn/X), all notes and the video planner (planner-app.mjs). Drafts live on this device:
 // text in localStorage, photos in IndexedDB. A draft is removed only after the
 // server confirms the publish.
 
+import { openPlanner } from './planner-app.mjs';
 import {
   slugify, slugError, isoIST, ymdIST, mediaUrl, noteUrl, firstSentence, clipWords,
   xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, pictureOptions, pickPictures, xStatus, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
@@ -135,11 +136,13 @@ function show(screen) {
   document.body.dataset.s = screen;
   document.querySelectorAll('[data-nav]').forEach((a) => a.toggleAttribute('aria-current', a.dataset.nav === screen));
   if (screen === 'list') renderList();
+  if (screen === 'planner') openPlanner();
   window.scrollTo(0, 0);
 }
 function route() {
   const s = location.hash.slice(1);
   if (s === 'list') show('list');
+  else if (s === 'planner') show('planner');
   else if (s === 'done' && lastPublished) show('done');
   else show('compose');
 }

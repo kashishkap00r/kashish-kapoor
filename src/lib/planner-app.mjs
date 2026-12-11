@@ -1,0 +1,513 @@
+// The admin's Planner screen: a board of video ideas from your notes.
+// Drag an idea onto a day to put it in that week; "Plan week" fills Tue/Thu/Sat from the
+// shortlist and writes the scripts; every video carries a status, like a row in a sheet.
+//
+// The board lives in Cloudflare KV through /admin/api/planner* (never in the public repo).
+// Changes are shown at once and saved in order, one request at a time.
+
+import {
+  STATUSES, PLATFORMS, rankOf, weekStart, weekDays, addDays, todayIST, planWeek, placeOn, unplace, importRows, sortItems,
+} from './planner-core.mjs';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const API = '/admin/api/';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const dayName = (ymd, opts = { weekday: 'short', day: 'numeric', month: 'short' }) => new Date(`${ymd}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', ...opts });
+
+async function api(route, body) {
+  let r;
+  try {
+    r = await fetch(API + route, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('No connection. Try again when you are online.');
+  }
+  const data = (r.headers.get('Content-Type') || '').includes('json') ? await r.json().catch(() => ({})) : null;
+  if (!r.ok) {
+    if (r.status === 401 || (!data && r.redirected)) throw new Error('Your login ran out. Reload the page to sign in again.');
+    throw Object.assign(new Error(data?.error || `Server error ${r.status}.`), { status: r.status });
+  }
+  if (!data) throw new Error('Unexpected answer from the server. Reload and sign in again.');
+  return data;
+}
+
+/* ─── State ─── */
+let B = { items: [] };            // the board
+let canWrite = false;             // ANTHROPIC_API_KEY is set
+let notes = [];                   // { slug, title, date } from the site's list.json
+let week = weekStart(addDays(todayIST(), 7)); // you plan the week ahead
+let view = 'week';
+let side = 'short';
+let sheetSort = { key: 'post', dir: 1 };
+let sheetFilter = 'All';
+let loaded = false;
+let queue = Promise.resolve();
+const writing = new Set();        // ids whose script is being written
+
+const byId = (id) => B.items.find((i) => i.id === id);
+const onBoard = () => new Set(B.items.map((i) => i.slug).filter(Boolean));
+const nextOrder = () => B.items.reduce((m, i) => Math.max(m, i.order), 0) + 1;
+
+function say(msg, tone = '') {
+  const p = $('#pl-msg');
+  p.textContent = msg;
+  p.className = `pl-msg ${tone}`;
+}
+
+/** Shows a change at once, then saves it; on failure reloads what the server has. */
+function save(changes) {
+  const local = { upsert: (changes.upsert || []).map((i) => ({ ...i })), remove: changes.remove || [] };
+  const keep = new Map(B.items.map((i) => [i.id, i]));
+  for (const id of local.remove) keep.delete(id);
+  for (const i of local.upsert) keep.set(i.id, { ...keep.get(i.id), ...i });
+  B = { ...B, items: sortItems([...keep.values()]) };
+  render();
+  const run = () => api('planner/items', local).then((r) => { B = r.board; render(); });
+  queue = queue.then(run, run).catch((e) => { say(`Not saved: ${e.message}`, 'bad'); return load(); });
+  return queue;
+}
+
+async function load() {
+  try {
+    const r = await api('planner');
+    B = r.board;
+    canWrite = r.canWrite;
+    loaded = true;
+    render();
+    if (!canWrite) say('Scripts can be typed in for now. To have Claude write them, add the ANTHROPIC_API_KEY secret in Cloudflare.', '');
+  } catch (e) {
+    say(e.message, 'bad');
+  }
+}
+
+async function loadNotes() {
+  try {
+    const r = await fetch('/notes/list.json', { cache: 'no-store' });
+    if (r.ok) notes = ((await r.json()).notes || []).map((n) => ({ slug: n.slug, title: n.title, date: String(n.date).slice(0, 10) }));
+  } catch { /* the notes tab just stays empty */ }
+  renderSide();
+}
+
+/* ─── Drawing ─── */
+const pill = (s) => `<span class="pl-pill s${rankOf(s)}">${esc(s)}</span>`;
+const plats = (i) => (i.platforms.length ? `<span class="pl-plats">${i.platforms.map((p) => esc(p === 'Instagram' ? 'IG' : p === 'YouTube' ? 'YT' : p === 'LinkedIn' ? 'LI' : p)).join(' · ')}</span>` : '');
+function card(i, { inShort = false } = {}) {
+  const busy = writing.has(i.id);
+  return `<div class="pl-card" data-drag data-id="${esc(i.id)}" ${inShort ? `data-before="${esc(i.id)}"` : ''} tabindex="0" role="button" aria-label="${esc(i.title)}, ${esc(i.status)}">
+    <span class="grip" aria-hidden="true">⠿</span>
+    <span class="t">${esc(i.title)}</span>
+    <span class="m">${pill(i.status)} ${busy ? '<span class="pl-sc busy">Writing script…</span>' : i.hasScript ? '<span class="pl-sc ok">Script</span>' : ''} ${plats(i)}</span>
+  </div>`;
+}
+
+function renderSide() {
+  const short = B.items.filter((i) => !i.post && rankOf(i.status) < rankOf('Posted'));
+  $('#pl-short-n').textContent = short.length ? `(${short.length})` : '';
+  $('#pl-short').innerHTML = short.length
+    ? short.map((i) => card(i, { inShort: true })).join('')
+    : `<p class="pl-empty">${loaded ? 'Nothing on the shortlist. Drag notes here from “From notes”, or import a list (More → Import).' : 'Loading…'}</p>`;
+  const q = ($('#pl-search').value || '').trim().toLowerCase();
+  const taken = onBoard();
+  const list = notes.filter((n) => !taken.has(n.slug) && (!q || n.title.toLowerCase().includes(q) || n.slug.includes(q))).slice(0, 80);
+  $('#pl-notes-list').innerHTML = list.length
+    ? list.map((n) => `<div class="pl-card note" data-drag data-slug="${esc(n.slug)}" tabindex="0" role="button" aria-label="Add ${esc(n.title)}">
+        <span class="grip" aria-hidden="true">⠿</span><span class="t">${esc(n.title)}</span><span class="m"><span class="pl-date">${esc(dayName(n.date, { day: 'numeric', month: 'short', year: 'numeric' }))}</span><button type="button" class="pl-add" data-add="${esc(n.slug)}">+ Shortlist</button></span></div>`).join('')
+    : `<p class="pl-empty">${notes.length ? 'No notes match.' : 'Loading your notes…'}</p>`;
+  $$('[data-side]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.side === side)));
+  $('#pl-short').hidden = side !== 'short';
+  $('#pl-notes').hidden = side !== 'notes';
+}
+
+function renderWeek() {
+  const days = weekDays(week);
+  const today = todayIST();
+  const thisWeek = weekStart(today);
+  $('#pl-range').textContent = `${dayName(days[0], { day: 'numeric', month: 'short' })} – ${dayName(days[6], { day: 'numeric', month: 'short' })}${week === thisWeek ? ' · this week' : week === addDays(thisWeek, 7) ? ' · next week' : ''}`;
+  // Shoot days that belong to this week's videos sit just before it, so show them above the grid.
+  const vids = B.items.filter((i) => i.post && weekStart(i.post) === week);
+  const shoots = [...new Set(vids.map((i) => i.shoot).filter(Boolean))].sort();
+  const toScript = vids.filter((i) => !i.hasScript).length;
+  $('#pl-write').textContent = toScript ? `Write ${toScript} script${toScript === 1 ? '' : 's'}` : 'Scripts done';
+  $('#pl-write').disabled = !toScript;
+  $('#pl-weekhead').innerHTML = `<span>${vids.length} of 3 videos${vids.length ? ` · ${vids.filter((i) => i.hasScript).length} scripted` : ''}</span>${shoots.map((d) => `<span class="pl-shoot">Shoot ${esc(dayName(d))}: ${vids.filter((i) => i.shoot === d).length} video${vids.filter((i) => i.shoot === d).length === 1 ? '' : 's'}</span>`).join('')}`;
+  $('#pl-weekview').innerHTML = days.map((d) => {
+    const here = B.items.filter((i) => i.post === d);
+    const shootHere = B.items.filter((i) => i.shoot === d);
+    return `<div class="pl-day${d === today ? ' today' : ''}${d < today ? ' past' : ''}" data-drop="${d}">
+      <div class="pl-dh"><b>${esc(dayName(d, { weekday: 'short' }))}</b> ${esc(dayName(d, { day: 'numeric', month: 'short' }))}</div>
+      ${shootHere.length ? `<div class="pl-shootday">Shoot day · ${shootHere.length}</div>` : ''}
+      ${here.map((i) => card(i)).join('') || '<div class="pl-slot">Drop a video here</div>'}
+    </div>`;
+  }).join('');
+}
+
+const SHEET_COLS = [
+  ['title', 'Video'], ['status', 'Status'], ['post', 'Goes out'], ['shoot', 'Shoot'], ['platforms', 'Where'], ['script', 'Script'],
+];
+function renderSheet() {
+  const rows = B.items.filter((i) => sheetFilter === 'All' || i.status === sheetFilter);
+  const val = (i, k) => (k === 'status' ? rankOf(i.status) : k === 'script' ? (i.hasScript ? 1 : 0) : k === 'platforms' ? i.platforms.length : (i[k] || (k === 'post' || k === 'shoot' ? '9999' : '')));
+  rows.sort((a, b) => {
+    const x = val(a, sheetSort.key); const y = val(b, sheetSort.key);
+    return (x < y ? -1 : x > y ? 1 : a.order - b.order) * sheetSort.dir;
+  });
+  const counts = Object.fromEntries(STATUSES.map((s) => [s, B.items.filter((i) => i.status === s).length]));
+  $('#pl-sheet').innerHTML = `
+    <div class="pl-filters" role="group" aria-label="Show">${['All', ...STATUSES].map((s) => `<button type="button" data-filter="${s}" aria-pressed="${sheetFilter === s}">${esc(s)} <span>${s === 'All' ? B.items.length : counts[s]}</span></button>`).join('')}</div>
+    <div class="pl-tablewrap"><table class="pl-table">
+      <thead><tr>${SHEET_COLS.map(([k, label]) => `<th><button type="button" data-sort="${k}">${esc(label)}${sheetSort.key === k ? (sheetSort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}<th></th></tr></thead>
+      <tbody>${rows.map((i) => `<tr data-row="${esc(i.id)}">
+        <td><input class="cell" data-f="title" value="${esc(i.title)}" aria-label="Title" />${i.line ? `<small>${esc(i.line)}</small>` : ''}</td>
+        <td><select class="cell s${rankOf(i.status)}" data-f="status" aria-label="Status">${STATUSES.map((s) => `<option${s === i.status ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
+        <td><input class="cell" type="date" data-f="post" value="${esc(i.post)}" aria-label="Goes out" /></td>
+        <td><input class="cell" type="date" data-f="shoot" value="${esc(i.shoot)}" aria-label="Shoot day" /></td>
+        <td class="pl-pf">${PLATFORMS.map((p) => `<button type="button" data-pf="${p}" aria-pressed="${i.platforms.includes(p)}" title="${p}">${p === 'Instagram' ? 'IG' : p === 'YouTube' ? 'YT' : p === 'LinkedIn' ? 'LI' : p}</button>`).join('')}</td>
+        <td>${writing.has(i.id) ? '<span class="pl-sc busy">Writing…</span>' : i.hasScript ? '<span class="pl-sc ok">Done</span>' : `<button type="button" class="pl-mini" data-write="${esc(i.id)}">Write</button>`}</td>
+        <td><button type="button" class="pl-mini" data-open="${esc(i.id)}">Open</button></td>
+      </tr>`).join('') || `<tr><td colspan="7" class="pl-empty">No videos${sheetFilter === 'All' ? ' yet' : ` marked ${esc(sheetFilter)}`}.</td></tr>`}</tbody>
+    </table></div>`;
+}
+
+function render() {
+  if (document.body.dataset.s !== 'planner') return;
+  renderSide();
+  renderWeek();
+  if (view === 'sheet') renderSheet();
+  $$('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+  $('#pl-weekwrap').hidden = view !== 'week';
+  $('#pl-sheet').hidden = view !== 'sheet';
+  if (openId) fillDrawerMeta();
+}
+
+/* ─── Scripts ─── */
+async function writeScript(id) {
+  if (!canWrite) { say('To have Claude write scripts, add the ANTHROPIC_API_KEY secret in Cloudflare Pages settings. You can type a script in the meantime.', 'bad'); return false; }
+  if (writing.has(id)) return false;
+  writing.add(id);
+  render();
+  try {
+    await queue; // the video must be saved before the server can write for it
+    const r = await api('planner/write', { id });
+    B = r.board;
+    if (openId === id) $('#pd-script').value = r.script.text;
+    return true;
+  } catch (e) {
+    say(`${byId(id)?.title || 'Script'}: ${e.message}`, 'bad');
+    return false;
+  } finally {
+    writing.delete(id);
+    render();
+  }
+}
+
+async function writeWeek() {
+  const todo = B.items.filter((i) => i.post && weekStart(i.post) === week && !i.hasScript);
+  let done = 0;
+  for (const [k, i] of todo.entries()) {
+    say(`Writing script ${k + 1} of ${todo.length}: ${i.title}`);
+    if (await writeScript(i.id)) done++;
+    else if (!canWrite) return;
+  }
+  if (todo.length) say(done === todo.length ? `Wrote ${done} script${done === 1 ? '' : 's'}. Open a video to read and edit it.` : `Wrote ${done} of ${todo.length} scripts.`, done ? 'good' : 'bad');
+}
+
+async function planThisWeek() {
+  const changes = planWeek(B.items, week);
+  const inWeek = B.items.filter((i) => i.post && weekStart(i.post) === week).length;
+  if (!changes.length) {
+    say(inWeek >= 3 ? 'This week already has its 3 videos.' : 'The shortlist is empty. Add notes to it first.', inWeek >= 3 ? '' : 'bad');
+  } else {
+    await save({ upsert: changes });
+    say(`Planned ${changes.map((i) => `${i.title} (${dayName(i.post, { weekday: 'short' })})`).join(', ')}.`, 'good');
+  }
+  await writeWeek();
+}
+
+/* ─── The video panel ─── */
+let openId = null;
+function openDrawer(id) {
+  const i = byId(id);
+  if (!i) return;
+  openId = id;
+  const d = $('#pl-drawer');
+  d.innerHTML = `<form method="dialog" class="pd" autocomplete="off">
+    <header><span class="k">Video</span><button value="close" class="pl-x" aria-label="Close">×</button></header>
+    <label class="k" for="pd-title">Title</label><input id="pd-title" data-f="title" maxlength="200" />
+    <label class="k" for="pd-line">The video in one line</label><input id="pd-line" data-f="line" maxlength="300" />
+    <p class="hint" id="pd-note"></p>
+    <div class="pd-grid">
+      <div><label class="k" for="pd-status">Status</label><select id="pd-status" data-f="status">${STATUSES.map((s) => `<option>${s}</option>`).join('')}</select></div>
+      <div><label class="k" for="pd-post">Goes out</label><input id="pd-post" type="date" data-f="post" /></div>
+      <div><label class="k" for="pd-shoot">Shoot</label><input id="pd-shoot" type="date" data-f="shoot" /></div>
+    </div>
+    <span class="k lbl">Where</span><div class="row" id="pd-pf">${PLATFORMS.map((p) => `<button type="button" class="chip" data-pf="${p}">${p}</button>`).join('')}</div>
+    <label class="k" for="pd-notes">Your notes for this video</label><textarea id="pd-notes" data-f="notes" rows="3" placeholder="Angle, what to show, anything Claude should know"></textarea>
+    <div class="pd-script">
+      <div class="pd-sh"><span class="k">Script</span><span class="btns"><button type="button" id="pd-write">Write with Claude</button><button type="button" id="pd-copy" class="alt">Copy</button></span></div>
+      <textarea id="pd-script" rows="14" placeholder="Loading…"></textarea>
+      <div class="pd-sh"><span class="hint" id="pd-sstate"></span><button type="button" id="pd-ssave">Save script</button></div>
+    </div>
+    <button type="button" class="danger" id="pd-remove">Remove from planner</button>
+  </form>`;
+  fillDrawerMeta(true);
+  $('#pd-script').value = '';
+  api(`planner/script?id=${encodeURIComponent(id)}`).then((s) => {
+    if (openId !== id) return;
+    $('#pd-script').value = s.text || '';
+    $('#pd-script').placeholder = 'No script yet. Write one here, or press “Write with Claude”.';
+    $('#pd-sstate').textContent = s.updated ? `Saved ${new Date(s.updated).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${s.by && s.by !== 'you' ? ' · written by Claude' : ''}` : '';
+  }).catch((e) => { $('#pd-sstate').textContent = e.message; });
+  d.showModal();
+}
+function fillDrawerMeta(all = false) {
+  const i = byId(openId);
+  if (!i) { $('#pl-drawer').close(); return; }
+  const d = $('#pl-drawer');
+  for (const el of $$('[data-f]', d)) if (all || document.activeElement !== el) el.value = i[el.dataset.f] ?? '';
+  $$('#pd-pf [data-pf]', d).forEach((b) => b.setAttribute('aria-pressed', String(i.platforms.includes(b.dataset.pf))));
+  const n = notes.find((x) => x.slug === i.slug);
+  $('#pd-note', d).innerHTML = i.slug ? `From the note <a href="/notes/${esc(i.slug)}/" target="_blank" rel="noopener">${esc(n?.title || i.slug)} ↗</a>` : 'Not tied to a note: Claude writes from the title and your notes.';
+  const w = $('#pd-write', d);
+  w.disabled = writing.has(i.id);
+  w.textContent = writing.has(i.id) ? 'Writing…' : i.hasScript ? 'Write again' : 'Write with Claude';
+}
+function drawerField(el) {
+  const i = byId(openId);
+  if (!i) return;
+  let next = { ...i, [el.dataset.f]: el.value };
+  if (el.dataset.f === 'post') next = el.value ? placeOn({ ...i }, el.value) : unplace(i);
+  if (el.dataset.f === 'title' && !el.value.trim()) { el.value = i.title; return; }
+  save({ upsert: [next] });
+}
+
+/* ─── Drag and drop (pointer events: mouse anywhere on a card, touch on its grip) ─── */
+let drag = null;
+let justDragged = false;
+function dropTarget(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return null;
+  const before = el.closest('#pl-short [data-before]');
+  const zone = el.closest('[data-drop]');
+  if (!zone) return null;
+  return { zone, before: before && before.dataset.before !== drag?.id ? before : null };
+}
+function onDown(e) {
+  const el = e.target.closest('.planner [data-drag]');
+  if (!el || e.button > 0 || e.target.closest('button, input, select, a, textarea')) return;
+  const touch = e.pointerType !== 'mouse';
+  if (touch && !e.target.closest('.grip')) return; // on a phone the list scrolls; the grip drags
+  drag = { el, id: el.dataset.id || '', slug: el.dataset.slug || '', x: e.clientX, y: e.clientY, started: false };
+  if (touch) { e.preventDefault(); start(e); }
+}
+function start(e) {
+  drag.started = true;
+  const r = drag.el.getBoundingClientRect();
+  const g = drag.el.cloneNode(true);
+  g.classList.add('pl-ghost');
+  g.style.width = `${r.width}px`;
+  drag.dx = e.clientX - r.left; drag.dy = e.clientY - r.top;
+  document.body.append(g);
+  drag.ghost = g;
+  drag.el.classList.add('pl-dragging');
+  document.body.classList.add('pl-is-dragging');
+  move(e);
+}
+function move(e) {
+  if (!drag) return;
+  if (!drag.started) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    start(e);
+  }
+  e.preventDefault();
+  drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+  $$('.pl-over').forEach((z) => z.classList.remove('pl-over'));
+  const t = dropTarget(e.clientX, e.clientY);
+  if (t) (t.before || t.zone).classList.add('pl-over');
+  // Scroll the page when dragging near its top or bottom edge.
+  if (e.clientY < 60) scrollBy(0, -14); else if (e.clientY > innerHeight - 60) scrollBy(0, 14);
+}
+function end(e) {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (!d.started) return;
+  justDragged = true;
+  setTimeout(() => { justDragged = false; }, 50);
+  d.ghost.remove();
+  d.el.classList.remove('pl-dragging');
+  document.body.classList.remove('pl-is-dragging');
+  $$('.pl-over').forEach((z) => z.classList.remove('pl-over'));
+  const t = e.type === 'pointercancel' ? null : dropTarget(e.clientX, e.clientY);
+  if (t) drop(d, t);
+}
+function drop(d, { zone, before }) {
+  const where = zone.dataset.drop;
+  let item = d.id ? byId(d.id) : null;
+  if (!item && d.slug) {
+    const n = notes.find((x) => x.slug === d.slug);
+    if (!n || onBoard().has(d.slug)) return;
+    item = { id: uid(), slug: n.slug, title: n.title, line: '', status: 'Shortlisted', post: '', shoot: '', platforms: [...PLATFORMS], notes: '', order: nextOrder(), hasScript: false };
+  }
+  if (!item) return;
+  if (where === 'short') {
+    let next = item.post ? unplace(item) : { ...item };
+    if (before) {
+      const short = B.items.filter((i) => !i.post && i.id !== item.id);
+      const at = short.findIndex((i) => i.id === before.dataset.before);
+      const prev = short[at - 1];
+      const target = short[at];
+      if (target) next.order = prev ? (prev.order + target.order) / 2 : target.order - 1;
+    } else if (item.post) next.order = nextOrder();
+    save({ upsert: [next] });
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(where)) {
+    if (item.post === where) return;
+    const next = placeOn(item, where);
+    save({ upsert: [next] });
+    const n = B.items.filter((i) => i.post && weekStart(i.post) === weekStart(where)).length;
+    if (n > 3) say(`That week now has ${n} videos (you planned 3 a week).`);
+  }
+}
+
+/* ─── Import ─── */
+async function importText(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch { say('That is not a JSON list. Use the planner list file.', 'bad'); return; }
+  const rows = Array.isArray(data) ? data : data.items || data.rows || data.videos;
+  try {
+    const add = importRows(rows, B, uid, nextOrder()).map((i) => ({ ...i, platforms: i.platforms.length ? i.platforms : [...PLATFORMS] }));
+    if (!add.length) { say('Everything in that list is already on the planner.'); return; }
+    await save({ upsert: add });
+    say(`Added ${add.length} video${add.length === 1 ? '' : 's'} to the planner.`, 'good');
+    $('#pl-import').close();
+  } catch (e) { say(e.message, 'bad'); }
+}
+
+/* ─── Setup ─── */
+let wired = false;
+export function openPlanner() {
+  if (!wired) wire();
+  if (!loaded) { load(); loadNotes(); }
+  render();
+}
+
+function wire() {
+  wired = true;
+  const root = $('.planner');
+  document.addEventListener('pointerdown', onDown);
+  document.addEventListener('pointermove', move, { passive: false });
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+  root.addEventListener('click', (e) => {
+    if (justDragged) return;
+    const b = e.target.closest('button');
+    if (b?.dataset.add) {
+      const n = notes.find((x) => x.slug === b.dataset.add);
+      if (n && !onBoard().has(n.slug)) save({ upsert: [{ id: uid(), slug: n.slug, title: n.title, line: '', status: 'Shortlisted', post: '', shoot: '', platforms: [...PLATFORMS], notes: '', order: nextOrder() }] });
+      return;
+    }
+    if (b?.dataset.side) { side = b.dataset.side; renderSide(); return; }
+    if (b?.dataset.view) { view = b.dataset.view; render(); return; }
+    if (b?.dataset.filter) { sheetFilter = b.dataset.filter; renderSheet(); return; }
+    if (b?.dataset.sort) { sheetSort = { key: b.dataset.sort, dir: sheetSort.key === b.dataset.sort ? -sheetSort.dir : 1 }; renderSheet(); return; }
+    if (b?.dataset.write) { writeScript(b.dataset.write); return; }
+    if (b?.dataset.open) { openDrawer(b.dataset.open); return; }
+    if (b?.dataset.pf && b.closest('tr')) {
+      const i = byId(b.closest('tr').dataset.row);
+      if (i) save({ upsert: [{ ...i, platforms: i.platforms.includes(b.dataset.pf) ? i.platforms.filter((p) => p !== b.dataset.pf) : [...i.platforms, b.dataset.pf] }] });
+      return;
+    }
+    if (b) return;
+    const c = e.target.closest('.pl-card[data-id]');
+    if (c) openDrawer(c.dataset.id);
+  });
+  root.addEventListener('keydown', (e) => {
+    const c = e.target.closest?.('.pl-card[data-id]');
+    if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDrawer(c.dataset.id); }
+  });
+  // Sheet cells save when you leave them (or pick a value).
+  $('#pl-sheet').addEventListener('change', (e) => {
+    const el = e.target.closest('[data-f]');
+    const i = el && byId(el.closest('tr')?.dataset.row);
+    if (!i) return;
+    const f = el.dataset.f;
+    if (f === 'title' && !el.value.trim()) { el.value = i.title; return; }
+    let next = { ...i, [f]: el.value };
+    if (f === 'post') next = el.value ? placeOn(i, el.value) : unplace(i);
+    if (f === 'status' && el.value === 'Posted' && !i.post) next.post = todayIST();
+    save({ upsert: [next] });
+  });
+  $('#pl-search').addEventListener('input', renderSide);
+  $('#pl-prev').addEventListener('click', () => { week = addDays(week, -7); render(); });
+  $('#pl-next').addEventListener('click', () => { week = addDays(week, 7); render(); });
+  $('#pl-today').addEventListener('click', () => { week = weekStart(todayIST()); render(); });
+  $('#pl-plan').addEventListener('click', async (e) => { e.target.disabled = true; try { await planThisWeek(); } finally { e.target.disabled = false; } });
+  $('#pl-write').addEventListener('click', writeWeek);
+  $('#pl-addform').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = $('#pl-new').value.trim();
+    if (!t) return;
+    save({ upsert: [{ id: uid(), slug: '', title: t.slice(0, 200), line: '', status: 'Shortlisted', post: '', shoot: '', platforms: [...PLATFORMS], notes: '', order: nextOrder() }] });
+    $('#pl-new').value = '';
+    side = 'short';
+  });
+
+  // The video panel
+  const d = $('#pl-drawer');
+  d.addEventListener('close', () => { openId = null; });
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); // click outside
+  d.addEventListener('change', (e) => { if (e.target.matches('[data-f]')) drawerField(e.target); });
+  d.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    const i = byId(openId);
+    if (!b || !i) return;
+    if (b.dataset.pf) {
+      save({ upsert: [{ ...i, platforms: i.platforms.includes(b.dataset.pf) ? i.platforms.filter((p) => p !== b.dataset.pf) : [...i.platforms, b.dataset.pf] }] });
+    } else if (b.id === 'pd-write') {
+      if ($('#pd-script').value.trim() && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Replace your script?'; return; }
+      delete b.dataset.sure;
+      if (await writeScript(i.id)) $('#pd-sstate').textContent = 'Written by Claude just now';
+    } else if (b.id === 'pd-ssave') {
+      const id = i.id;
+      b.disabled = true;
+      try {
+        await queue;
+        const r = await api('planner/script', { id, text: $('#pd-script').value });
+        B = r.board;
+        if (openId === id) $('#pd-sstate').textContent = 'Saved';
+        render();
+      } catch (err) { $('#pd-sstate').textContent = err.message; } finally { b.disabled = false; }
+    } else if (b.id === 'pd-copy') {
+      navigator.clipboard?.writeText($('#pd-script').value).then(() => { $('#pd-sstate').textContent = 'Copied'; }, () => {});
+    } else if (b.id === 'pd-remove') {
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to remove it and its script'; return; }
+      d.close();
+      save({ remove: [i.id] });
+    }
+  });
+
+  // Import and the script guide
+  $('#pl-open-import').addEventListener('click', () => { $('#pl-more').open = false; $('#pl-import').showModal(); });
+  $('#pl-import-file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importText(await f.text()); });
+  $('#pl-import-go').addEventListener('click', () => importText($('#pl-import-text').value));
+  $('#pl-open-guide').addEventListener('click', async () => {
+    $('#pl-more').open = false;
+    $('#pl-guide').showModal();
+    $('#pl-guide-text').value = 'Loading…';
+    try {
+      const g = await api('planner/guide');
+      $('#pl-guide-text').value = g.text;
+      $('#pl-guide-state').textContent = g.isDefault ? 'This is the built-in guide.' : 'This is your own guide.';
+    } catch (err) { $('#pl-guide-state').textContent = err.message; }
+  });
+  $('#pl-guide-save').addEventListener('click', async () => {
+    try {
+      const g = await api('planner/guide', { text: $('#pl-guide-text').value });
+      $('#pl-guide-text').value = g.text;
+      $('#pl-guide-state').textContent = g.isDefault ? 'Back to the built-in guide.' : 'Saved. New scripts follow it.';
+    } catch (err) { $('#pl-guide-state').textContent = err.message; }
+  });
+  $('#pl-guide-reset').addEventListener('click', async () => { $('#pl-guide-text').value = ''; $('#pl-guide-save').click(); });
+  $$('.pl-dialog [data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+}
+
