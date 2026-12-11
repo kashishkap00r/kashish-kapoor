@@ -161,7 +161,7 @@ import '../../styles/global.css';
       <div class="pl-main">
         <div class="pl-top">
           <div class="pl-tabs" role="group" aria-label="View">
-            <button type="button" data-view="steps" aria-pressed="true">Steps</button>
+            <button type="button" data-view="simple" aria-pressed="true">← This week</button>
             <button type="button" data-view="week" aria-pressed="false">Calendar</button>
             <button type="button" data-view="sheet" aria-pressed="false">All videos</button>
           </div>
@@ -550,6 +550,40 @@ import '../../styles/global.css';
   .pv-connect { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
   .pv-connect a { color: var(--accent); }
   .pd-loading { margin: 12px 0; }
+
+  /* This week: one big card per posting day */
+  .planner.simple { grid-template-columns: minmax(0, 1fr); max-width: 1100px; margin: 0 auto; }
+  .planner.simple .pl-side, .planner.simple .pl-top { display: none; }
+  .pl-bgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .pl-bcard { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--rule-2); border-radius: 12px; background: var(--bg); }
+  .pl-bcard.empty { border-style: dashed; color: var(--muted); }
+  .pl-bcard.pl-over { border-color: var(--accent); background: var(--panel); }
+  .pl-bcard p { margin: 0; font-size: 15px; line-height: 1.45; }
+  .pl-bh { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .pl-bday { font: 600 13px var(--font-sans); color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+  .pl-bday.today { color: var(--accent); }
+  .pl-bstep { font: 12px var(--font-mono); color: var(--muted); }
+  .pl-btitle { all: unset; cursor: pointer; font: 600 19px/1.25 var(--font-serif, inherit); color: var(--text); }
+  .pl-btitle:hover { text-decoration: underline; }
+  .pl-dots { display: flex; gap: 5px; }
+  .pl-dots i { flex: 1; height: 5px; border-radius: 3px; background: var(--rule-2); }
+  .pl-dots i.done { background: var(--up); }
+  .pl-dots i.next { background: var(--accent); }
+  .pl-big-go { width: 100%; min-height: 46px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: 600 16px var(--font-sans); cursor: pointer; }
+  .pl-big-go:disabled { opacity: .5; cursor: default; }
+  .pl-big-alt { border: 0; background: none; padding: 4px 0; color: var(--text-2); font: 14px var(--font-sans); text-decoration: underline; cursor: pointer; align-self: flex-start; }
+  .pl-fname { display: block; padding: 8px 10px; border-radius: 8px; background: var(--panel); font: 13px var(--font-mono); word-break: break-all; }
+  .pl-bnote { font-size: 13px !important; color: var(--muted); }
+  .pl-bnote.bad { color: var(--down, #c0392b); }
+  .pl-bok { color: var(--up); font-weight: 600; }
+  .pl-bcaps { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; background: var(--panel); }
+  .pl-bcaps p { font-size: 14px; }
+  .pl-bcaps span { display: block; font: 11px var(--font-mono); color: var(--muted); text-transform: uppercase; }
+  .pl-pick { display: flex; flex-direction: column; gap: 6px; }
+  .pl-pick > button:not(.pl-big-alt) { text-align: left; padding: 10px 12px; border: 1px solid var(--rule-2); border-radius: 8px; background: var(--bg); color: var(--text); font: 15px var(--font-sans); cursor: pointer; }
+  .pl-pick > button:not(.pl-big-alt):hover { border-color: var(--accent); }
+  .pl-bfoot { margin: 6px 0 0; text-align: center; }
+  .pl-bfoot .pl-big-alt { align-self: center; }
   @media (max-width: 700px) {
     .pl-row { grid-template-columns: 52px minmax(0, 1fr); }
     .pl-racts { grid-column: 1 / -1; justify-content: flex-start; }

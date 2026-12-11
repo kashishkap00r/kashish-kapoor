@@ -1,7 +1,7 @@
 // The admin's Planner screen: a board of video ideas from your notes.
-// Every video goes through four steps: Script, Shoot, Put in Drive, Schedule. The Steps view
-// shows each of the week's videos with where it stands and the one thing to do next; the
-// Calendar view is for dragging ideas onto days; All videos is the whole list as a sheet.
+// Every video goes through four steps: Script, Shoot, Put in Drive, Schedule. The planner opens
+// on This week: one card per posting day, each with one button for what comes next (scheduling
+// included). Ideas, the Calendar (drag ideas onto days) and All videos (a sheet) are a click away.
 //
 // The board lives in Cloudflare KV through /admin/api/planner* (never in the public repo).
 // Changes are shown at once and saved in order, one request at a time.
@@ -9,7 +9,7 @@
 import {
   STATUSES, PLATFORMS, WEEK_SLOTS, rankOf, atLeast, weekStart, weekDays, addDays, todayIST, planWeek, placeOn, unplace, importRows, sortItems,
 } from './planner-core.mjs';
-import { loadVideoIndex, videoBadge, videoInfo, isScheduled, mountVideo, stepFor, stepState, tracker, stepBox } from './video-app.mjs';
+import { loadVideoIndex, videoBadge, videoInfo, isScheduled, mountVideo, stepFor, stepState, tracker, stepBox, prepareSchedule, confirmSchedule, cancelSchedule, lookInDrive, slotWhen } from './video-app.mjs';
 import { fileStems } from './video-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -41,7 +41,7 @@ let canWrite = false;             // OPENROUTER_API_KEY is set
 let settings = { drafters: [], judge: '' }; // which models write drafts, and who judges
 let notes = [];                   // { slug, title, date } from the site's list.json
 let week = weekStart(addDays(todayIST(), 7)); // you plan the week ahead
-let view = 'steps';  // steps (one row per video, what to do next), week (calendar) or sheet
+let view = 'simple'; // simple (This week: a card per day, one button each), week (calendar) or sheet
 let side = 'short';
 let sheetSort = { key: 'post', dir: 1 };
 let sheetFilter = 'All';
@@ -164,48 +164,138 @@ function renderCalendar() {
   }).join('');
 }
 
-/** The steps view: one row per video this week, with where it stands and the one thing to do next. */
-function renderSteps() {
+/** This week: one big card per posting day, each with the one thing to do next. */
+const quick = new Map(); // id → { stage: 'busy' | 'confirm' | 'stop', text, info }
+const picking = new Set(); // empty days showing the idea list
+function ideasToPick() {
+  return B.items.filter((i) => !i.post && i.status !== 'Posted')
+    .sort((a, b) => rankOf(b.status) - rankOf(a.status) || a.order - b.order);
+}
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+function renderSimple() {
   const vids = inWeek();
   const stems = fileStems(B.items);
   const slotDays = WEEK_SLOTS.map((o) => addDays(week, o));
   const days = [...new Set([...slotDays, ...vids.map((i) => i.post)])].sort();
   const today = todayIST();
-  const dayCell = (d) => `<div class="pl-rday${d === today ? ' today' : ''}"><b>${esc(dayName(d, { weekday: 'short' }))}</b>${esc(dayName(d, { day: 'numeric', month: 'short' }))}</div>`;
-  const row = (i) => {
+  const big = (label, attrs) => `<button type="button" class="pl-big-go" ${attrs}>${esc(label)}</button>`;
+  const small = (label, attrs) => `<button type="button" class="pl-big-alt" ${attrs}>${esc(label)}</button>`;
+  const head = (d, step, i) => `<div class="pl-bh"><span class="pl-bday${d === today ? ' today' : ''}">${esc(dayName(d, { weekday: 'long', day: 'numeric', month: 'short' }))}</span>${step ? `<span class="pl-bstep">${esc(step)}</span>` : ''}</div>
+    ${i ? `<button type="button" class="pl-btitle" data-open="${esc(i.id)}">${esc(i.title)}</button>` : ''}`;
+  const dots = (s) => `<span class="pl-dots" aria-hidden="true">${[1, 2, 3, 4].map((k) => `<i class="${stepState(k, s)}"></i>`).join('')}</span>`;
+
+  const cardFor = (i) => {
     const s = stepFor(i);
     const id = esc(i.id);
-    const open = (k, label, cls = '') => btn(label, `data-open="${id}" data-step="${k}"`, cls);
     const v = videoInfo(i.id);
+    const q = quick.get(i.id);
+    const where = i.platforms.filter((p) => p !== 'Substack');
     const name = `${stems[i.id] || i.id}.mp4`;
-    const [next, acts] = {
-      script: [writing.has(i.id) ? esc(writing.get(i.id)) : 'Write the script, or paste yours in.', open(1, 'Open script', 'go')],
-      shoot: [`Record it${i.shoot ? ` on ${esc(dayName(i.shoot))}` : ''}. Press “I’ve shot it” when it’s done.`, open(1, 'Read script') + btn('I’ve shot it', `data-shot="${id}"`, 'go')],
-      edit: [`Edit it, then put it in the Edited folder in Drive, named <code>${esc(name)}</code>. The site picks it up by itself.`, btn('Copy name', `data-copy="${esc(name)}"`) + open(3, 'Open')],
-      schedule: ['The video is in. Check the captions and schedule it.', open(4, 'Schedule', 'go')],
-      scheduled: [`Scheduled. It goes out ${esc(dayName(i.post))}${v.time ? ` at ${esc(v.time)}` : ''}.`, open(4, 'Open')],
-      posted: ['Posted.', open(4, 'Open')],
-      failed: ['A post failed. Open it to see why and retry.', open(4, 'Open', 'go')],
-    }[s.next];
-    return `<div class="pl-row n-${s.next}" data-drop="${esc(i.post)}">
-      ${dayCell(i.post)}
-      <div class="pl-rmain">
-        <button type="button" class="pl-rtitle" data-open="${id}">${esc(i.title)}</button>
-        ${tracker(s)}
-        <p class="pl-rnext">${next}</p>
-      </div>
-      <div class="pl-racts">${acts}</div>
-    </div>`;
+    let step = '';
+    let body = '';
+    if (s.next === 'script') {
+      step = 'Step 1 of 4';
+      body = writing.has(i.id)
+        ? `<p>${esc(writing.get(i.id))}</p>`
+        : `<p>It needs a script.</p>${canWrite ? big('Write the script', `data-write="${id}"`) + small('Paste my own', `data-open="${id}" data-step="1"`) : big('Add the script', `data-open="${id}" data-step="1"`)}`;
+    } else if (s.next === 'shoot') {
+      step = 'Step 2 of 4';
+      body = `<p>Record it${i.shoot ? ` on ${esc(dayName(i.shoot, { weekday: 'long', day: 'numeric', month: 'short' }))}` : ''}.</p>${big('I’ve shot it', `data-shot="${id}"`)}${small('Read the script', `data-open="${id}" data-step="1"`)}`;
+    } else if (s.next === 'edit') {
+      step = 'Step 3 of 4';
+      body = `<p>Edit it, then save it in your Drive’s <b>Edited</b> folder with this name:</p>
+        <code class="pl-fname">${esc(name)}</code>
+        ${big('Copy the name', `data-copy="${esc(name)}"`)}
+        ${q?.stage === 'busy' ? '<p class="pl-bnote">Looking in Drive…</p>' : small('I’ve saved it, check now', `data-look="${id}"`)}
+        ${q?.stage === 'stop' ? `<p class="pl-bnote bad">${esc(q.text)}</p>` : '<p class="pl-bnote">The site also checks by itself every few minutes.</p>'}`;
+    } else if (s.next === 'schedule') {
+      step = 'Step 4 of 4';
+      const slot = esc(slotWhen(i.post, v.time || '18:00'));
+      if (q?.stage === 'busy') body = `<p>${esc(q.text || 'Getting it ready…')}</p>`;
+      else if (q?.stage === 'confirm') {
+        const c = q.info.caps;
+        body = `<p>It goes out <b>${esc(q.info.when)}</b> on ${esc(andList(q.info.where))}.</p>
+          <div class="pl-bcaps">${c.youtubeTitle ? `<p><span>YouTube title</span>${esc(c.youtubeTitle)}</p>` : ''}${c.x || c.instagram ? `<p><span>Caption</span>${esc(c.x || c.instagram)}</p>` : ''}</div>
+          ${big('Yes, schedule it', `data-qgo="${id}"`)}
+          ${small('Change the time or captions', `data-open="${id}" data-step="4"`)}${small('Not now', `data-qno="${id}"`)}`;
+      } else {
+        body = `<p>The video is in. It can go out <b>${slot}</b> on ${esc(andList(where))}.</p>
+          ${q?.stage === 'stop' ? `<p class="pl-bnote bad">${esc(q.text)}</p>${big('Fix it', `data-open="${id}" data-step="4"`)}` : big('Schedule it', `data-qs="${id}"`)}
+          ${small('Change the time or captions', `data-open="${id}" data-step="4"`)}`;
+      }
+    } else if (s.next === 'scheduled') {
+      step = 'Scheduled';
+      body = `<p class="pl-bok">✓ Goes out ${esc(slotWhen(i.post, v.time || '18:00'))}.</p>
+        ${q?.stage === 'confirm' ? small('Yes, take it back', `data-qun="${id}" data-sure="1"`) + small('Keep it', `data-qno="${id}"`) : small('Unschedule', `data-qun="${id}"`)}
+        ${q?.stage === 'stop' ? `<p class="pl-bnote bad">${esc(q.text)}</p>` : ''}`;
+    } else if (s.next === 'posted') {
+      step = 'Done';
+      body = `<p class="pl-bok">✓ Posted.</p>${small('See the posts', `data-open="${id}" data-step="4"`)}`;
+    } else if (s.next === 'failed') {
+      step = 'Needs a look';
+      body = `<p class="pl-bnote bad">One of the posts failed.</p>${big('See why', `data-open="${id}" data-step="4"`)}`;
+    }
+    return `<article class="pl-bcard n-${s.next}" data-drop="${esc(i.post)}">${head(i.post, step, i)}${dots(s)}${body}</article>`;
   };
+
+  const emptyCard = (d) => {
+    const ideas = ideasToPick();
+    const open = picking.has(d);
+    return `<article class="pl-bcard empty" data-drop="${d}">${head(d, '')}
+      <p>No video for this day yet.</p>
+      ${open
+        ? `<div class="pl-pick">${ideas.slice(0, 6).map((i) => `<button type="button" data-place="${esc(i.id)}" data-day="${d}">${esc(i.title)}</button>`).join('') || '<p class="pl-bnote">No ideas left on your list.</p>'}
+           ${small('See all ideas', 'data-plan="1"')}${small('Cancel', `data-pick="${d}"`)}</div>`
+        : big('Choose a video', `data-pick="${d}"`)}
+    </article>`;
+  };
+
   const toShoot = vids.filter((i) => stepFor(i).next === 'shoot');
-  const shootDay = [...new Set(toShoot.map((i) => i.shoot).filter(Boolean))].sort()[0];
   $('#pl-steps').innerHTML = `
-    ${toShoot.length > 1 ? `<div class="pl-bulk"><span><b>Shoot day${shootDay ? `, ${esc(dayName(shootDay))}` : ''}:</b> ${toShoot.length} videos to record.</span>${btn(`I’ve shot all ${toShoot.length}`, 'data-shotall="1"', 'go')}</div>` : ''}
-    ${days.map((d) => {
+    ${toShoot.length > 1 ? `<div class="pl-bulk"><span>Shooting all ${toShoot.length} together?</span>${big(`I’ve shot all ${toShoot.length}`, 'data-shotall="1"')}</div>` : ''}
+    <div class="pl-bgrid">${days.map((d) => {
       const here = vids.filter((i) => i.post === d);
-      return here.length ? here.map(row).join('')
-        : `<div class="pl-row empty" data-drop="${d}">${dayCell(d)}<div class="pl-rmain"><span class="pl-rnext">No video yet. Drag an idea here from the list, or press “Fill the week”.</span></div></div>`;
-    }).join('')}`;
+      return here.length ? here.map(cardFor).join('') : emptyCard(d);
+    }).join('')}</div>
+    <p class="pl-bfoot"><button type="button" class="pl-big-alt" data-plan="1">Ideas, calendar and all videos →</button></p>`;
+}
+
+async function quickSchedule(id) {
+  const i = byId(id);
+  if (!i) return;
+  quick.set(id, { stage: 'busy', text: 'Getting it ready: writing the captions if needed…' });
+  render();
+  try {
+    const info = await prepareSchedule(api, i);
+    quick.set(id, info.why ? { stage: 'stop', text: info.why } : { stage: 'confirm', info });
+  } catch (e) { quick.set(id, { stage: 'stop', text: e.message }); }
+  render();
+}
+async function quickGo(id) {
+  const i = byId(id);
+  quick.set(id, { stage: 'busy', text: 'Scheduling…' });
+  render();
+  try {
+    await confirmSchedule(api, id);
+    quick.delete(id);
+    say(`“${i?.title}” is scheduled.`, 'good');
+    load();
+  } catch (e) { quick.set(id, { stage: 'stop', text: e.message }); render(); }
+}
+async function quickUnschedule(id, sure) {
+  if (!sure) { quick.set(id, { stage: 'confirm' }); render(); return; }
+  try { await cancelSchedule(api, id); quick.delete(id); say('Unscheduled. Nothing went out.', 'good'); load(); } catch (e) { quick.set(id, { stage: 'stop', text: e.message }); render(); }
+}
+async function quickLook(id) {
+  quick.set(id, { stage: 'busy' });
+  render();
+  try {
+    const found = await lookInDrive(api, id);
+    if (found) { quick.delete(id); say('Found it in Drive. Next: schedule it.', 'good'); load(); return; }
+    quick.set(id, { stage: 'stop', text: 'It isn’t in the Edited folder yet. Check the name matches exactly.' });
+  } catch (e) { quick.set(id, { stage: 'stop', text: e.message }); }
+  render();
 }
 
 const SHEET_COLS = [
@@ -239,12 +329,14 @@ function render() {
   if (document.body.dataset.s !== 'planner') return;
   renderSide();
   renderWeekNav();
-  if (view === 'steps') renderSteps();
+  if (view === 'simple') renderSimple();
   if (view === 'week') renderCalendar();
   if (view === 'sheet') renderSheet();
   $$('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
   $('#pl-weekwrap').hidden = view === 'sheet';
-  $('#pl-steps').hidden = view !== 'steps';
+  $('#pl-steps').hidden = view !== 'simple';
+  $('.planner').classList.toggle('simple', view === 'simple');
+  $('#pl-weekhead').hidden = view === 'simple';
   $('#pl-weekview').hidden = view !== 'week';
   $('#pl-sheet').hidden = view !== 'sheet';
   if (openId) fillDrawerMeta();
@@ -584,13 +676,26 @@ function wire() {
     }
     if (b?.dataset.side) { side = b.dataset.side; renderSide(); return; }
     if (b?.dataset.view) { view = b.dataset.view; render(); return; }
+    if (b?.dataset.plan) { view = 'week'; render(); window.scrollTo?.(0, 0); return; }
+    if (b?.dataset.pick) { const d = b.dataset.pick; if (picking.has(d)) picking.delete(d); else picking.add(d); render(); return; }
+    if (b?.dataset.place) {
+      const i = byId(b.dataset.place);
+      picking.delete(b.dataset.day);
+      if (i) { save({ upsert: [placeOn({ ...i, platforms: i.platforms.length ? i.platforms : [...PLATFORMS] }, b.dataset.day)] }); say(`“${i.title}” is on ${dayName(b.dataset.day, { weekday: 'long' })}.`, 'good'); }
+      return;
+    }
+    if (b?.dataset.qs) { quickSchedule(b.dataset.qs); return; }
+    if (b?.dataset.qgo) { quickGo(b.dataset.qgo); return; }
+    if (b?.dataset.qno) { quick.delete(b.dataset.qno); render(); return; }
+    if (b?.dataset.qun) { quickUnschedule(b.dataset.qun, !!b.dataset.sure); return; }
+    if (b?.dataset.look) { quickLook(b.dataset.look); return; }
     if (b?.dataset.filter) { sheetFilter = b.dataset.filter; renderSheet(); return; }
     if (b?.dataset.sort) { sheetSort = { key: b.dataset.sort, dir: sheetSort.key === b.dataset.sort ? -sheetSort.dir : 1 }; renderSheet(); return; }
     if (b?.dataset.write) { writeScript(b.dataset.write); return; }
     if (b?.dataset.open) { openDrawer(b.dataset.open, Number(b.dataset.step) || 0); return; }
     if (b?.dataset.shot) { const i = byId(b.dataset.shot); if (i) { markShot([i]); say(`“${i.title}” is shot. Next: edit it and put it in Drive.`, 'good'); } return; }
     if (b?.dataset.shotall) { const all = inWeek().filter((i) => stepFor(i).next === 'shoot'); markShot(all); say(`Marked ${all.length} videos as shot. Next: edit them and put them in Drive.`, 'good'); return; }
-    if (b?.dataset.copy) { navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy name'; }, 1500); }, () => {}); return; }
+    if (b?.dataset.copy) { navigator.clipboard?.writeText(b.dataset.copy).then(() => { const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => { b.textContent = was; }, 1500); }, () => {}); return; }
     if (b?.dataset.pf && b.closest('tr')) {
       const i = byId(b.closest('tr').dataset.row);
       if (i) save({ upsert: [{ ...i, platforms: i.platforms.includes(b.dataset.pf) ? i.platforms.filter((p) => p !== b.dataset.pf) : [...i.platforms, b.dataset.pf] }] });

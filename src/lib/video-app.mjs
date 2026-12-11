@@ -253,3 +253,38 @@ export function mountVideo(el, id, ctx) {
   draw();
   return { redraw: draw };
 }
+
+/* ─── Quick schedule (the This week cards) ─── */
+const keep = (r) => { const v = r.video; index[r.id] = { file: !!v.file, at: v.at, time: v.time, posts: Object.fromEntries(Object.entries(v.posts).map(([p, s]) => [p, s.state])) }; return r; };
+/**
+ * Gets one video ready to schedule from its card: drafts the captions if none are written yet,
+ * then says what pressing Yes would do. Returns { at, where, caps, why } (why: what stops it).
+ */
+export async function prepareSchedule(api, item) {
+  let r = await api(`video?id=${encodeURIComponent(item.id)}`);
+  const where = VIDEO_PLATFORMS.filter((p) => item.platforms.includes(p));
+  const caps = () => r.video.captions;
+  const empty = (k) => !String(caps()[k] || '').trim();
+  if (r.video.file && where.length && FIELDS.some(([k, , p]) => where.includes(p) && empty(k))) {
+    r = await api('video/captions', { id: item.id });
+  }
+  keep({ ...r, id: item.id });
+  const conn = r.connections || {};
+  const off = where.filter((p) => !conn[p]?.connected);
+  const at = item.post && isTime(r.video.time) ? slotAt(item.post, r.video.time) : 0;
+  const problems = captionProblems(caps(), where);
+  let why = '';
+  if (!r.video.file) why = 'The edited video isn’t in Drive yet.';
+  else if (!where.length) why = 'Pick at least one place for it to go.';
+  else if (off.length) why = `${off.join(' and ')} ${off.length === 1 ? 'isn’t' : 'aren’t'} connected.`;
+  else if (problems.length) why = problems[0];
+  else if (!r.ready?.secret) why = 'The posting job is not set up yet (VIDEO_SECRET).';
+  else if (at < Date.now() + 15 * 60e3) why = 'That day has passed. Pick a later day or time.';
+  return { at, when: at ? when(at) : '', where, caps: caps(), why };
+}
+/** Pressing Yes on a card: the video goes out at its slot. */
+export async function confirmSchedule(api, id) { keep({ ...(await api('video/schedule', { id })), id }); }
+export async function cancelSchedule(api, id) { keep({ ...(await api('video/unschedule', { id })), id }); }
+/** Asks the site to look in the Edited folder now. True when this video's file is there. */
+export async function lookInDrive(api, id) { const r = keep({ ...(await api('video/pickup', { id })), id }); return !!r.video.file; }
+export const slotWhen = (ymd, time) => when(slotAt(ymd, time));
