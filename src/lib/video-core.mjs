@@ -237,7 +237,7 @@ export function newestByStem(files) {
 /* ─── Where a video stands (the planner's step tracker) ─── */
 
 /** The four steps every video goes through, in order. */
-export const STEPS = ['Script', 'Shoot', 'Edit', 'Schedule'];
+export const STEPS = ['Script', 'Shoot', 'Drive', 'Schedule'];
 const SHOT_OR_LATER = new Set(['Shot', 'Edited', 'Scheduled', 'Posted']);
 
 /**
