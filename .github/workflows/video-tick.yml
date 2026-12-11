@@ -1,6 +1,6 @@
 name: Video posting job
 
-# Every 5 minutes, asks the site to send out any scheduled video post that is due.
+# Every 5 minutes, asks the site to send out any scheduled video post that is due. .
 # The site does the work (src/lib/video-api.mjs); this only knocks on the door.
 # Needs the repository secret VIDEO_SECRET (the same value as in Cloudflare Pages).
 # GitHub can run a scheduled job a few minutes late; YouTube posts at its exact time on its own.
