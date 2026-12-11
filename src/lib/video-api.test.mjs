@@ -129,8 +129,10 @@ async function fakeFetch(url, init = {}) {
   }
   if (line === 'GET graph.facebook.com/v23.0/debug_token') {
     return res({ data: { is_valid: true, expires_at: 0, scopes: platform.igScopes || ['instagram_basic', 'instagram_content_publish'],
-      granular_scopes: [{ scope: 'instagram_content_publish', target_ids: platform.igTargets || ['1789'] }] } });
+      granular_scopes: platform.igGranular || [{ scope: 'instagram_content_publish', target_ids: platform.igTargets || ['1789'] }] } });
   }
+  if (line === 'GET graph.facebook.com/v23.0/55') return res({ id: '55', instagram_business_account: { id: '1789' } });
+  if (line === 'GET graph.facebook.com/v23.0/me/accounts') return res({ data: platform.igPages || [] });
   if (line === 'GET graph.facebook.com/v23.0/1789') return res({ id: '1789', username: 'kk' });
   return res({ error: `unexpected ${line}` }, 500);
 }
@@ -551,6 +553,29 @@ test('Instagram connect refuses a login with no publish permission, or with no o
   platform.igRefuse = true;
   assert.match((await api('GET', `instagram/callback?code=a&state=${await start()}`)).body, /Meta refused the sign-in: Invalid code/);
   assert.equal(env.ADMIN_KV.m.get('instagram:login'), undefined);
+});
+
+test('Instagram connect finds the account on another permission, a linked Page, or the Pages list', async () => {
+  env.ADMIN_KV.m.delete('instagram:login');
+  const start = async () => new URL((await api('GET', 'instagram/connect')).headers.get('Location')).searchParams.get('state');
+  const idAfter = async () => {
+    const r = await api('GET', `instagram/callback?code=a&state=${await start()}`);
+    assert.equal(r.status, 200, r.body);
+    const id = JSON.parse(env.ADMIN_KV.m.get('instagram:login')).id;
+    env.ADMIN_KV.m.delete('instagram:login');
+    return id;
+  };
+  platform.igGranular = [{ scope: 'instagram_content_publish' }, { scope: 'instagram_basic', target_ids: ['1789'] }];
+  assert.equal(await idAfter(), '1789');
+  platform.igGranular = [{ scope: 'instagram_content_publish' }, { scope: 'pages_show_list', target_ids: ['55'] }];
+  assert.equal(await idAfter(), '1789');
+  platform.igGranular = [{ scope: 'instagram_content_publish' }];
+  platform.igPages = [{ id: '55', instagram_business_account: { id: '1789' } }, { id: '56' }];
+  assert.equal(await idAfter(), '1789');
+  platform.igPages = [];
+  const r = await api('GET', `instagram/callback?code=a&state=${await start()}`);
+  assert.match(r.body, /these permissions: instagram_basic, instagram_content_publish\. Add pages_show_list/);
+  platform.igGranular = undefined;
 });
 
 test('Instagram is not set up without the configuration id', async () => {

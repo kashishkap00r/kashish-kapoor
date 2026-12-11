@@ -61,15 +61,41 @@ async function pickAccount(env, token) {
   if (scopes.length && !scopes.includes(PUBLISH)) {
     throw new HttpError(400, 'The login has no permission to publish. In the Meta app, add instagram_content_publish to the Unified login configuration, then connect again.');
   }
-  const granted = (data.granular_scopes || []).find((g) => g.scope === PUBLISH)?.target_ids || [];
+  const expiresAt = Number(data.expires_at) || 0;
+  const granular = data.granular_scopes || [];
+  const targets = (pred) => [...new Set(granular.filter((g) => pred(g.scope)).flatMap((g) => (g.target_ids || []).map(String)))];
+  // Meta names the picked account on the publish permission; some logins only name it on
+  // another Instagram permission, or only name the Facebook Page the account is linked to.
+  let found = targets((s) => s === PUBLISH);
+  if (!found.length) found = targets((s) => s.startsWith('instagram_'));
+  if (!found.length) found = await accountsFromPages(env, token, targets((s) => s.startsWith('pages_')));
   const wanted = String(env.INSTAGRAM_ACCOUNT_ID || '').trim();
   if (wanted) {
-    if (granted.length && !granted.includes(wanted)) throw new HttpError(400, 'The Instagram account in INSTAGRAM_ACCOUNT_ID was not picked when you connected. Connect again and pick it.');
-    return { id: wanted, expiresAt: Number(data.expires_at) || 0 };
+    if (found.length && !found.includes(wanted)) throw new HttpError(400, 'The Instagram account in INSTAGRAM_ACCOUNT_ID was not picked when you connected. Connect again and pick it.');
+    return { id: wanted, expiresAt };
   }
-  if (granted.length > 1) throw new HttpError(400, 'More than one Instagram account was picked. Connect again and pick only the one to post to.');
-  if (!granted.length) throw new HttpError(400, 'Meta did not say which Instagram account was picked. Connect again and pick your Instagram account.');
-  return { id: String(granted[0]), expiresAt: Number(data.expires_at) || 0 };
+  if (found.length > 1) throw new HttpError(400, 'More than one Instagram account was picked. Connect again and pick only the one to post to.');
+  if (!found.length) {
+    const got = scopes.length ? scopes.join(', ') : 'none listed';
+    throw new HttpError(400, `Meta did not say which Instagram account was picked. The login came back with these permissions: ${got}. Add pages_show_list to the Unified login configuration in the Meta app, then connect again.`);
+  }
+  return { id: found[0], expiresAt };
+}
+
+/** The Instagram accounts linked to the Facebook Pages this login can see. */
+async function accountsFromPages(env, token, pageIds) {
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const ids = new Set();
+  const add = (p) => { const id = p?.instagram_business_account?.id; if (id) ids.add(String(id)); };
+  for (const page of pageIds.slice(0, 10)) {
+    const r = await graphJson(await fetch(`${GRAPH}/${version(env)}/${encodeURIComponent(page)}?fields=instagram_business_account`, auth));
+    if (r.ok) add(r.j);
+  }
+  if (!ids.size) {
+    const r = await graphJson(await fetch(`${GRAPH}/${version(env)}/me/accounts?fields=instagram_business_account&limit=50`, auth));
+    if (r.ok) for (const p of r.j?.data || []) add(p);
+  }
+  return [...ids];
 }
 
 export async function finishConnect(env, params) {
