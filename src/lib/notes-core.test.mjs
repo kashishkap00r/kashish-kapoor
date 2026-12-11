@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   adminRedirect, deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
-  xText, xLength, xThread, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pictureOptions, pickPictures, xStatus, withoutLinks, youtubeId, cleanFrontmatter, jsonForScript,
+  xText, xLength, xThread, threadsChain, threadsLength, THREADS_LIMIT, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pictureOptions, pickPictures, xStatus, withoutLinks, youtubeId, cleanFrontmatter, jsonForScript,
   proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
 } from './notes-core.mjs';
 
@@ -61,7 +61,7 @@ test('validateNote accepts a full note and names every problem', () => {
     link: { url: 'https://www.livemint.com/x', title: 'T', site: 'Mint', image: '/notes/media/quick-commerce/card.webp', w: 640, h: 336 },
     quote: { text: 'Words.', by: 'Someone' },
     images: [{ src: '/notes/media/quick-commerce/1.webp', w: 1600, h: 900, alt: 'A chart' }],
-    syndication: { linkedin: 'https://www.linkedin.com/posts/abc', x: 'https://x.com/k/status/1' },
+    syndication: { linkedin: 'https://www.linkedin.com/posts/abc', x: 'https://x.com/k/status/1', threads: 'https://www.threads.com/@k/post/A' },
   }), slug), []);
 
   const cases = [
@@ -77,6 +77,7 @@ test('validateNote accepts a full note and names every problem', () => {
     [{ quote: { text: ' ' } }, /Quote is empty/],
     [{ syndication: { linkedin: 'https://evil.com/p' } }, /linkedin\.com address/],
     [{ syndication: { x: 'https://twitter.com.evil.io/p' } }, /x\.com address/],
+    [{ syndication: { threads: 'https://threads.evil.io/p' } }, /Threads link must be a threads\.com address/],
     [{ origin: { url: 'ftp://x' } }, /Original post link/],
   ];
   for (const [over, re] of cases) {
@@ -267,4 +268,15 @@ test('adminRedirect: kashishkapoor.com/admin… goes to the Pages address, keepi
   assert.equal(adminRedirect('https://www.kashishkapoor.com/admin/api/linkedin/callback?code=1&state=2'), 'https://kashish-kapoor.pages.dev/admin/api/linkedin/callback?code=1&state=2');
   assert.equal(adminRedirect('https://kashish-kapoor.pages.dev/admin/'), null);
   assert.equal(adminRedirect('http://127.0.0.1:4322/admin/'), null);
+});
+
+test('threadsChain splits at 500 characters, counting links in full', () => {
+  const link = `https://example.com/${'a'.repeat(100)}`;
+  const text = ['First paragraph. '.repeat(40), `Read ${link}`, 'Short.'].join('\n\n');
+  const posts = threadsChain(text);
+  assert.ok(posts.length >= 2);
+  assert.ok(posts.every((p) => threadsLength(p) <= THREADS_LIMIT));
+  assert.ok(posts.some((p) => p.includes(link)), 'links stay whole');
+  assert.deepEqual(threadsChain('Short note.'), ['Short note.']);
+  assert.equal(threadsLength('é😀'), 2);
 });

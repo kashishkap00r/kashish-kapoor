@@ -6,7 +6,7 @@
 import { openPlanner } from './planner-app.mjs';
 import {
   slugify, slugError, isoIST, ymdIST, mediaUrl, noteUrl, firstSentence, clipWords,
-  xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, pictureOptions, pickPictures, xStatus, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
+  xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, threadsChain, threadsLength, THREADS_LIMIT, linkedinText, pictureOptions, pickPictures, xStatus, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
 } from './notes-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -410,6 +410,7 @@ function setLive(state, text, href) {
   siteLive = state === 'live';
   renderLinkedIn();
   renderX();
+  renderThreads();
   const el = $('#live');
   el.dataset.state = state;
   $('span', el).innerHTML = href ? `${esc(text)} · <a href="${esc(href)}" target="_blank" rel="noopener">see log</a>` : esc(text);
@@ -425,8 +426,10 @@ function showDone() {
   loadLinkedIn();
   setupPictures(P);
   setupX(P);
+  setupThreads(P);
   $('#s-li').value = P.fm.syndication?.linkedin || '';
   $('#s-x').value = P.fm.syndication?.x || '';
+  $('#s-th').value = P.fm.syndication?.threads || '';
   location.hash = 'done';
   show('done');
   clearTimeout(pollTimer);
@@ -647,13 +650,83 @@ async function postX() {
     renderX();
   }
 }
+/* ─── Threads: one post or a chain of replies, posted from here (server holds the login) ─── */
+let ths = null; // Threads login status
+let thBusy = false;
+function setupThreads(P) {
+  // Long notes start as a chain of posts split at "---" lines; Threads allows 500 characters a post.
+  $('#th-text').value = threadsChain(xFullText({ title: P.fm.title, body: P.body, quote: P.fm.quote })).join(THREAD_BREAK);
+  countThreads();
+  loadThreads();
+}
+const thParts = () => splitThread($('#th-text').value);
+async function loadThreads() {
+  try { ths = await api('threads/status'); } catch { ths = null; }
+  renderThreads();
+}
+function countThreads() {
+  const parts = thParts();
+  const longest = Math.max(0, ...parts.map(threadsLength));
+  const el = $('#th-count');
+  el.textContent = parts.length > 1 ? `· ${parts.length} posts · longest ${longest} / ${THREADS_LIMIT}` : `· ${longest} / ${THREADS_LIMIT}`;
+  el.classList.toggle('over', longest > THREADS_LIMIT);
+  renderThreads();
+}
+function renderThreads() {
+  const btn = $('#post-th');
+  const st = $('#th-state');
+  if (!btn || !lastPublished) return;
+  const posted = lastPublished.fm.syndication?.threads;
+  const parts = thParts();
+  const connect = (word) => `<a href="${API}threads/connect" target="_blank" rel="noopener">${word} Threads ↗</a>`;
+  let msg = '';
+  let ready = false;
+  if (posted) msg = `On Threads ✓ <a href="${esc(posted)}" target="_blank" rel="noopener">See the post ↗</a>`;
+  else if (thBusy) msg = 'Posting to Threads…';
+  else if (!ths) msg = 'Checking Threads…';
+  else if (!ths.setup) msg = 'Direct posting is not set up yet. Use Copy &amp; open.';
+  else if (!ths.connected) msg = `${connect(ths.username ? 'Reconnect' : 'Connect')}, then come back here to post.`;
+  else if (parts.some((p) => threadsLength(p) > THREADS_LIMIT)) msg = `A post is over ${THREADS_LIMIT}. Split it with a line holding only ---.`;
+  else {
+    const days = Math.max(0, Math.round((ths.expiresAt - Date.now()) / 86400000));
+    msg = `Posts as @${esc(ths.username || 'you')}${parts.length > 1 ? `: ${parts.length} posts, each a reply to the one before` : ''}${!siteLive ? ', once the note is live' : ''}. Text only for now.${days <= 7 ? ` Login runs out in ${days} day${days === 1 ? '' : 's'} · ${connect('Reconnect')}` : ''}`;
+    ready = siteLive && parts.length > 0;
+  }
+  st.innerHTML = msg;
+  btn.disabled = !ready || thBusy;
+  btn.textContent = posted ? 'Posted' : 'Post';
+}
+async function postThreads() {
+  const P = lastPublished;
+  const parts = thParts();
+  if (!P || thBusy || !parts.length) return;
+  if (!confirm(parts.length > 1 ? `Post these ${parts.length} posts to Threads now? Everyone can see them.` : 'Post this to Threads now? Everyone can see it.')) return;
+  thBusy = true;
+  renderThreads();
+  try {
+    const res = await api('threads/post', { slug: P.slug, parts });
+    lastPublished = { ...P, fm: { ...P.fm, syndication: { ...(P.fm.syndication || {}), threads: res.url } }, sha: res.sha ?? P.sha };
+    $('#s-th').value = res.url;
+    showError(`Posted on Threads${res.posts > 1 ? ` (${res.posts} posts)` : ''}. The note shows the link after the next build.`, true);
+  } catch (e) {
+    if (e.data?.url) {
+      lastPublished = { ...P, fm: { ...P.fm, syndication: { ...(P.fm.syndication || {}), threads: e.data.url } } };
+      $('#s-th').value = e.data.url;
+    }
+    if (e.data?.threads === 'reconnect') ths = { ...(ths || {}), connected: false };
+    showError(e.message);
+  } finally {
+    thBusy = false;
+    renderThreads();
+  }
+}
 function copyOpen(text, href) {
   navigator.clipboard?.writeText(text).catch(() => {});
   window.open(href, '_blank', 'noopener');
 }
 async function saveSyndication() {
   const P = lastPublished;
-  const syndication = { linkedin: $('#s-li').value.trim() || undefined, x: $('#s-x').value.trim() || undefined };
+  const syndication = { linkedin: $('#s-li').value.trim() || undefined, x: $('#s-x').value.trim() || undefined, threads: $('#s-th').value.trim() || undefined };
   const btn = $('#s-save');
   btn.disabled = true;
   try {
@@ -846,6 +919,9 @@ export function start() {
   document.addEventListener('visibilitychange', recheckLi);
   $('#copy-x').addEventListener('click', () => { const first = xParts()[0] || ''; copyOpen(first, `https://x.com/intent/post?text=${encodeURIComponent(first)}`); });
   $('#post-x').addEventListener('click', postX);
+  $('#th-text').addEventListener('input', countThreads);
+  $('#copy-th').addEventListener('click', () => { const first = thParts()[0] || ''; copyOpen(first, `https://www.threads.com/intent/post?text=${encodeURIComponent(first)}`); });
+  $('#post-th').addEventListener('click', postThreads);
   document.querySelectorAll('[data-xm]').forEach((b) => b.addEventListener('click', () => setXMode(b.dataset.xm)));
   $('#s-save').addEventListener('click', saveSyndication);
   $('#search').addEventListener('input', () => { shown = LIST_PAGE; drawList(); });

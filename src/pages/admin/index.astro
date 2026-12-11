@@ -123,10 +123,16 @@ import '../../styles/global.css';
         <textarea id="x-text" rows="8" aria-label="X post"></textarea>
         <p class="li-state" id="x-state" aria-live="polite"></p>
       </div>
+      <div class="copy">
+        <header><span class="k">Threads <span class="n" id="th-count"></span></span><span class="btns"><button type="button" class="alt" id="copy-th">Copy &amp; open</button><button type="button" id="post-th" disabled>Post</button></span></header>
+        <textarea id="th-text" rows="8" aria-label="Threads post"></textarea>
+        <p class="li-state" id="th-state" aria-live="polite"></p>
+      </div>
       <div class="synd">
         <span class="k lbl">Posted it? Paste the links</span>
         <input id="s-li" type="url" inputmode="url" placeholder="LinkedIn post link" aria-label="LinkedIn post link" />
         <input id="s-x" type="url" inputmode="url" placeholder="X post link" aria-label="X post link" />
+        <input id="s-th" type="url" inputmode="url" placeholder="Threads post link" aria-label="Threads post link" />
         <button type="button" id="s-save">Save links</button>
         <p class="hint">The note then shows "Also posted on".</p>
       </div>

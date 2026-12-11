@@ -117,7 +117,10 @@ export function deriveKind(fm) {
 /* ─── Validation ─── */
 
 const isHttp = (u) => { try { return ['http:', 'https:'].includes(new URL(u).protocol); } catch { return false; } };
-const SYND_HOSTS = { linkedin: /(^|\.)linkedin\.com$/, x: /(^|\.)(x|twitter)\.com$/ };
+const SYND_HOSTS = { linkedin: /(^|\.)linkedin\.com$/, x: /(^|\.)(x|twitter)\.com$/, threads: /(^|\.)threads\.(com|net)$/ };
+const SYND_NAMES = { linkedin: ['LinkedIn', 'linkedin.com'], x: ['X', 'x.com'], threads: ['Threads', 'threads.com'] };
+/** How a cross-post's platform is written for readers. */
+export const syndName = (k) => SYND_NAMES[k]?.[0] || k;
 const posInt = (n) => Number.isInteger(n) && n > 0 && n <= 10000;
 
 /**
@@ -176,7 +179,7 @@ export function validateNote(fm, slug) {
   if (fm.syndication !== undefined) {
     for (const [k, u] of Object.entries(fm.syndication || {})) {
       if (!SYND_HOSTS[k]) errs.push(`Unknown cross-post "${k}".`);
-      else if (u && !(isHttp(u) && SYND_HOSTS[k].test(new URL(u).hostname))) errs.push(`${k === 'x' ? 'X' : 'LinkedIn'} link must be a ${k === 'x' ? 'x.com' : 'linkedin.com'} address.`);
+      else if (u && !(isHttp(u) && SYND_HOSTS[k].test(new URL(u).hostname))) errs.push(`${SYND_NAMES[k][0]} link must be a ${SYND_NAMES[k][1]} address.`);
     }
   }
   if (fm.origin !== undefined && !isHttp(fm.origin?.url)) errs.push('Original post link must start with http:// or https://.');
@@ -341,8 +344,8 @@ export const xFullText = ({ title, body, quote }) => linkedinText({ title, body,
  * The note as a thread: posts of at most 280 characters, split at paragraphs,
  * then sentences, then words. Joined with "\n\n---\n\n" for editing (splitThread reads it back).
  */
-export function xThread(text) {
-  const fits = (s) => xLength(s) <= X_LIMIT;
+export function xThread(text, { limit = X_LIMIT, length = xLength } = {}) {
+  const fits = (s) => length(s) <= limit;
   const pieces = [];
   for (const para of String(text).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)) {
     if (fits(para)) { pieces.push(para); continue; }
@@ -356,7 +359,7 @@ export function xThread(text) {
       cur = '';
       for (const w of s.split(/\s+/)) {
         if (fits(cur ? `${cur} ${w}` : w)) cur = cur ? `${cur} ${w}` : w;
-        else { if (cur) pieces.push(cur); cur = w.slice(0, X_LIMIT); }
+        else { if (cur) pieces.push(cur); cur = w.slice(0, limit); }
       }
     }
     if (cur) pieces.push(cur);
@@ -371,6 +374,12 @@ export function xThread(text) {
   return posts;
 }
 export const THREAD_BREAK = '\n\n---\n\n';
+
+/** Threads counts every character, links included, up to 500 a post. */
+export const THREADS_LIMIT = 500;
+export const threadsLength = (text) => [...String(text)].length;
+/** The note as a Threads chain: the same splitting as X, at 500 characters. */
+export const threadsChain = (text) => xThread(text, { limit: THREADS_LIMIT, length: threadsLength });
 export const splitThread = (text) => String(text).split(/\n[ \t]*---[ \t]*\n/).map((p) => p.trim()).filter(Boolean);
 export const hasLink = (text) => /\b(?:https?:\/\/|www\.)\S/i.test(String(text));
 

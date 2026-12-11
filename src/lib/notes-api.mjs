@@ -26,6 +26,7 @@ import {
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
+import * as threads from './threads.mjs';
 import { plannerRoute } from './planner-api.mjs';
 
 export { HttpError };
@@ -515,6 +516,41 @@ export async function shareOnX(env, { slug, parts, pictures = [], show = '' } = 
   return { url, posts: ids.length, commit: res.commit, sha: res.sha, unchanged: !!res.unchanged };
 }
 
+/**
+ * Post a published note to Threads as one post or a chain of replies (parts),
+ * then save the first post's link on the note. A retry carries on from the
+ * last post that went up, so nothing is posted twice. Text only for now.
+ */
+export async function shareOnThreads(env, { slug, parts } = {}) {
+  const se = slugError(slug);
+  if (se) throw new HttpError(400, se);
+  if (!Array.isArray(parts) || !parts.length || parts.some((p) => typeof p !== 'string' || !p.trim())) throw new HttpError(400, 'The Threads post is empty.');
+  if (parts.length > 25) throw new HttpError(400, 'That chain is over 25 posts. Shorten it, or post one summary instead.');
+  const long = parts.findIndex((p) => threads.threadsLength(p) > threads.THREADS_LIMIT);
+  if (long >= 0) throw new HttpError(400, `Post ${long + 1} is ${threads.threadsLength(parts[long])} characters; Threads stops at ${threads.THREADS_LIMIT}.`);
+  const links = parts.findIndex((p) => (p.match(/https?:\/\//g) || []).length > 5);
+  if (links >= 0) throw new HttpError(400, `Post ${links + 1} has more than 5 links; Threads allows 5.`);
+  const login = await threads.requireLogin(env);
+
+  const gh = github(env);
+  const found = await findNote(gh, slug);
+  const file = found && (await gh.file(found.path));
+  if (!file) throw new HttpError(404, 'That note no longer exists.');
+  const { fm, body } = parseMarkdown(file.text);
+  if (fm.syndication?.threads) throw new HttpError(409, 'This note is already on Threads.', { url: fm.syndication.threads });
+
+  const key = threads.progressKey(slug);
+  let progress = [];
+  try { progress = JSON.parse((await env.ADMIN_KV.get(key)) || '[]'); } catch { progress = []; }
+  const ids = await threads.postChain(env, login, { parts }, { progress, save: (done) => env.ADMIN_KV.put(key, JSON.stringify(done)), wait: env.THREADS_WAIT });
+  const url = await threads.postUrl(login, ids[0]);
+  const res = await publish(env, {
+    mode: 'update', slug, date: fm.date, body, files: [], sha: found.sha,
+    frontmatter: { ...fm, syndication: { ...(fm.syndication || {}), threads: url } },
+  });
+  return { url, posts: ids.length, commit: res.commit, sha: res.sha, unchanged: !!res.unchanged };
+}
+
 const page = (title, text, status = 200) => new Response(
   `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>`
   + `<body style="font:17px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 20px"><h1 style="font-size:22px">${title}</h1><p>${text}</p><p><a href="/admin/">Back to the admin</a></p>`,
@@ -617,6 +653,21 @@ export async function handle(request, env, route) {
         }
       case 'POST x/post':
         return json(await shareOnX(env, await readJson(request)));
+      case 'GET threads/status':
+        return json(await threads.loginStatus(env));
+      case 'GET threads/connect':
+        return new Response(null, { status: 302, headers: { Location: await threads.connectUrl(env), 'Cache-Control': 'no-store' } });
+      case 'GET threads/callback':
+        try {
+          const who = await threads.finishConnect(env, q);
+          const days = Math.round((who.expiresAt - Date.now()) / 86400000);
+          return page('Threads connected', `Posting as @${escHtml(who.username || 'you')}. The login lasts ${days} days and renews itself when you post. You can close this tab.`);
+        } catch (e) {
+          if (!(e instanceof HttpError)) throw e;
+          return page('Threads did not connect', escHtml(e.message), e.status);
+        }
+      case 'POST threads/post':
+        return json(await shareOnThreads(env, await readJson(request)));
       default:
         throw new HttpError(404, 'No such admin action.');
     }

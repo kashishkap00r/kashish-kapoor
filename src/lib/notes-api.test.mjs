@@ -82,6 +82,7 @@ beforeEach(() => {
     if (s === 'https://team.cloudflareaccess.com/cdn-cgi/access/certs') { certs.fetches++; return new Response(JSON.stringify({ keys: certs.keys })); }
     if (s.startsWith('https://api.github.com/')) return fakeGitHub(s, init);
     if (s.startsWith('https://api.x.com/')) return fakeX(s, init);
+    if (s.startsWith('https://graph.threads.com/') || s.startsWith('https://graph.threads.net/')) return fakeThreads(s, init);
     if (s.startsWith('https://api.anthropic.com/')) return fakeClaude(s, init);
     if (s.startsWith('https://openrouter.ai/')) return fakeOpenRouter(s, init);
     if (s.startsWith('https://api.linkedin.com/') || s.startsWith('https://www.linkedin.com/oauth/') || s.startsWith('https://upload.linkedin.test/')) return fakeLinkedIn(s, init);
@@ -709,6 +710,133 @@ test('X renews an expired login with the refresh token (which rotates); credits 
   const gone = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['hi'] } });
   assert.equal(gone.status, 409);
   assert.equal(gone.data.x, 'reconnect');
+});
+
+/* ─── Threads ─── */
+
+let thf; // what fake Threads saw
+beforeEach(() => { thf = { made: [], published: [], refreshes: 0, failAt: -1, n: 900, status: 'FINISHED' }; });
+async function fakeThreads(url, init = {}) {
+  const u = new URL(url);
+  const method = init.method || 'GET';
+  const res = (data, status = 200) => new Response(JSON.stringify(data), { status });
+  const q = method === 'GET' ? u.searchParams : new URLSearchParams(init.body);
+  if (u.origin === 'https://graph.threads.com' && u.pathname === '/oauth/access_token') {
+    assert.equal(q.get('client_secret'), 'thsecret');
+    assert.equal(q.get('redirect_uri'), 'https://kashish-kapoor.pages.dev/admin/api/threads/callback');
+    return q.get('code') === 'good' ? res({ access_token: 'short', user_id: 17841400000000001 }) : res({ error: { message: 'Invalid code', code: 100 } }, 400);
+  }
+  if (u.origin === 'https://graph.threads.net' && u.pathname === '/access_token') {
+    assert.equal(q.get('grant_type'), 'th_exchange_token');
+    return q.get('access_token') === 'short' ? res({ access_token: 'th-token', token_type: 'bearer', expires_in: 5183944 }) : res({ error: { message: 'bad', code: 190 } }, 400);
+  }
+  if (u.origin === 'https://graph.threads.net' && u.pathname === '/refresh_access_token') {
+    thf.refreshes++;
+    return res({ access_token: 'th-token', token_type: 'bearer', expires_in: 5183944 });
+  }
+  if (q.get('access_token') !== 'th-token') return res({ error: { message: 'Invalid OAuth access token', code: 190 } }, 401);
+  if (u.pathname === '/v1.0/me') return res({ id: '17841400000000001', username: 'kashishkap00r', name: 'Kashish Kapoor' });
+  if (method === 'POST' && u.pathname === '/v1.0/17841400000000001/threads') {
+    thf.made.push(Object.fromEntries(q));
+    return res({ id: `c${thf.made.length}` });
+  }
+  if (method === 'POST' && u.pathname === '/v1.0/17841400000000001/threads_publish') {
+    if (thf.published.length === thf.failAt) { thf.failAt = -1; return res({ error: { message: 'Service temporarily unavailable', code: 2 } }, 500); }
+    thf.published.push(q.get('creation_id'));
+    return res({ id: String(++thf.n) });
+  }
+  if (method === 'GET' && /^\/v1\.0\/c\d+$/.test(u.pathname)) return res({ id: u.pathname.slice(6), status: thf.status });
+  if (method === 'GET' && /^\/v1\.0\/9\d\d$/.test(u.pathname)) return res({ id: u.pathname.slice(6), permalink: `https://www.threads.com/@kashishkap00r/post/P${u.pathname.slice(6)}` });
+  throw new Error(`fake Threads: unhandled ${method} ${url}`);
+}
+const THE = () => ({ ...ENV, THREADS_APP_ID: 'thid', THREADS_APP_SECRET: 'thsecret', ADMIN_KV: kv(), THREADS_WAIT: { tries: 2, wait: 0 } });
+async function threadsConnected(env) {
+  const go = await call('threads/connect', { env });
+  const to = new URL(go.headers.get('Location'));
+  return { to, done: await call(`threads/callback?code=good&state=${to.searchParams.get('state')}`, { env }) };
+}
+
+test('Threads connect: state from here, a 60-day login stored, never shown', async () => {
+  const env = THE();
+  assert.deepEqual((await call('threads/status', { env })).data, { setup: true, connected: false });
+  assert.deepEqual((await call('threads/status', { env: { ...ENV, ADMIN_KV: kv() } })).data, { setup: false, connected: false });
+  const { to, done } = await threadsConnected(env);
+  assert.equal(to.origin + to.pathname, 'https://threads.com/oauth/authorize');
+  assert.equal(to.searchParams.get('scope'), 'threads_basic,threads_content_publish,threads_manage_replies');
+  assert.equal(to.searchParams.get('client_id'), 'thid');
+  assert.equal(done.status, 200);
+  assert.match(new TextDecoder().decode(done.data), /Posting as @kashishkap00r.*60 days/);
+  const st = (await call('threads/status', { env })).data;
+  assert.equal(st.connected, true);
+  assert.equal(st.username, 'kashishkap00r');
+  assert.equal(st.token, undefined);
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get('threads:login')).id, '17841400000000001', 'the id is kept as text, not a rounded number');
+  assert.equal((await call('threads/callback?code=good&state=forged', { env })).status, 400);
+  assert.equal((await call('threads/status', { env, auth: false })).status, 401);
+});
+
+test('Threads chain: each post a reply to the one before, link saved on the note', async () => {
+  const env = THE();
+  await threadsConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const r = await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['One.', 'Two.', 'Three.'] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.url, 'https://www.threads.com/@kashishkap00r/post/P901');
+  assert.equal(r.data.posts, 3);
+  assert.deepEqual(thf.made.map((m) => [m.media_type, m.text, m.reply_to_id]), [['TEXT', 'One.', undefined], ['TEXT', 'Two.', '901'], ['TEXT', 'Three.', '902']]);
+  assert.deepEqual(thf.published, ['c1', 'c2', 'c3']);
+  const saved = [...gh.files.entries()].find(([k]) => k.endsWith('-quick-commerce.md'))[1].text;
+  assert.match(saved, /"threads":"https:\/\/www\.threads\.com\/@kashishkap00r\/post\/P901"/);
+  const again = await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['One.'] } });
+  assert.equal(again.status, 409);
+  assert.equal(thf.made.length, 3);
+});
+
+test('Threads chain that breaks halfway carries on from where it stopped', async () => {
+  const env = THE();
+  await threadsConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  thf.failAt = 1;
+  const first = await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['A.', 'B.', 'C.'] } });
+  assert.equal(first.status, 502);
+  assert.equal(thf.published.length, 1);
+  const retry = await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['A.', 'B.', 'C.'] } });
+  assert.equal(retry.status, 200, JSON.stringify(retry.data));
+  assert.equal(thf.published.length, 3);
+  assert.equal(thf.made.filter((m) => m.text === 'A.').length, 1, 'the first post is not made twice');
+  assert.equal(thf.made.at(-1).reply_to_id, '902');
+});
+
+test('Threads refuses long posts, too many links and empty chains before posting anything', async () => {
+  const env = THE();
+  await threadsConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const bad = async (parts) => (await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts } })).status;
+  assert.equal(await bad(['é'.repeat(501)]), 400);
+  assert.equal(await bad([]), 400);
+  assert.equal(await bad(Array(26).fill('a')), 400);
+  assert.equal(await bad([Array(6).fill('https://e.com/a').join(' ')]), 400);
+  assert.equal(await bad(['ok', 'é'.repeat(500)]), 200, '500 characters fits');
+});
+
+test('Threads: a post stuck preparing stops with nothing published; renewal near the end; an expired login asks to reconnect', async () => {
+  const env = THE();
+  await threadsConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  thf.status = 'IN_PROGRESS';
+  const slow = await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['hi'] } });
+  assert.equal(slow.status, 504);
+  assert.equal(thf.published.length, 0);
+  thf.status = 'FINISHED';
+  const login = JSON.parse(env.ADMIN_KV.m.get('threads:login'));
+  env.ADMIN_KV.m.set('threads:login', JSON.stringify({ ...login, expiresAt: Date.now() + 3 * 86400000, renewedAt: Date.now() - 2 * 86400000 }));
+  assert.equal((await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['hi'] } })).status, 200);
+  assert.equal(thf.refreshes, 1);
+  assert.ok(JSON.parse(env.ADMIN_KV.m.get('threads:login')).expiresAt > Date.now() + 50 * 86400000);
+  env.ADMIN_KV.m.set('threads:login', JSON.stringify({ ...login, expiresAt: Date.now() - 1 }));
+  const gone = await call('threads/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['hi'] } });
+  assert.equal(gone.status, 409);
+  assert.equal(gone.data.threads, 'reconnect');
 });
 
 /* ─── Video planner ─── */

@@ -33,8 +33,9 @@ Cloudflare dashboard → Zero Trust → Access → Applications → Add → Self
   DNS records **DNS only** (grey cloud): proxied, Cloudflare's free plan served India from Paris and
   the whole site was slow. With DNS only, Access can't run on `kashishkapoor.com`, so
   `kashishkapoor.com/admin` forwards to the Pages address (`functions/admin/_middleware.js`).
-- LinkedIn and X connect back to `https://kashish-kapoor.pages.dev/admin/api/linkedin/callback`
-  and `…/admin/api/x/callback`: those must be listed in each developer app's redirect/callback URLs.
+- LinkedIn, X and Threads connect back to `https://kashish-kapoor.pages.dev/admin/api/linkedin/callback`,
+  `…/admin/api/x/callback` and `…/admin/api/threads/callback`: those must be listed in each
+  developer app's redirect/callback URLs.
 - Policy: Allow → Emails → your email. Login method: one-time PIN (email code) is enough.
 - After saving, copy the **Application Audience (AUD) tag**. Your team name is
   in Zero Trust → Settings → Custom pages (`<team>.cloudflareaccess.com`).
@@ -69,11 +70,36 @@ preview answers "not set up" and can't publish. That is on purpose.
    site and picture come in by themselves.
 2. Write your take. Add a photo, a quote or topics if you like. The heading is
    suggested from your first line; change it freely.
-3. **Publish.** The next screen has the LinkedIn and X versions ready: *Copy &
-   open* fills the post in. After posting, paste the post links back and
+3. **Publish.** The next screen has the LinkedIn, X and Threads versions ready:
+   *Post* sends it once that platform is connected, and *Copy & open* fills it in by hand. After posting, paste the post links back and
    *Save links*: the note then shows "Also posted on".
 4. **All notes** lists drafts on this device and every published note. Tap
    *Edit* to change one, or *Delete* it under *More options*.
+
+## Threads (connect once)
+Notes post to Threads through Meta's official Threads API, as one post or a
+chain of replies split at `---` lines (500 characters a post, at most 5 links).
+Text only for now: Threads fetches pictures from a public JPEG or PNG address,
+and the site's pictures are WebP. Nothing posts until you press *Post* and say yes.
+
+1. At developers.facebook.com → My Apps → Create app, pick the use case
+   **Access the Threads API**. Under that use case's permissions, add
+   `threads_basic`, `threads_content_publish` and `threads_manage_replies`
+   (the last one lets a long note go up as a chain of replies).
+2. In the use case's **Settings**, put
+   `https://kashish-kapoor.pages.dev/admin/api/threads/callback` in *Redirect
+   Callback URLs* (exactly, with no slash at the end).
+3. App roles → Roles → add your Threads profile as a **Threads Tester**. Then, on
+   Threads (or threads.com), go to Settings → Account → Website permissions →
+   Invites, and accept. Until the app passes Meta's review, only testers can post
+   through it, which is all you need.
+4. Copy the **Threads app ID** and **Threads app secret** from the use case's
+   Settings (not the main app ID at the top of the dashboard) into Cloudflare Pages
+   as `THREADS_APP_ID` and `THREADS_APP_SECRET` (secret: encrypted), and redeploy.
+5. In `/admin`, publish a note and press *Connect Threads* under the Threads box.
+
+The login lasts 60 days and renews itself when you post in its last week. If you
+don't post for two months, press *Reconnect Threads*. Threads allows 250 posts a day.
 
 ## Video planner (/admin#planner)
 A board for the weekly videos: ideas from your notes, a week calendar, a sheet

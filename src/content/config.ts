@@ -14,7 +14,7 @@ const notes = defineCollection({
     quote: z.object({ text: z.string(), by: z.string().optional(), url: z.string().optional() }).optional(),
     images: z.array(img).optional(),
     doc: z.object({ src: z.string(), title: z.string(), size: z.number() }).optional(),
-    syndication: z.object({ linkedin: z.string().optional(), x: z.string().optional() }).optional(),
+    syndication: z.object({ linkedin: z.string().optional(), x: z.string().optional(), threads: z.string().optional() }).optional(),
     origin: z.object({ site: z.string().optional(), url: z.string() }).optional(),
   }),
 });
