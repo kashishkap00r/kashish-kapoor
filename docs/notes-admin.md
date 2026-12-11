@@ -199,7 +199,7 @@ you press Schedule, and **Unschedule** takes it back while nothing has gone out.
      content on Instagram* use case.
    - In that use case → *API setup with Unified login*: *Create new
      configuration* with a **System-user access token** that never expires and
-     the permissions `instagram_basic`, `instagram_content_publish` and `pages_show_list` (the site finds your Instagram account through the Facebook Page it is linked to). Copy
+     the permissions `instagram_basic` and `instagram_content_publish`. The site finds the account you pick through the system user's assigned Instagram accounts. Copy
      its **Configuration ID**.
    - Register the redirect URL
      `https://kashish-kapoor.pages.dev/admin/api/instagram/callback` on the same page.

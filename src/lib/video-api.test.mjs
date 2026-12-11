@@ -132,6 +132,7 @@ async function fakeFetch(url, init = {}) {
       granular_scopes: platform.igGranular || [{ scope: 'instagram_content_publish', target_ids: platform.igTargets || ['1789'] }] } });
   }
   if (line === 'GET graph.facebook.com/v23.0/55') return res({ id: '55', instagram_business_account: { id: '1789' } });
+  if (line === 'GET graph.facebook.com/v23.0/me/assigned_instagram_accounts') return res({ data: platform.igAssigned || [] });
   if (line === 'GET graph.facebook.com/v23.0/me/accounts') return res({ data: platform.igPages || [] });
   if (line === 'GET graph.facebook.com/v23.0/1789') return res({ id: '1789', username: 'kk' });
   return res({ error: `unexpected ${line}` }, 500);
@@ -555,7 +556,7 @@ test('Instagram connect refuses a login with no publish permission, or with no o
   assert.equal(env.ADMIN_KV.m.get('instagram:login'), undefined);
 });
 
-test('Instagram connect finds the account on another permission, a linked Page, or the Pages list', async () => {
+test('Instagram connect finds the account on another permission, the assigned accounts, a linked Page, or the Pages list', async () => {
   env.ADMIN_KV.m.delete('instagram:login');
   const start = async () => new URL((await api('GET', 'instagram/connect')).headers.get('Location')).searchParams.get('state');
   const idAfter = async () => {
@@ -570,11 +571,14 @@ test('Instagram connect finds the account on another permission, a linked Page, 
   platform.igGranular = [{ scope: 'instagram_content_publish' }, { scope: 'pages_show_list', target_ids: ['55'] }];
   assert.equal(await idAfter(), '1789');
   platform.igGranular = [{ scope: 'instagram_content_publish' }];
+  platform.igAssigned = [{ id: '1789', username: 'kk' }];
+  assert.equal(await idAfter(), '1789');
+  platform.igAssigned = [];
   platform.igPages = [{ id: '55', instagram_business_account: { id: '1789' } }, { id: '56' }];
   assert.equal(await idAfter(), '1789');
   platform.igPages = [];
   const r = await api('GET', `instagram/callback?code=a&state=${await start()}`);
-  assert.match(r.body, /these permissions: instagram_basic, instagram_content_publish\. Add pages_show_list/);
+  assert.match(r.body, /these permissions: instagram_basic, instagram_content_publish\. .*INSTAGRAM_ACCOUNT_ID/);
   platform.igGranular = undefined;
 });
 

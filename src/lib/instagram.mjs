@@ -68,6 +68,7 @@ async function pickAccount(env, token) {
   // another Instagram permission, or only name the Facebook Page the account is linked to.
   let found = targets((s) => s === PUBLISH);
   if (!found.length) found = targets((s) => s.startsWith('instagram_'));
+  if (!found.length) found = await assignedAccounts(env, token);
   if (!found.length) found = await accountsFromPages(env, token, targets((s) => s.startsWith('pages_')));
   const wanted = String(env.INSTAGRAM_ACCOUNT_ID || '').trim();
   if (wanted) {
@@ -77,9 +78,15 @@ async function pickAccount(env, token) {
   if (found.length > 1) throw new HttpError(400, 'More than one Instagram account was picked. Connect again and pick only the one to post to.');
   if (!found.length) {
     const got = scopes.length ? scopes.join(', ') : 'none listed';
-    throw new HttpError(400, `Meta did not say which Instagram account was picked. The login came back with these permissions: ${got}. Add pages_show_list to the Unified login configuration in the Meta app, then connect again.`);
+    throw new HttpError(400, `Meta did not say which Instagram account was picked. The login came back with these permissions: ${got}. Make sure the Instagram account is added to your business portfolio and picked when you connect, or put its id in Cloudflare as INSTAGRAM_ACCOUNT_ID.`);
   }
   return { id: found[0], expiresAt };
+}
+
+/** The Instagram accounts the business portfolio gave this system-user login. */
+async function assignedAccounts(env, token) {
+  const r = await graphJson(await fetch(`${GRAPH}/${version(env)}/me/assigned_instagram_accounts?fields=id,username&limit=100`, { headers: { Authorization: `Bearer ${token}` } }));
+  return r.ok ? [...new Set((r.j?.data || []).map((a) => String(a.id)).filter(Boolean))] : [];
 }
 
 /** The Instagram accounts linked to the Facebook Pages this login can see. */
