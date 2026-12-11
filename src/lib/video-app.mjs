@@ -117,7 +117,8 @@ export function mountVideo(el, id, ctx) {
            <div class="pv-fmeta"><b>${esc(v.file.name)}</b><span class="hint">${mb(v.file.size)} · from the Edited folder${v.file.modified ? `, saved ${esc(when(v.file.modified))}` : ''}</span>
              <span class="btns">${sched ? '' : `<button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''} title="To swap the video, put the new one in the Edited folder with the same name.">${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive again'}</button>`}${v.file.link ? `<a class="alt" href="${esc(v.file.link)}" target="_blank" rel="noopener">Open in Drive</a>` : ''}<a class="alt" href="${fileLink}&download=1">Download</a></span></div>`
         : `<div class="pv-drop">${V.ready?.storage
-            ? `Waiting for <b>${esc(V.pickup?.expect || '')}</b> in the Edited folder of your Google Drive<small>MP4 or MOV, vertical 9:16, under ${mb(MAX_VIDEO_BYTES)}. The site looks there every few minutes and links it by its name.${V.pickup?.at ? ` Last looked ${esc(when(V.pickup.at))}.` : ''}</small>`
+            ? `Waiting for <b>${esc(V.pickup?.expect || '')}</b> in the Edited folder of your Google Drive<small>MP4 or MOV, vertical 9:16, under ${mb(MAX_VIDEO_BYTES)}. The site looks there every few minutes and links it by its name.${V.pickup?.at ? ` Last looked ${esc(when(V.pickup.at))}.` : ''}</small>
+               <span class="btns"><button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''}>${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive now'}</button></span>`
             : 'Connect Google Drive (below) so the site can find the edited video.'}
             ${V.pickup?.error ? `<small class="bad">${esc(V.pickup.error)}</small>` : ''}
             ${V.pickup?.skipped ? `<small class="bad">${esc(V.pickup.skipped)}</small>` : ''}
