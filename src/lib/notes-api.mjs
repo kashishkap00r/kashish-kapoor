@@ -533,11 +533,7 @@ export async function handle(request, env, route) {
     const q = url.searchParams;
     const gh = () => github(env);
     const key = `${request.method} ${route}`;
-    // The video upload is a raw file, not JSON; it still has to come from this page.
-    if (key === 'PUT video/upload') {
-      const origin = request.headers.get('Origin');
-      if (!origin || origin !== url.origin) throw new HttpError(403, 'Uploads must come from the admin page.');
-    } else if (request.method !== 'GET') checkSameOrigin(request);
+    if (request.method !== 'GET') checkSameOrigin(request);
 
     if (route === 'planner' || route.startsWith('planner/')) {
       const readNote = async (slug) => {

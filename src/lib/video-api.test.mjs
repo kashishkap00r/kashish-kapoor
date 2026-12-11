@@ -16,48 +16,51 @@ async function bytesOf(body) {
   if (body instanceof ArrayBuffer) return new Uint8Array(body);
   return new Uint8Array(await new Response(body).arrayBuffer());
 }
-// Google Drive, as far as the site sees it: files, folders and resumable uploads.
+// Google Drive, as far as the site sees it: the videos folder, its Edited folder, and the files
+// Kashish puts in it. The site only lists and reads.
+const FOLDER = 'application/vnd.google-apps.folder';
+const ROOT_ID = 'rootFolder0001';
+const EDITED_ID = 'editedFolder01';
 function fakeDrive() {
-  return { files: new Map(), sessions: new Map(), n: 0 };
+  const files = new Map([
+    [ROOT_ID, { name: 'kashishkapoor.com videos', type: FOLDER, parents: ['myDrive'], modified: 1 }],
+    [EDITED_ID, { name: 'Edited', type: FOLDER, parents: [ROOT_ID], modified: 1 }],
+    ['rawFolder00001', { name: 'Raw', type: FOLDER, parents: [ROOT_ID], modified: 1 }],
+  ]);
+  return { files, n: 0 };
+}
+// The few kinds of search the site sends, as Drive reads them.
+function matches(f, q) {
+  return q.split(' and ').every((c) => {
+    let m;
+    const un = (x) => x.replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+    if ((m = /^name = '((?:[^'\\]|\\.)*)'$/.exec(c))) return f.name === un(m[1]);
+    if ((m = /^'((?:[^'\\]|\\.)*)' in parents$/.exec(c))) return (f.parents || []).includes(un(m[1]));
+    if ((m = /^mimeType = '(.*)'$/.exec(c))) return f.type === m[1];
+    if ((m = /^mimeType != '(.*)'$/.exec(c))) return f.type !== m[1];
+    if (c === 'trashed = false') return !f.trashed;
+    throw new Error(`fake Drive can't read: ${c}`);
+  });
 }
 async function driveFetch(d, u, method, init) {
   const res = (x, st = 200, h = {}) => new Response(JSON.stringify(x), { status: st, headers: { 'Content-Type': 'application/json', ...h } });
   const auth = (init.headers || {}).Authorization;
   if (auth !== 'Bearer dt') return res({ error: { message: 'bad token' } }, 401);
-  if (u.pathname === '/drive/v3/files' && method === 'POST') {
-    const id = `folder${String(++d.n).padStart(8, '0')}`;
-    d.files.set(id, { folder: true, name: JSON.parse(init.body).name });
-    return res({ id });
+  if (method !== 'GET') return res({ error: { message: 'read-only: the site must not change Drive' } }, 403);
+  const meta = (id, f) => ({ id, name: f.name, size: f.type === FOLDER ? undefined : String(f.data.length), mimeType: f.type, trashed: !!f.trashed, parents: f.parents, modifiedTime: new Date(f.modified).toISOString() });
+  if (u.pathname === '/drive/v3/files') {
+    const q = u.searchParams.get('q') || '';
+    const found = [...d.files].filter(([, f]) => matches(f, q)).sort((a, b) => b[1].modified - a[1].modified);
+    return res({ files: found.map(([id, f]) => meta(id, f)) });
   }
   const m = /^\/drive\/v3\/files\/([\w-]+)$/.exec(u.pathname);
-  if (m && method === 'GET') {
+  if (m) {
     const f = d.files.get(m[1]);
     if (!f) return res({ error: { message: 'File not found' } }, 404);
-    if (u.searchParams.get('alt') !== 'media') return res({ id: m[1], name: f.name, size: f.folder ? undefined : String(f.data.length), mimeType: f.type, trashed: !!f.trashed, parents: f.parents });
+    if (u.searchParams.get('alt') !== 'media') return res(meta(m[1], f));
     const r = /bytes=(\d+)-(\d+)/.exec((init.headers || {}).Range || '');
     if (!r) return new Response(f.data, { status: 200 });
     return new Response(f.data.slice(Number(r[1]), Number(r[2]) + 1), { status: 206 });
-  }
-  if (u.pathname === '/upload/drive/v3/files' && method === 'POST') {
-    const meta = JSON.parse(init.body);
-    const key = String(++d.n);
-    d.sessions.set(key, { meta, type: init.headers['X-Upload-Content-Type'], size: Number(init.headers['X-Upload-Content-Length']), data: new Uint8Array(0) });
-    return new Response('', { status: 200, headers: { Location: `https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=${key}` } });
-  }
-  if (u.pathname === '/upload/drive/v3/files' && method === 'PUT') {
-    const sess = d.sessions.get(u.searchParams.get('upload_id'));
-    if (!sess) return res({ error: { message: 'no session' } }, 404);
-    const [, from, to, total] = /bytes (\d+)-(\d+)\/(\d+)/.exec(init.headers['Content-Range']).map(Number);
-    const piece = await bytesOf(init.body);
-    if (from !== sess.data.length || to - from + 1 !== piece.length || total !== sess.size) return res({ error: { message: 'bad range' } }, 400);
-    const all = new Uint8Array(sess.data.length + piece.length);
-    all.set(sess.data); all.set(piece, sess.data.length);
-    sess.data = all;
-    if (all.length < sess.size) return new Response('', { status: 308, headers: { Range: `bytes=0-${all.length - 1}` } });
-    const id = `1File${String(++d.n).padStart(10, '0')}`;
-    d.files.set(id, { name: sess.meta.name, type: sess.type, parents: sess.meta.parents, data: all });
-    d.sessions.delete(u.searchParams.get('upload_id'));
-    return res({ id, name: sess.meta.name, size: String(all.length), mimeType: sess.type, parents: sess.meta.parents });
   }
   return null;
 }
@@ -151,19 +154,20 @@ async function api(method, route, body, headers = {}) {
   }
 }
 const VIDEO = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-// Sends the video the way the page does: start, then pieces until Drive has it all.
-async function upload(data = VIDEO, { piece, id = ID, type = 'video/mp4' } = {}) {
-  const s = await api('POST', 'video/upload-start', { id, name: 'final.mp4', type, size: data.length });
-  if (s.status !== 200) return s;
-  const step = piece || s.body.chunk;
-  let next = s.body.next;
-  for (;;) {
-    const r = await api('PUT', `video/upload?id=${id}&offset=${next}`, data.slice(next, next + step), { 'Content-Type': type });
-    if (r.status !== 200 || r.body.video) return r;
-    next = r.body.next;
-  }
+let clock = Date.now() - 3600e3;
+/** Kashish puts a finished video in the Edited folder. Returns its Drive id. */
+function putEdited(name = 'foxconn.mp4', data = VIDEO, { type = 'video/mp4', parent = EDITED_ID } = {}) {
+  const id = `1File${String(++drive.n).padStart(10, '0')}`;
+  drive.files.set(id, { name, type, parents: [parent], data, modified: (clock += 1000) });
+  return id;
 }
-const driveFiles = () => [...drive.files.values()].filter((f) => !f.folder);
+const pickup = (id = ID) => api('POST', 'video/pickup', { id });
+/** The usual start: the file is in the Edited folder and the site has looked. */
+async function upload(data = VIDEO) {
+  putEdited('foxconn.mp4', data);
+  return pickup();
+}
+const driveFiles = () => [...drive.files.values()].filter((f) => f.type !== FOLDER);
 const board = () => JSON.parse(env.ADMIN_KV.m.get('planner:board')).items[0];
 const rec = () => JSON.parse(env.ADMIN_KV.m.get(`video:${ID}`));
 const CAPS = { youtubeTitle: 'Why Foxconn builds AI servers', youtube: 'Desc', instagram: 'IG caption', linkedin: 'LI post', x: 'X post' };
@@ -175,58 +179,104 @@ async function scheduled() {
   return slotAt(DAY, '19:00');
 }
 
-/* ─── Upload and file ─── */
-test('upload puts the file in the Drive folder and marks the video Edited', async () => {
-  const r = await upload();
+/* ─── Finding the file in Drive ─── */
+test('a file named after the note, in the Edited folder, is linked and the video marked Edited', async () => {
+  const before = await api('GET', `video?id=${ID}`);
+  assert.equal(before.body.pickup.expect, 'foxconn.mp4');
+  assert.equal(before.body.video.file, null);
+  const fid = putEdited('Foxconn.MP4');
+  const r = await pickup();
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const v = r.body.video;
-  assert.match(v.file.drive, /^1File\d{10}$/);
+  assert.equal(v.file.drive, fid);
   assert.equal(v.file.size, 10);
+  assert.equal(v.file.type, 'video/mp4');
   assert.match(v.file.link, /^https:\/\/drive\.google\.com\/file\/d\/1File/);
   assert.equal(r.body.drive.connected, true);
-  assert.match(r.body.drive.folder, /^https:\/\/drive\.google\.com\/drive\/folders\/folder/);
+  assert.equal(r.body.drive.folder, `https://drive.google.com/drive/folders/${EDITED_ID}`);
   assert.equal(v.captions.youtubeTitle, 'Why Foxconn builds AI servers', 'starts from the title, not empty');
   assert.equal(board().status, 'Edited');
-  const files = driveFiles();
-  assert.equal(files.length, 1);
-  assert.deepEqual(files[0].parents, [JSON.parse(env.ADMIN_KV.m.get('drive:folder')).id]);
-  assert.equal(env.ADMIN_KV.m.get(`video:upload:${ID}`), undefined, 'the upload session is cleared');
-  // Replacing points at the new file; the old one stays in Drive.
-  await upload();
-  assert.equal(driveFiles().length, 2);
-  assert.notEqual(rec().file.drive, v.file.drive);
+  assert.deepEqual(JSON.parse(env.ADMIN_KV.m.get('drive:folder')), { root: ROOT_ID, edited: EDITED_ID });
+  assert.ok(calls.every((c) => c.startsWith('GET ')), 'the site only reads Drive');
 });
 
-test('a big video goes up in pieces, in order', async () => {
-  const big = new Uint8Array(600 * 1024).map((_, i) => i % 251);
-  const r = await upload(big, { piece: 256 * 1024 });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(calls.filter((c) => c === 'PUT www.googleapis.com/upload/drive/v3/files').length, 3);
-  assert.deepEqual(driveFiles()[0].data, big);
+test('the newest file with the name wins; a replaced file is picked up; a removed one is unlinked', async () => {
+  putEdited('foxconn.mp4');
+  const newer = putEdited('foxconn.mov', VIDEO, { type: 'application/octet-stream' });
+  await pickup();
+  assert.equal(rec().file.drive, newer);
+  assert.equal(rec().file.type, 'video/quicktime', 'type from the name when Drive has none');
+  const newest = putEdited('foxconn.mp4', new Uint8Array(20));
+  await pickup();
+  assert.equal(rec().file.drive, newest);
+  assert.equal(rec().file.size, 20);
+  for (const [k, f] of drive.files) if (f.name.startsWith('foxconn')) drive.files.set(k, { ...f, trashed: true });
+  const r = await pickup();
+  assert.equal(r.body.video.file, null);
+  assert.deepEqual(JSON.parse(env.ADMIN_KV.m.get('video:index'))[ID].file, false);
 });
 
-test('upload refuses other sites, other types, big files, odd pieces and unknown videos', async () => {
-  assert.equal((await upload(VIDEO, { type: 'text/html' })).status, 415);
-  assert.equal((await api('POST', 'video/upload-start', { id: ID, name: 'a.mp4', type: 'video/mp4', size: 400 * 1048576 })).status, 413);
-  assert.equal((await upload(VIDEO, { id: 'nope1234' })).status, 404);
-  assert.equal((await api('POST', 'video/upload-start', { id: ID, name: 'a.mp4', type: 'video/mp4', size: 600 * 1024 })).status, 200);
-  assert.equal((await api('PUT', `video/upload?id=${ID}&offset=0`, VIDEO, { Origin: 'https://evil.example', 'Content-Type': 'video/mp4' })).status, 403);
-  assert.equal((await api('PUT', `video/upload?id=${ID}&offset=0`, new Uint8Array(1000), { 'Content-Type': 'video/mp4' })).status, 400, 'not a 256 KiB piece');
-  assert.equal((await api('PUT', `video/upload?id=${ID}&offset=5`, new Uint8Array(256 * 1024), { 'Content-Type': 'video/mp4' })).status, 409, 'out of step');
-  assert.equal((await api('PUT', `video/upload?id=${ID}&offset=0`, new Uint8Array(9 * 1048576), { 'Content-Type': 'video/mp4' })).status, 400, 'over a piece');
-  assert.equal(driveFiles().length, 0);
-  const raw = env.ADMIN_KV.m.get(`video:${ID}`);
-  assert.ok(!raw || !JSON.parse(raw).file);
+test('files elsewhere, other names, other types and big files are not linked', async () => {
+  putEdited('foxconn.mp4', VIDEO, { parent: 'rawFolder00001' });
+  putEdited('foxconn-final.mp4');
+  putEdited('foxconn.txt', VIDEO, { type: 'text/plain' });
+  let r = await pickup();
+  assert.equal(r.body.video.file, null);
+  assert.deepEqual(r.body.pickup.unmatched, ['foxconn-final.mp4']);
+  putEdited('foxconn.mp4', { length: 400 * 1048576, slice: () => VIDEO });
+  r = await pickup();
+  assert.equal(r.body.video.file, null);
+  assert.match(r.body.pickup.skipped, /over 300 MB/);
 });
 
-test('upload needs Google Drive connected', async () => {
+test('a video with no note, or sharing a note, goes by its id', async () => {
+  const b = JSON.parse(env.ADMIN_KV.m.get('planner:board'));
+  b.items.push({ ...b.items[0], id: 'vid0002abc', order: 2 });
+  env.ADMIN_KV.m.set('planner:board', JSON.stringify(b));
+  putEdited('foxconn.mp4');
+  putEdited('vid0002abc.mp4');
+  const r = await pickup();
+  assert.equal(r.body.pickup.expect, `${ID}.mp4`);
+  assert.equal(r.body.video.file, null, 'foxconn.mp4 could be either, so neither takes it');
+  assert.equal((await api('GET', 'video?id=vid0002abc')).body.video.file.name, 'vid0002abc.mp4');
+});
+
+test('a scheduled video keeps its file, whatever happens in the folder', async () => {
+  const at = await scheduled();
+  const first = rec().file.drive;
+  putEdited('foxconn.mp4', new Uint8Array(30));
+  await pickup();
+  assert.equal(rec().file.drive, first);
+  assert.equal(rec().at, at);
+});
+
+test('the job looks in Drive every few minutes, and a Drive problem never stops it', async () => {
+  putEdited('foxconn.mp4');
+  await runTick(env, { now: Date.now() });
+  assert.ok(rec().file, 'picked up by the job');
+  putEdited('foxconn.mp4', new Uint8Array(20));
+  await runTick(env, { now: Date.now() + 60e3 });
+  assert.equal(rec().file.size, 10, 'not again within 4 minutes');
+  await runTick(env, { now: Date.now() + 5 * 60e3 });
+  assert.equal(rec().file.size, 20);
+  drive.files.delete(EDITED_ID);
+  const r = await runTick(env, { now: Date.now() + 10 * 60e3 });
+  assert.deepEqual(r, { did: null, more: false });
+  assert.match(JSON.parse(env.ADMIN_KV.m.get('drive:checked')).error, /no "Edited" folder/);
+  assert.ok(rec().file, 'a failed look unlinks nothing');
+  const p = await pickup();
+  assert.equal(p.status, 404);
+  assert.match(p.body.error, /no "Edited" folder inside "kashishkapoor\.com videos"/);
+});
+
+test('looking in Drive needs Google Drive connected', async () => {
   env.ADMIN_KV.m.delete('drive:login');
-  const r = await upload();
-  assert.equal(r.status, 409);
-  assert.match(r.body.error, /Connect Google Drive/);
-  const v = await api('GET', `video?id=${ID}`);
-  assert.equal(v.body.ready.storage, false);
-  assert.equal(v.body.drive.connected, false);
+  putEdited('foxconn.mp4');
+  const r = await pickup();
+  assert.equal(r.body.video.file, null);
+  assert.equal(r.body.ready.storage, false);
+  assert.equal(r.body.drive.connected, false);
+  assert.equal((await api('POST', 'video/pickup', { id: 'nope1234' })).status, 404);
 });
 
 test('the file plays and downloads from the admin, with ranges', async () => {
@@ -235,7 +285,7 @@ test('the file plays and downloads from the admin, with ranges', async () => {
   assert.equal(r.status, 206);
   assert.equal(r.headers.get('Content-Range'), 'bytes 2-4/10');
   const d = await api('GET', `video/file?id=${ID}&download=1`);
-  assert.match(d.headers.get('Content-Disposition'), /final\.mp4/);
+  assert.match(d.headers.get('Content-Disposition'), /foxconn\.mp4/);
 });
 
 test('the public file link needs a valid signature', async () => {
@@ -262,7 +312,7 @@ test('captions are drafted from the script as JSON, and checked', async () => {
 
 /* ─── Schedule ─── */
 test('schedule needs a file, a day, captions, the connections and the secret', async () => {
-  assert.match((await api('POST', 'video/schedule', { id: ID })).body.error, /Upload/);
+  assert.match((await api('POST', 'video/schedule', { id: ID })).body.error, /Edited folder in Google Drive first, named foxconn\.mp4/);
   await upload();
   await api('POST', 'video/save', { id: ID, captions: { ...CAPS, x: '' } });
   assert.match((await api('POST', 'video/schedule', { id: ID })).body.error, /X needs a caption/);
@@ -282,10 +332,18 @@ test('schedule needs a file, a day, captions, the connections and the secret', a
   assert.equal(board().status, 'Scheduled');
   // Locked while scheduled.
   assert.equal((await api('POST', 'video/save', { id: ID, time: '08:00' })).status, 409);
-  assert.equal((await upload()).status, 409);
   await assert.rejects(beforeRemove(env, [ID]), /unschedule/);
   // Nothing was sent by scheduling itself.
   assert.deepEqual(calls.filter((c) => !c.includes('openrouter') && !/\/drive\//.test(c)), []);
+});
+
+test('schedule checks the file is still in Drive', async () => {
+  await upload();
+  await api('POST', 'video/save', { id: ID, captions: CAPS });
+  drive.files.delete(rec().file.drive);
+  const r = await api('POST', 'video/schedule', { id: ID });
+  assert.equal(r.status, 410);
+  assert.equal(rec().at, 0);
 });
 
 test('a past slot cannot be scheduled', async () => {

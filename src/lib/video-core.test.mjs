@@ -97,3 +97,24 @@ test('signed file links: right key, not run out, not changed', async () => {
   assert.equal(await sameSecret('abc', 'abc'), true);
   assert.equal(await sameSecret('abc', 'abd'), false);
 });
+
+test('file names: by note, else by id; newest file per name; only MP4 and MOV', async () => {
+  const { fileStems, stemOf, newestByStem, typeOf } = await import('./video-core.mjs');
+  assert.deepEqual(fileStems([{ id: 'a1b2', slug: 'one' }, { id: 'c3d4', slug: '' }, { id: 'e5f6', slug: 'two' }, { id: 'g7h8', slug: 'two' }]),
+    { a1b2: 'one', c3d4: 'c3d4', e5f6: 'e5f6', g7h8: 'g7h8' });
+  assert.equal(stemOf(' Foxconn-AI.MP4 '), 'foxconn-ai');
+  assert.equal(stemOf('a.mov'), 'a');
+  assert.equal(stemOf('a.mp4.txt'), '');
+  assert.equal(stemOf('.mp4'), '');
+  const files = [
+    { id: '1aaaaaaaaaaa', name: 'x.mp4', modified: 1 },
+    { id: '1bbbbbbbbbbb', name: 'X.mov', modified: 3 },
+    { id: '1ccccccccccc', name: 'y.mp4', modified: 2 },
+    { id: 'bad id', name: 'z.mp4', modified: 9 },
+  ];
+  const by = newestByStem(files);
+  assert.deepEqual(Object.keys(by).sort(), ['x', 'y']);
+  assert.equal(by.x.id, '1bbbbbbbbbbb');
+  assert.equal(typeOf('a.MOV', ''), 'video/quicktime');
+  assert.equal(typeOf('a.mov', 'video/mp4'), 'video/mp4');
+});

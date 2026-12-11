@@ -129,19 +129,27 @@ you set as the work moves.
 (same slug) are skipped.
 
 ## Video calendar and posting (inside the planner)
-Open a video in the planner: under the script is **Video and posting**. Upload
-the edited video, check the captions, pick the time, and press **Schedule**
-(twice: the second press is your yes). At that time it goes out to the places
-ticked under *Where*. Nothing is posted before you press Schedule, and
-**Unschedule** takes it back while nothing has gone out.
+Open a video in the planner: under the script is **Video and posting**. Put
+the edited video in your Google Drive (below), check the captions, pick the
+time, and press **Schedule** (twice: the second press is your yes). At that
+time it goes out to the places ticked under *Where*. Nothing is posted before
+you press Schedule, and **Unschedule** takes it back while nothing has gone out.
 
-- **The file** goes into your Google Drive, in a folder named
-  *kashishkapoor.com videos*, never into this repo. Your Drive is the main
-  copy: posting reads the video from there. MP4 or MOV, vertical 9:16, under
-  300 MB (1080×1920 at about 10 Mbps is plenty). The site can only see the
-  files it put there (Google's `drive.file` access), not the rest of your Drive.
-  **Unlink** takes the file off the video but leaves it in Drive. If you delete
-  or move the file in Drive, posting stops with a note to upload it again.
+- **The file**: edit on your laptop, then put the finished video in Google
+  Drive, in the folder *kashishkapoor.com videos* → *Edited*, named after the
+  planner video: the note's address plus `.mp4` or `.mov` (for example
+  `foxconn-ai-servers.mp4`). The panel shows the exact name it waits for; a
+  video with no note, or one that shares its note with another video, goes by
+  its id instead. MP4 or MOV, vertical 9:16, under 300 MB (1080×1920 at about
+  10 Mbps is plenty). Never into this repo.
+- **Picking it up**: the posting job looks in the Edited folder every few
+  minutes and links each file to its video by name (the newest one if there
+  are several), and **Look in Drive now** looks at once. To swap the video, put
+  the new file there with the same name. Taking a file out of the folder
+  unlinks it. A scheduled video keeps the file it was scheduled with: to change
+  it, unschedule first. Posting reads the video from Drive, so leave it there
+  until it is out everywhere. The site only reads Drive (Google's
+  `drive.readonly` access); it never changes or deletes anything there.
 - **Captions**: one per place (YouTube title and description, Instagram,
   LinkedIn, X), with live counts. *Draft from the script* writes them with the
   first draft model; read them before you schedule.
@@ -196,6 +204,15 @@ ticked under *Where*. Nothing is posted before you press Schedule, and
    each post against your API credits.
 6. Redeploy, open a video, and press *Connect* next to Google Drive, YouTube
    and Instagram.
+7. **Google Drive** connects with the Google account that holds the
+   *kashishkapoor.com videos* folder (your separate account), not your
+   main one: on Google's screen, pick that account. Google warns that the app
+   is unverified because it asks to read Drive; that's expected for your own
+   project (*Advanced* → *Go to …*). The folder needs an *Edited* folder
+   inside it. If you'd rather keep the videos in another account's Drive,
+   share the *kashishkapoor.com videos* folder with the connected account (it
+   only needs to view), and it is found the same way. If you rename or move
+   the folder, the site finds it again by name.
 
 ## If something goes wrong
 - **"Not signed in" / "login ran out":** reload the page; Access asks you to sign in again. Your draft is kept.
