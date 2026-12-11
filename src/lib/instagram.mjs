@@ -1,30 +1,35 @@
-// Instagram Reels for the video calendar (Instagram API with Instagram Login, the official one).
+// Instagram Reels for the video calendar, through Meta's "Instagram API with Unified login".
+// Meta apps made since late 2026 no longer get the separate Instagram login: they sign in with
+// Facebook Login for Business and a configuration (config_id) that hands back a system-user
+// token which never runs out, and post through graph.facebook.com.
 // Instagram has no scheduling in its API, so the posting job sends the Reel shortly before its
 // slot and publishes it at the slot. Instagram fetches the video itself from a signed link
 // to this site that works for a few hours (see /api/video-file).
 //
 // Env (Cloudflare Pages → Settings):
-//   INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET   from the Meta app's "Instagram API with Instagram login"
-//   INSTAGRAM_VERSION                        optional Graph API version, default v23.0
-//   ADMIN_KV                                 holds the login (60 days, renewed when it is used)
+//   INSTAGRAM_APP_ID       the Meta app's App ID (App settings → Basic)
+//   INSTAGRAM_APP_SECRET   the Meta app's App secret (App settings → Basic)
+//   INSTAGRAM_CONFIG_ID    the Configuration ID under Instagram API → API setup with Unified login
+//   INSTAGRAM_ACCOUNT_ID   optional: the Instagram account's id, if Meta doesn't say which one was picked
+//   INSTAGRAM_VERSION      optional Graph API version, default v23.0
+//   ADMIN_KV               holds the login
 // The account must be an Instagram professional account (creator or business).
 
 import { HttpError } from './http-error.mjs';
 import { ADMIN_ORIGIN } from './notes-core.mjs';
 
-const AUTHORIZE = 'https://www.instagram.com/oauth/authorize';
-const SHORT_TOKEN = 'https://api.instagram.com/oauth/access_token';
-const GRAPH = 'https://graph.instagram.com';
-const SCOPES = 'instagram_business_basic,instagram_business_content_publish';
+const GRAPH = 'https://graph.facebook.com';
 export const REDIRECT_URI = `${ADMIN_ORIGIN}/admin/api/instagram/callback`;
 const LOGIN_KEY = 'instagram:login';
 const RECONNECT = { instagram: 'reconnect' };
-const DAY = 86400000;
+const PUBLISH = 'instagram_content_publish';
 
 const version = (env) => (/^v\d+\.\d+$/.test(env.INSTAGRAM_VERSION || '') ? env.INSTAGRAM_VERSION : 'v23.0');
-export const isSetUp = (env) => !!(env.INSTAGRAM_APP_ID && env.INSTAGRAM_APP_SECRET && env.ADMIN_KV);
+export const isSetUp = (env) => !!(env.INSTAGRAM_APP_ID && env.INSTAGRAM_APP_SECRET && env.INSTAGRAM_CONFIG_ID && env.ADMIN_KV);
 function needSetup(env) {
-  if (!env.INSTAGRAM_APP_ID || !env.INSTAGRAM_APP_SECRET) throw new HttpError(503, 'Instagram is not set up yet: add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET in Cloudflare.');
+  if (!env.INSTAGRAM_APP_ID || !env.INSTAGRAM_APP_SECRET || !env.INSTAGRAM_CONFIG_ID) {
+    throw new HttpError(503, 'Instagram is not set up yet: add INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET and INSTAGRAM_CONFIG_ID in Cloudflare.');
+  }
   if (!env.ADMIN_KV) throw new HttpError(503, 'Instagram needs the ADMIN_KV storage binding in Cloudflare.');
 }
 
@@ -32,8 +37,39 @@ export async function connectUrl(env) {
   needSetup(env);
   const state = crypto.randomUUID();
   await env.ADMIN_KV.put(`instagram:state:${state}`, '1', { expirationTtl: 600 });
-  const q = new URLSearchParams({ client_id: env.INSTAGRAM_APP_ID, redirect_uri: REDIRECT_URI, response_type: 'code', scope: SCOPES, state });
-  return `${AUTHORIZE}?${q}`;
+  // Unified login takes the configuration instead of a list of permissions.
+  const q = new URLSearchParams({
+    client_id: env.INSTAGRAM_APP_ID, redirect_uri: REDIRECT_URI, config_id: env.INSTAGRAM_CONFIG_ID,
+    response_type: 'code', override_default_response_type: 'true', state,
+  });
+  return `https://www.facebook.com/${version(env)}/dialog/oauth?${q}`;
+}
+
+async function graphJson(r) {
+  const j = await r.json().catch(() => ({}));
+  return { ok: r.ok, j, msg: j?.error?.error_user_msg || j?.error?.message || String(r.status) };
+}
+
+/** Which Instagram account the login may post to: Meta lists it on the token's publish permission. */
+async function pickAccount(env, token) {
+  const app = `${env.INSTAGRAM_APP_ID}|${env.INSTAGRAM_APP_SECRET}`;
+  const d = await graphJson(await fetch(`${GRAPH}/${version(env)}/debug_token?${new URLSearchParams({ input_token: token, access_token: app })}`));
+  if (!d.ok) throw new HttpError(502, `Meta would not check the new login: ${d.msg}`);
+  const data = d.j?.data || {};
+  if (data.is_valid === false) throw new HttpError(502, 'Meta says the new login is not valid. Press Connect again.');
+  const scopes = data.scopes || [];
+  if (scopes.length && !scopes.includes(PUBLISH)) {
+    throw new HttpError(400, 'The login has no permission to publish. In the Meta app, add instagram_content_publish to the Unified login configuration, then connect again.');
+  }
+  const granted = (data.granular_scopes || []).find((g) => g.scope === PUBLISH)?.target_ids || [];
+  const wanted = String(env.INSTAGRAM_ACCOUNT_ID || '').trim();
+  if (wanted) {
+    if (granted.length && !granted.includes(wanted)) throw new HttpError(400, 'The Instagram account in INSTAGRAM_ACCOUNT_ID was not picked when you connected. Connect again and pick it.');
+    return { id: wanted, expiresAt: Number(data.expires_at) || 0 };
+  }
+  if (granted.length > 1) throw new HttpError(400, 'More than one Instagram account was picked. Connect again and pick only the one to post to.');
+  if (!granted.length) throw new HttpError(400, 'Meta did not say which Instagram account was picked. Connect again and pick your Instagram account.');
+  return { id: String(granted[0]), expiresAt: Number(data.expires_at) || 0 };
 }
 
 export async function finishConnect(env, params) {
@@ -45,25 +81,17 @@ export async function finishConnect(env, params) {
     throw new HttpError(400, 'This Instagram sign-in is old or was not started from your admin. Press Connect again.');
   }
   await env.ADMIN_KV.delete(`instagram:state:${state}`);
-  const sr = await fetch(SHORT_TOKEN, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: env.INSTAGRAM_APP_ID, client_secret: env.INSTAGRAM_APP_SECRET, grant_type: 'authorization_code', redirect_uri: REDIRECT_URI, code }),
-  });
-  const short = await sr.json().catch(() => ({}));
-  const shortToken = short.access_token || short.data?.[0]?.access_token;
-  if (!sr.ok || !shortToken) throw new HttpError(502, `Instagram refused the sign-in: ${short.error_message || short.error?.message || sr.status}`);
-  const lr = await fetch(`${GRAPH}/access_token?${new URLSearchParams({ grant_type: 'ig_exchange_token', client_secret: env.INSTAGRAM_APP_SECRET, access_token: shortToken })}`);
-  const long = await lr.json().catch(() => ({}));
-  if (!lr.ok || !long.access_token) throw new HttpError(502, 'Instagram signed you in but would not give a lasting login.');
-  const login = { token: long.access_token, expiresAt: Date.now() + (Number(long.expires_in) || 60 * 86400) * 1000, renewedAt: Date.now() };
-  const me = await (await call(env, login, 'GET', `/me?fields=user_id,username,account_type`)).json().catch(() => ({}));
-  const id = String(me.user_id || me.id || '');
-  if (!id) throw new HttpError(502, 'Instagram signed you in but would not say who you are.');
-  if (me.account_type && !/BUSINESS|CREATOR|MEDIA_CREATOR/i.test(me.account_type)) {
-    throw new HttpError(400, 'This is a personal Instagram account. Switch it to a professional (creator) account in the Instagram app, then connect again.');
-  }
-  Object.assign(login, { id, username: me.username || '' });
+  const t = await graphJson(await fetch(`${GRAPH}/${version(env)}/oauth/access_token?${new URLSearchParams({
+    client_id: env.INSTAGRAM_APP_ID, client_secret: env.INSTAGRAM_APP_SECRET, redirect_uri: REDIRECT_URI, code,
+  })}`));
+  if (!t.ok || !t.j?.access_token) throw new HttpError(502, `Meta refused the sign-in: ${t.msg}`);
+  const token = t.j.access_token;
+  const acct = await pickAccount(env, token);
+  // A system-user login never runs out (expires_at 0); a user login says when it does.
+  const expiresAt = acct.expiresAt ? acct.expiresAt * 1000 : 0;
+  const login = { token, id: acct.id, username: '', expiresAt, renewedAt: Date.now() };
+  const me = await (await call(env, login, 'GET', `/${acct.id}?fields=username,name`)).json().catch(() => ({}));
+  login.username = me.username || '';
   await env.ADMIN_KV.put(LOGIN_KEY, JSON.stringify(login));
   return { username: login.username, expiresAt: login.expiresAt };
 }
@@ -72,28 +100,21 @@ async function readLogin(env) {
   try { return JSON.parse((await env.ADMIN_KV.get(LOGIN_KEY)) || 'null'); } catch { return null; }
 }
 
+const lasts = (login) => !login.expiresAt || login.expiresAt > Date.now() + 60_000;
+
 export async function loginStatus(env) {
   if (!isSetUp(env)) return { setup: false, connected: false };
   const login = await readLogin(env);
   if (!login?.token) return { setup: true, connected: false };
-  return { setup: true, connected: login.expiresAt > Date.now() + 60_000, name: login.username ? `@${login.username}` : '', expiresAt: login.expiresAt };
+  return { setup: true, connected: lasts(login), name: login.username ? `@${login.username}` : '', expiresAt: login.expiresAt || null };
 }
 
-/** The login, renewed for another 60 days when it is over a day old and has under 30 days left. */
+/** The login. A system-user login never runs out, so there is nothing to renew. */
 export async function requireLogin(env) {
   needSetup(env);
   const login = await readLogin(env);
-  if (!login?.token) throw new HttpError(409, 'Connect Instagram first.', RECONNECT);
-  if (login.expiresAt <= Date.now() + 60_000) throw new HttpError(409, 'Your Instagram login ran out. Press Connect Instagram, then retry.', RECONNECT);
-  if (login.expiresAt - Date.now() < 30 * DAY && Date.now() - (login.renewedAt || 0) > DAY) {
-    const r = await fetch(`${GRAPH}/refresh_access_token?${new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: login.token })}`);
-    const t = await r.json().catch(() => ({}));
-    if (r.ok && t.access_token) {
-      const fresh = { ...login, token: t.access_token, expiresAt: Date.now() + (Number(t.expires_in) || 60 * 86400) * 1000, renewedAt: Date.now() };
-      await env.ADMIN_KV.put(LOGIN_KEY, JSON.stringify(fresh));
-      return fresh;
-    }
-  }
+  if (!login?.token || !login.id) throw new HttpError(409, 'Connect Instagram first.', RECONNECT);
+  if (!lasts(login)) throw new HttpError(409, 'Your Instagram login ran out. Press Connect Instagram, then retry.', RECONNECT);
   return login;
 }
 

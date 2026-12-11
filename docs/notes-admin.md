@@ -186,20 +186,31 @@ you press Schedule, and **Unschedule** takes it back while nothing has gone out.
    - Pages → Settings → Variables and Secrets → Production: `VIDEO_SECRET` (encrypted).
    - GitHub repo → Settings → Secrets and variables → Actions → New repository
      secret: `VIDEO_SECRET`.
-3. **YouTube** uses the Google project from step 1.
-   *Catch:* Google keeps videos uploaded through an API project that it has not
-   audited **private**, even with a publish time. Fill in Google's *YouTube API
-   Services audit and quota extension* form for the project. Until it passes,
-   the panel tells you after the slot, and you make the video public in
-   YouTube Studio with one click.
-4. **Instagram.** The account must be a professional one (Creator or Business).
-   On developers.facebook.com create an app with the *Instagram API with
-   Instagram login* use case, add your Instagram account under App roles, and
-   set the redirect URL to
-   `https://kashish-kapoor.pages.dev/admin/api/instagram/callback`. Add the
-   Instagram app ID and secret from that setup page as `INSTAGRAM_APP_ID` and
-   `INSTAGRAM_APP_SECRET` (encrypted) in Pages. Instagram fetches the video from
-   a signed link on this site that runs out after 6 hours.
+3. **YouTube** uses the Google project from step 1. Google's *Quota and
+   Compliance Audits* page (checked December 2026) says uploads from projects it
+   has not audited are no longer kept private, so no audit is needed for a
+   handful of videos a day (the default quota allows 100 uploads a day). If a
+   video still stays private after its slot, the panel says so, and you make it
+   public in YouTube Studio with one click.
+4. **Instagram.** The account must be a professional one (Creator or Business),
+   and public. Meta apps made since late 2026 only get Meta's *Unified login*
+   (the old *Instagram login* is "not available for newer apps"):
+   - On developers.facebook.com create an app with the *Manage messaging &
+     content on Instagram* use case.
+   - In that use case → *API setup with Unified login*: *Create new
+     configuration* with a **System-user access token** that never expires and
+     the permissions `instagram_basic` and `instagram_content_publish`. Copy
+     its **Configuration ID**.
+   - Register the redirect URL
+     `https://kashish-kapoor.pages.dev/admin/api/instagram/callback` on the same page.
+   - In Pages add `INSTAGRAM_APP_ID` (the App ID from App settings → Basic),
+     `INSTAGRAM_APP_SECRET` (the App secret, encrypted) and
+     `INSTAGRAM_CONFIG_ID` (the Configuration ID).
+   - When you press Connect, pick your business portfolio and your Instagram
+     account. If Meta doesn't say which account was picked, add its id as
+     `INSTAGRAM_ACCOUNT_ID` and connect again.
+   Instagram fetches the video from a signed link on this site that runs out
+   after 6 hours.
 5. **LinkedIn and X** use the logins you already connected for notes. X bills
    each post against your API credits.
 6. Redeploy, open a video, and press *Connect* next to Google Drive, YouTube

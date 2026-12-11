@@ -77,13 +77,13 @@ let drive;
 function resetEnv() {
   env = {
     ADMIN_KV: fakeKV(), VIDEO_SECRET: SECRET,
-    YOUTUBE_CLIENT_ID: 'y', YOUTUBE_CLIENT_SECRET: 'y', INSTAGRAM_APP_ID: 'i', INSTAGRAM_APP_SECRET: 'i',
+    YOUTUBE_CLIENT_ID: 'y', YOUTUBE_CLIENT_SECRET: 'y', INSTAGRAM_APP_ID: 'i', INSTAGRAM_APP_SECRET: 'i', INSTAGRAM_CONFIG_ID: 'cfg',
     LINKEDIN_CLIENT_ID: 'l', LINKEDIN_CLIENT_SECRET: 'l', X_CLIENT_ID: 'x', X_CLIENT_SECRET: 'x', OPENROUTER_API_KEY: 'or',
   };
   const kv = env.ADMIN_KV.m;
   kv.set('planner:board', JSON.stringify({ items: [{ id: ID, slug: 'foxconn', title: 'Why Foxconn builds AI servers', line: 'The line', status: 'Shot', post: DAY, shoot: '', platforms: ['YouTube', 'Instagram', 'LinkedIn', 'X'], notes: '', order: 1 }], updated: 1 }));
   kv.set('youtube:login', JSON.stringify({ refresh: 'r', token: 'yt', expiresAt: FAR, handle: '@me' }));
-  kv.set('instagram:login', JSON.stringify({ token: 'ig', id: '1789', username: 'me', expiresAt: FAR, renewedAt: Date.now() }));
+  kv.set('instagram:login', JSON.stringify({ token: 'ig', id: '1789', username: 'me', expiresAt: 0, renewedAt: Date.now() }));
   kv.set('linkedin:login', JSON.stringify({ token: 'li', person: 'urn:li:person:1', expiresAt: FAR, name: 'Me' }));
   kv.set('drive:login', JSON.stringify({ refresh: 'dr', token: 'dt', expiresAt: FAR, email: 'me@example.com' }));
   kv.set('x:login', JSON.stringify({ token: 'xt', refresh: 'xr', expiresAt: FAR, username: 'me' }));
@@ -105,10 +105,10 @@ async function fakeFetch(url, init = {}) {
   if (line === 'GET www.googleapis.com/youtube/v3/videos') return res({ items: platform.ytGone ? [] : [{ status: { privacyStatus: platform.ytPublic ? 'public' : 'private' } }] });
   if (line === 'PUT www.googleapis.com/youtube/v3/videos') { platform.ytUnscheduled = JSON.parse(init.body); return res({}); }
   // Instagram
-  if (line === 'POST graph.instagram.com/v23.0/1789/media') { platform.igBody = JSON.parse(init.body); return res({ id: 'cont1' }); }
-  if (line === 'GET graph.instagram.com/v23.0/cont1') return res({ status_code: platform.igReady ? 'FINISHED' : 'IN_PROGRESS' });
-  if (line === 'POST graph.instagram.com/v23.0/1789/media_publish') return res({ id: 'media9' });
-  if (line === 'GET graph.instagram.com/v23.0/media9') return res({ permalink: 'https://www.instagram.com/reel/abc/' });
+  if (line === 'POST graph.facebook.com/v23.0/1789/media') { platform.igBody = JSON.parse(init.body); return res({ id: 'cont1' }); }
+  if (line === 'GET graph.facebook.com/v23.0/cont1') return res({ status_code: platform.igReady ? 'FINISHED' : 'IN_PROGRESS' });
+  if (line === 'POST graph.facebook.com/v23.0/1789/media_publish') return res({ id: 'media9' });
+  if (line === 'GET graph.facebook.com/v23.0/media9') return res({ permalink: 'https://www.instagram.com/reel/abc/' });
   // LinkedIn
   if (line === 'POST api.linkedin.com/rest/videos') {
     if (u.searchParams.get('action') === 'initializeUpload') return res({ value: { video: 'urn:li:video:7', uploadToken: 't', uploadInstructions: [{ uploadUrl: 'https://upload.linkedin.example/p1', firstByte: 0, lastByte: 5 }, { uploadUrl: 'https://upload.linkedin.example/p2', firstByte: 6, lastByte: 9 }] } });
@@ -122,6 +122,16 @@ async function fakeFetch(url, init = {}) {
   if (line.startsWith('POST api.x.com/2/media/upload/m1/')) return res({ data: {} });
   if (line === 'GET api.x.com/2/media/upload') return res({ data: { processing_info: { state: platform.xReady ? 'succeeded' : 'in_progress' } } });
   if (line === 'POST api.x.com/2/tweets') { platform.xPost = JSON.parse(init.body); return res({ data: { id: '999' } }); }
+  // Meta's Unified login
+  if (line === 'GET graph.facebook.com/v23.0/oauth/access_token') {
+    platform.igExchange = Object.fromEntries(u.searchParams);
+    return platform.igRefuse ? res({ error: { message: 'Invalid code' } }, 400) : res({ access_token: 'suat', token_type: 'bearer' });
+  }
+  if (line === 'GET graph.facebook.com/v23.0/debug_token') {
+    return res({ data: { is_valid: true, expires_at: 0, scopes: platform.igScopes || ['instagram_basic', 'instagram_content_publish'],
+      granular_scopes: [{ scope: 'instagram_content_publish', target_ids: platform.igTargets || ['1789'] }] } });
+  }
+  if (line === 'GET graph.facebook.com/v23.0/1789') return res({ id: '1789', username: 'kk' });
   return res({ error: `unexpected ${line}` }, 500);
 }
 
@@ -493,4 +503,58 @@ test('the job: an error while posting is never retried by itself (it may have go
   assert.match(rec().posts.X.error, /in case it went out/);
   assert.equal(rec().posts.LinkedIn.state, 'posted', 'the others still go out');
   assert.equal(board().status, 'Scheduled', 'not Posted while one failed');
+});
+
+/* ─── Connecting Instagram (Meta's Unified login) ─── */
+test('Instagram connects through Unified login with the configuration, and the login never runs out', async () => {
+  env.ADMIN_KV.m.delete('instagram:login');
+  let st = await api('GET', 'instagram/status');
+  assert.deepEqual(st.body, { setup: true, connected: false });
+  const go = await api('GET', 'instagram/connect');
+  assert.equal(go.status, 302);
+  const to = new URL(go.headers.get('Location'));
+  assert.equal(`${to.host}${to.pathname}`, 'www.facebook.com/v23.0/dialog/oauth');
+  assert.equal(to.searchParams.get('config_id'), 'cfg');
+  assert.equal(to.searchParams.get('client_id'), 'i');
+  assert.equal(to.searchParams.get('redirect_uri'), `${ORIGIN}/admin/api/instagram/callback`);
+  assert.equal(to.searchParams.get('scope'), null);
+  const state = to.searchParams.get('state');
+  const back = await api('GET', `instagram/callback?code=abc%23_&state=${state}`);
+  assert.equal(back.status, 200, back.body);
+  assert.match(back.body, /Posting as @kk/);
+  assert.equal(platform.igExchange.code, 'abc');
+  const login = JSON.parse(env.ADMIN_KV.m.get('instagram:login'));
+  assert.equal(login.id, '1789');
+  assert.equal(login.token, 'suat');
+  assert.equal(login.expiresAt, 0);
+  st = await api('GET', 'instagram/status');
+  assert.equal(st.body.connected, true);
+  assert.equal(st.body.name, '@kk');
+  // The same sign-in can't be used twice.
+  assert.equal((await api('GET', `instagram/callback?code=abc&state=${state}`)).status, 400);
+});
+
+test('Instagram connect refuses a login with no publish permission, or with no or several accounts', async () => {
+  env.ADMIN_KV.m.delete('instagram:login');
+  const start = async () => new URL((await api('GET', 'instagram/connect')).headers.get('Location')).searchParams.get('state');
+  platform.igScopes = ['instagram_basic'];
+  assert.match((await api('GET', `instagram/callback?code=a&state=${await start()}`)).body, /no permission to publish/);
+  platform.igScopes = undefined;
+  platform.igTargets = ['1789', '2000'];
+  assert.match((await api('GET', `instagram/callback?code=a&state=${await start()}`)).body, /More than one Instagram account/);
+  env.INSTAGRAM_ACCOUNT_ID = '1789';
+  assert.equal((await api('GET', `instagram/callback?code=a&state=${await start()}`)).status, 200);
+  delete env.INSTAGRAM_ACCOUNT_ID;
+  env.ADMIN_KV.m.delete('instagram:login');
+  platform.igTargets = [];
+  assert.match((await api('GET', `instagram/callback?code=a&state=${await start()}`)).body, /did not say which Instagram account/);
+  platform.igRefuse = true;
+  assert.match((await api('GET', `instagram/callback?code=a&state=${await start()}`)).body, /Meta refused the sign-in: Invalid code/);
+  assert.equal(env.ADMIN_KV.m.get('instagram:login'), undefined);
+});
+
+test('Instagram is not set up without the configuration id', async () => {
+  delete env.INSTAGRAM_CONFIG_ID;
+  assert.deepEqual((await api('GET', 'instagram/status')).body, { setup: false, connected: false });
+  assert.match((await api('GET', 'instagram/connect')).body.error, /INSTAGRAM_CONFIG_ID/);
 });
