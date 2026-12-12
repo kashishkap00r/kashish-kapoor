@@ -162,9 +162,12 @@ you press Schedule, and **Unschedule** takes it back while nothing has gone out.
   - *Instagram, LinkedIn, X*: uploaded 90 minutes before, so processing is
     done, then posted at the slot by the posting job.
   - *Substack*: has no posting API. Download the video and copy a caption.
-- **The posting job** runs every 5 minutes (`.github/workflows/video-tick.yml`
-  knocks on `/api/video-tick`). GitHub can run it a few minutes late, so
-  Instagram, LinkedIn and X can go out a few minutes after the slot.
+- **The posting job** runs every 5 minutes: a small Cloudflare Worker
+  (`workers/video-timer`, deployed with the site from main) knocks on
+  `/api/video-tick`. GitHub's own timer skipped most runs, so
+  `.github/workflows/video-tick.yml` is now only for running the job by hand.
+  The Worker gets `VIDEO_SECRET` from the GitHub secret, and the
+  `CLOUDFLARE_API_TOKEN` needs the *Workers Scripts: Edit* permission.
 - **If a post fails**, the panel says why and offers **Retry**. A post that
   failed *while posting* is never retried by itself, since it may have gone out:
   check the platform first. A post still not out 6 hours after its slot stops.

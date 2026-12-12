@@ -4,9 +4,9 @@ name: Video posting job
 # The site does the work (src/lib/video-api.mjs); this only knocks on the door.
 # Needs the repository secret VIDEO_SECRET (the same value as in Cloudflare Pages).
 # GitHub can run a scheduled job a few minutes late; YouTube posts at its exact time on its own.
+# The 5-minute timer now runs on Cloudflare (workers/video-timer), because
+# GitHub skipped most scheduled runs. This job stays for running by hand.
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 concurrency:

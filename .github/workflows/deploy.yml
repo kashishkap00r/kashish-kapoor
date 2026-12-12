@@ -50,3 +50,18 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: b2dfdac02cef3faa89aec67a542c52cd
           command: pages deploy dist --project-name=kashish-kapoor --branch=${{ github.ref_name }}
+
+      # The posting job's 5-minute timer (workers/video-timer). Production only.
+      # Copies VIDEO_SECRET from the GitHub secrets into the Worker.
+      - name: Deploy the video posting timer
+        if: github.ref == 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v3
+        env:
+          VIDEO_SECRET: ${{ secrets.VIDEO_SECRET }}
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: b2dfdac02cef3faa89aec67a542c52cd
+          workingDirectory: workers/video-timer
+          secrets: |
+            VIDEO_SECRET
+          command: deploy
