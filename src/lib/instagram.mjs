@@ -165,9 +165,12 @@ async function call(env, login, method, path, body) {
   throw new HttpError(502, `Instagram error ${r.status}: ${e.error_user_msg || e.message || r.statusText}`);
 }
 
-/** Step 1: Instagram starts fetching the video. Returns the container id. */
+/** Step 1: Instagram starts fetching the video. Returns the container id.
+ * Every Reel goes out as a trial reel (owner's choice, 2026-12-14): shown to non-followers first,
+ * and Instagram shares it with followers by itself if it does well (SS_PERFORMANCE). */
+export const TRIAL = { graduation_strategy: 'SS_PERFORMANCE' };
 export async function startReel(env, login, { videoUrl, caption }) {
-  const j = await (await call(env, login, 'POST', `/${login.id}/media`, { media_type: 'REELS', video_url: videoUrl, caption, share_to_feed: true })).json().catch(() => ({}));
+  const j = await (await call(env, login, 'POST', `/${login.id}/media`, { media_type: 'REELS', video_url: videoUrl, caption, share_to_feed: true, trial_params: TRIAL })).json().catch(() => ({}));
   if (!j?.id) throw new HttpError(502, 'Instagram did not take the Reel.');
   return String(j.id);
 }

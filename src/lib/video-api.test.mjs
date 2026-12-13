@@ -532,6 +532,7 @@ test('the job: everything goes out at its time, and the video is marked posted',
   assert.deepEqual(did, ['Instagram:start:staged', 'LinkedIn:start:staged', 'X:start:staged']);
   assert.match(platform.igBody.video_url, /^https:\/\/kashish-kapoor\.pages\.dev\/api\/video-file\?k=1File/);
   assert.equal(platform.igBody.caption, CAPTION);
+  assert.deepEqual(platform.igBody.trial_params, { graduation_strategy: 'SS_PERFORMANCE' }, 'every Reel is a trial reel that graduates by itself if it does well');
   // The signed link Instagram got really serves the file (and only until it runs out).
   const link = new URL(platform.igBody.video_url);
   const served = await fileRequest(new Request(link), env);
