@@ -405,19 +405,27 @@ async function openScripts() {
 function scriptHTML(s) {
   const id = esc(s.id);
   const locked = !!s.hasDraft;
-  return `<article class="vx-script"><h4>${esc(dayShort(s.day))} · ${esc(s.title)}</h4><p class="k">${s.edited ? 'Edited by you' : 'Written by Claude'}${locked ? ' · a draft is made from this script, so it is read only' : ''}</p><textarea class="vx-body" aria-label="Script: ${esc(s.title)}" data-field="script-${id}" data-orig="${esc(s.text)}" rows="10" ${locked ? 'readonly' : ''}>${esc(s.text)}</textarea>${locked ? '' : `<div class="vx-row"><span></span><button type="button" class="vx-btn" data-act="script" data-id="${id}" data-go="script-${id}" disabled>Save</button></div>`}</article>`;
+  const who = s.final ? 'Final · your version' : s.edited ? 'Edited by you' : 'Written by Claude';
+  const buttons = `<div class="vx-row"><button type="button" class="vx-ghost" data-act="script" data-id="${id}" data-go="script-${id}" disabled>Save</button><button type="button" class="vx-btn" data-act="scriptfinal" data-id="${id}" data-final="script-${id}" data-isfinal="${s.final ? 1 : 0}" ${s.final ? 'disabled' : ''}>${s.final ? 'Final ✓' : 'Save as final'}</button></div>`;
+  return `<article class="vx-script"><h4>${esc(dayShort(s.day))} · ${esc(s.title)}</h4><p class="k" data-who="script-${id}">${who}${locked ? ' · a draft is made from this script, so it is read only' : ''}</p><textarea class="vx-body" aria-label="Script: ${esc(s.title)}" data-field="script-${id}" data-orig="${esc(s.text)}" rows="10" ${locked ? 'readonly' : ''}>${esc(s.text)}</textarea>${locked ? '' : buttons}</article>`;
 }
 
-async function saveScript(id) {
+/** Save keeps it a work in progress; Save as final marks the script to shoot, and Claude then
+ * learns from how your version differs from its own (once per version, on the laptop). */
+async function saveScript(id, final = false) {
   const t = scrEl.querySelector(`[data-field="script-${id}"]`);
   if (!t) return;
   const text = t.value;
   try {
-    await api('video/script', { id, text });
+    await api('video/script', { id, text, final });
     t.dataset.orig = text;
-    const b = scrEl.querySelector(`[data-go="script-${id}"]`);
-    if (b) b.disabled = true;
-    say('Script saved.');
+    const save = scrEl.querySelector(`[data-go="script-${id}"]`);
+    if (save) save.disabled = true;
+    const fin = scrEl.querySelector(`[data-final="script-${id}"]`);
+    if (fin) { fin.dataset.isfinal = final ? '1' : '0'; fin.disabled = final; fin.textContent = final ? 'Final ✓' : 'Save as final'; }
+    const who = scrEl.querySelector(`[data-who="script-${id}"]`);
+    if (who) who.textContent = final ? 'Final · your version' : 'Edited by you';
+    say(final ? 'Saved as final. Claude will learn from your changes for the next script.' : 'Script saved.');
   } catch (e) { say(e.message, true); }
 }
 
@@ -457,6 +465,7 @@ function onClick(e) {
     retry: retryPost,
     testmail: () => testMail(el),
     script: () => saveScript(el.dataset.id),
+    scriptfinal: () => saveScript(el.dataset.id, true),
   };
   actions[el.dataset.act]?.();
 }
@@ -468,6 +477,12 @@ function onInput(e) {
   if (!f) return;
   const b = [...root.querySelectorAll('[data-go]')].find((x) => x.dataset.go === f);
   if (b) b.disabled = f === 'note' ? !t.value.trim() : t.value === (t.dataset.orig ?? '');
+  const fin = root.querySelector(`[data-final="${f}"]`);
+  if (fin) {
+    const changed = t.value !== (t.dataset.orig ?? '');
+    fin.disabled = fin.dataset.isfinal === '1' && !changed;
+    fin.textContent = fin.disabled ? 'Final ✓' : 'Save as final';
+  }
 }
 
 /* ─── Showing the tab: #videos in the hash ─── */

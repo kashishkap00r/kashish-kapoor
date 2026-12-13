@@ -412,3 +412,18 @@ test('test email: sends one to the owner, names missing settings, and explains a
   globalThis.fetch = async () => new Response(JSON.stringify({ success: false, errors: [{ message: 'recipient_plan_restricted' }] }), { status: 403 });
   await assert.rejects(sendTestMail(env), (e) => e.status === 502 && /recipient_plan_restricted.*example\.com is onboarded/.test(e.message));
 });
+
+test('queue: a script saved as final, and different from Claude\'s, is offered to learn from', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'learn111', { day: '2026-12-20', scriptEdit: 'Your bill went up.', scriptFinal: true });
+  await seed(kv, 'work:learn111', { script: { text: 'Fares rose 40%.', visuals: [] }, raw: 'none', drafts: [] });
+  await seedVideo(kv, 'learn222', { day: '2026-12-21', scriptEdit: 'Not final yet.' });
+  await seed(kv, 'work:learn222', { script: { text: 'Claude.', visuals: [] }, raw: 'none', drafts: [] });
+  await seedVideo(kv, 'learn333', { day: '2026-12-22', scriptEdit: 'Same. ', scriptFinal: true });
+  await seed(kv, 'work:learn333', { script: { text: 'Same.', visuals: [] }, raw: 'none', drafts: [] });
+  const body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.deepEqual(body.learn.map((l) => l.id), ['learn111']);
+  assert.equal(body.learn[0].original, 'Fares rose 40%.');
+  assert.equal(body.learn[0].edited, 'Your bill went up.');
+});

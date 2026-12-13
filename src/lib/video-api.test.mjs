@@ -501,12 +501,19 @@ test('the scripts list holds only ready scripts that are not approved, with the 
   let r = await api('GET', 'video/scripts');
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.scripts.map((s) => s.id), [ready]);
-  assert.deepEqual(r.body.scripts[0], { id: ready, day: DAY, title: 'Plain script', text: 'A hook with no numbers.', edited: false, hasDraft: false });
+  assert.deepEqual(r.body.scripts[0], { id: ready, day: DAY, title: 'Plain script', text: 'A hook with no numbers.', edited: false, final: false, hasDraft: false });
   const edit = await api('POST', 'video/script', { id: ready, text: 'My hook.' });
   assert.equal(edit.status, 200);
   r = await api('GET', 'video/scripts');
   assert.equal(r.body.scripts[0].text, 'My hook.');
   assert.equal(r.body.scripts[0].edited, true);
+  assert.equal(r.body.scripts[0].final, false);
+  await api('POST', 'video/script', { id: ready, text: 'My final hook.', final: true });
+  r = await api('GET', 'video/scripts');
+  assert.equal(r.body.scripts[0].final, true, 'Save as final marks it');
+  await api('POST', 'video/script', { id: ready, text: 'Changed my mind.' });
+  r = await api('GET', 'video/scripts');
+  assert.equal(r.body.scripts[0].final, false, 'a plain Save after that is a work in progress again');
 });
 
 /* ─── The job ─── */

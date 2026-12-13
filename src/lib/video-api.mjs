@@ -11,6 +11,7 @@
 //   GET  video?id=            one video with its script and drafts
 //   GET  video/file?id=&v=    a draft from Drive, to watch (byte ranges)
 //   GET  video/scripts        every ready script, for the Scripts page
+//   POST video/script         saves your script; final: true also has the laptop learn from your edit
 //   POST video/fill           puts an idea on a free day
 //   POST video/approve        your yes for one exact draft: it goes out at 6 pm on its day
 //   POST video/takeback       takes the yes back, while nothing has gone out
@@ -377,7 +378,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
         const work = await getWork(env, id);
         const script = scriptOf(video, work);
         if (!scriptReady(script)) continue;
-        scripts.push({ id, day: video.day, title: video.title, text: script.text, edited: !!video.scriptEdit, hasDraft: !!latestDraft(work) });
+        scripts.push({ id, day: video.day, title: video.title, text: script.text, edited: !!video.scriptEdit, final: !!video.scriptFinal, hasDraft: !!latestDraft(work) });
       }
       scripts.sort((a, b) => (a.day < b.day ? -1 : 1));
       return json({ scripts });
@@ -462,6 +463,9 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const work = await getWork(env, body.id);
       if (video.approved || latestDraft(work)) throw new HttpError(409, 'A cut has already been made from this script, so it can no longer change.');
       video.scriptEdit = longText(body.text, 20000);
+      // "Save as final": this is the script to shoot, and the laptop learns from how it differs
+      // from Claude's. A plain Save after that makes it a work in progress again.
+      video.scriptFinal = body.final === true;
       await putRecord(env, body.id, video);
       return json({ video: shape(video, work) });
     }

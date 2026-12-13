@@ -104,6 +104,7 @@ function queueOf(items) {
   const toScript = [];
   const toEdit = [];
   const fixes = [];
+  const learn = [];
   for (const { id, rec, work } of items) {
     const base = { id, day: rec.day, noteSlug: rec.noteSlug, title: rec.title };
     const script = rec.scriptEdit || work.script?.text || '';
@@ -112,24 +113,27 @@ function queueOf(items) {
     const lastNote = (rec.notYet || []).reduce((a, n) => (!a || n.v > a.v ? n : a), null);
     const lastV = lastNote ? lastNote.v : 0;
     if (work.raw === 'in' && !(newest && newest.v > lastV)) toEdit.push({ ...base, script });
+    // Saved as final and different from Claude's: the laptop writes the lesson (once per version).
+    const claude = work.script?.text || '';
+    if (rec.scriptFinal && rec.scriptEdit && claude && rec.scriptEdit.trim() !== claude.trim()) learn.push({ ...base, original: claude, edited: rec.scriptEdit });
     if (lastNote && newest && lastNote.v >= newest.v) fixes.push({ id, v: lastNote.v, note: line(lastNote.note, 500) });
   }
   toScript.sort(byDay);
   toEdit.sort(byDay);
-  return { toScript, toEdit, fixes };
+  return { toScript, toEdit, fixes, learn };
 }
 
 /* ─── Worker routes ─── */
 
 async function queue(request, env, now) {
   const items = await loadAll(env, now);
-  const { toScript, toEdit, fixes } = queueOf(items);
+  const { toScript, toEdit, fixes, learn } = queueOf(items);
   const dismissed = await readJSON(env, DISMISSED_KEY, []);
   const dismissedList = Array.isArray(dismissed) ? dismissed.map((k) => line(k, 200)) : [];
   const ideas = await readJSON(env, IDEAS_KEY, []);
   const shown = (Array.isArray(ideas) ? ideas : []).filter((i) => !dismissedList.includes(i?.key));
   return {
-    now, time: DEFAULT_TIME, toScript, toEdit, fixes,
+    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn,
     ideasWanted: Math.max(0, MAX_IDEAS - shown.length),
     dismissed: dismissedList,
   };

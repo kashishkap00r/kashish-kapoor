@@ -88,7 +88,7 @@ export function captionProblems(c, platforms) {
 }
 
 /* ─── Records ─── */
-export const emptyRecord = () => ({ id: '', day: '', noteSlug: '', title: '', caption: '', scriptEdit: '', approved: null, notYet: [], created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
+export const emptyRecord = () => ({ id: '', day: '', noteSlug: '', title: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
 export function readRecord(raw) {
   if (!raw) return emptyRecord();
   try {
@@ -101,6 +101,7 @@ export function readRecord(raw) {
       title: oneLine(r.title, 200),
       caption: text(r.caption, 3000),
       scriptEdit: text(r.scriptEdit, 20000),
+      scriptFinal: r.scriptFinal === true,
       approved: r.approved && typeof r.approved === 'object' ? r.approved : null,
       notYet: Array.isArray(r.notYet) ? r.notYet : [],
       created: Number(r.created) || 0,
@@ -213,7 +214,7 @@ export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT
 /* ─── The calendar: days, filling, approving (content machine) ───
  * Every calendar day is a slot for at most one video, out at DEFAULT_TIME India time.
  * Two records per video, each with one writer (PRD eng review D4):
- *   video:<id>  written by the admin: { id, day, noteSlug, title, caption, scriptEdit,
+ *   video:<id>  written by the admin: { id, day, noteSlug, title, caption, scriptEdit, scriptFinal,
  *               approved: { v, driveId, at } | null, notYet: [{ v, note, at }], at, posts }
  *   work:<id>   written by the laptop: { script: { text, visuals: [{ claim, source, kind }] },
  *               raw: 'none' | 'in', drafts: [{ v, driveId, at }] }
