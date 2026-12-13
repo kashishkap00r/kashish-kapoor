@@ -717,3 +717,9 @@ test('accounts: Drive and the four places, each with its connect path, and never
   for (const a of r.body.accounts) assert.deepEqual(Object.keys(a).sort(), ['as', 'broken', 'connected', 'name', 'path', 'setup']);
   assert.doesNotMatch(JSON.stringify(r.body), /token|refresh|secret/i);
 });
+
+test('test email route: says which settings are missing instead of failing quietly', async () => {
+  const r = await api('POST', 'video/testmail', {});
+  assert.equal(r.status, 503);
+  assert.match(r.body.error, /EMAIL_TOKEN/);
+});

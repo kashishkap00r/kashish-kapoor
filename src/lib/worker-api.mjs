@@ -306,6 +306,21 @@ export async function runNudges(env, now = Date.now()) {
 }
 
 /**
+ * The /admin "Send a test email" button: one email now, or a plain reason it cannot go.
+ * Nudges only log a refusal (no one sees the log), so this is how the owner checks the setup.
+ */
+export async function sendTestMail(env) {
+  const missing = ['CF_ACCOUNT_ID', 'EMAIL_TOKEN', 'NUDGE_FROM', 'OWNER_EMAIL'].filter((k) => !env[k]);
+  if (missing.length) throw new HttpError(503, `Reminder emails need ${missing.join(', ')} in Cloudflare (Settings, Variables and Secrets), then a redeploy.`);
+  try {
+    await sendMail(env, 'Test: reminder emails work', 'This is the test from /admin. Reminders about scripts, cuts and failed posts will arrive like this.');
+  } catch (e) {
+    throw new HttpError(502, `${e.message}. Check that ${env.NUDGE_FROM.split('@')[1] || 'the domain'} is onboarded in Email Sending, your address is verified, and the token has Email Sending Edit.`);
+  }
+  return { to: env.OWNER_EMAIL };
+}
+
+/**
  * Sends one plain-text email to OWNER_EMAIL through the Cloudflare Email Sending REST API.
  * On the free Workers plan it only delivers to verified destination addresses, which the
  * owner's own address is. Throws on any refusal so the caller can log it.
@@ -363,10 +378,11 @@ export async function icsRequest(request, env, now = Date.now()) {
   if (!env.ICS_SECRET || !(await sameSecret(key, env.ICS_SECRET))) return new Response('Not found.', { status: 404 });
   const index = await readIndex(env);
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//kashishkapoor.com//content machine//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:kashishkapoor.com videos'];
-  for (const id of Object.keys(index)) {
+  // Google Calendar re-fetches this feed every few hours: read only the recent window, like the queue.
+  for (const id of recentIds(index, now, LIVE_DAYS)) {
     const rec = await loadVideo(env, id);
     if (!rec) continue;
-    const day = index[id]?.day || rec.day;
+    const day = index[id].day;
     if (!isDay(day)) continue;
     const work = await readWork(env, id);
     const word = dayWord(rec, work);

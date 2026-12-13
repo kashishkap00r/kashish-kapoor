@@ -158,7 +158,20 @@ async function loadAccounts() {
   try { list = (await api('video/accounts')).accounts || []; } catch { return; }
   const off = list.filter((a) => !a.connected);
   const row = (a) => `<div class="vx-item"><span class="vx-when">${a.connected ? '✓' : a.broken ? '!' : ''}</span><p>${esc(a.name)}<small>${a.connected ? `Connected${a.as ? ` as ${esc(a.as)}` : ''}` : !a.setup ? 'Not set up in Cloudflare yet (see the setup guide)' : a.broken ? 'The login ended. Connect again.' : 'Not connected'}</small></p>${a.setup && !a.connected ? `<a class="vx-ghost" href="${API}${esc(a.path)}/connect" target="_blank" rel="noopener">Connect</a>` : ''}</div>`;
-  accEl.innerHTML = `<h3>Accounts${off.length ? ` · ${off.length} to connect` : ''}</h3>${list.map(row).join('')}`;
+  const mail = '<div class="vx-item"><span class="vx-when"></span><p>Reminder emails<small>Script ready, cut ready, a failed post, a quiet laptop</small></p><button type="button" class="vx-ghost" data-act="testmail">Send a test</button></div>';
+  accEl.innerHTML = `<h3>Accounts${off.length ? ` · ${off.length} to connect` : ''}</h3>${list.map(row).join('')}${mail}`;
+}
+
+async function testMail(el) {
+  el.disabled = true;
+  try {
+    const r = await api('video/testmail', {});
+    say(`Test email sent to ${r.to}. Check your inbox (and spam, the first time).`);
+  } catch (e) {
+    say(e.message, true);
+  } finally {
+    el.disabled = false;
+  }
 }
 
 /* ─── Sheets: one place (#vx-sheet). Phones: a bottom sheet over a dim; wide screens: in place. ─── */
@@ -442,6 +455,7 @@ function onClick(e) {
     clearno: () => { W.clear = false; paintSheet(); },
     clearyes: clearDay,
     retry: retryPost,
+    testmail: () => testMail(el),
     script: () => saveScript(el.dataset.id),
   };
   actions[el.dataset.act]?.();

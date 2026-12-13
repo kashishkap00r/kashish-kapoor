@@ -39,7 +39,7 @@ import {
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
 } from './video-core.mjs';
-import { runNudges } from './worker-api.mjs';
+import { runNudges, sendTestMail } from './worker-api.mjs';
 import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
 import * as youtube from './youtube.mjs';
@@ -349,6 +349,8 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const row = (name, path, st) => ({ name, path, setup: !!st?.setup, connected: !!st?.connected, broken: !!st?.broken, as: st?.name || st?.handle || st?.username || '' });
       return json({ accounts: [row('Google Drive', 'drive', d), ...VIDEO_PLATFORMS.map((p) => row(p, p === 'X' ? 'x' : p.toLowerCase(), conn[p]))] });
     }
+    case 'POST video/testmail':
+      return json(await sendTestMail(env));
     case 'GET video': {
       const id = q.get('id') || '';
       const video = await requireVideo(env, id);

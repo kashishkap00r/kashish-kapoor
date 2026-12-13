@@ -90,4 +90,5 @@ test('recentIds keeps videos from the last N days and every future one', () => {
   assert.deepEqual(recentIds(index, now, 14).sort(), ['b', 'c', 'd']);
   assert.deepEqual(recentIds(index, now, 0).sort(), ['c', 'd']);
   assert.deepEqual(recentIds({}, now, 14), []);
+  assert.deepEqual(recentIds({ old: { at: 5 }, odd: { day: 'soon' }, ok: { day: '2026-12-20' } }, now, 14), ['ok'], 'planner-era leftovers without a day are skipped');
 });

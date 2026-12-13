@@ -1,7 +1,7 @@
 // node --test: the laptop worker's routes, nudges and calendar feed, against an in-memory KV.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { workerRequest, runNudges, icsRequest } from './worker-api.mjs';
+import { workerRequest, runNudges, icsRequest, sendTestMail } from './worker-api.mjs';
 
 /* ─── Fakes ─── */
 function fakeKV() {
@@ -397,4 +397,18 @@ test('nudges: a refused email is logged, not retried, and does not stop the othe
   }
   assert.equal(kv.m.has('nudge:script:refused11'), true, 'marker kept, so no email storm every 5 minutes');
   assert.match(logged.join('\n'), /recipient_plan_restricted/);
+});
+
+test('test email: sends one to the owner, names missing settings, and explains a refusal', async () => {
+  const kv = fakeKV();
+  const { env, sent } = fakeEnv(kv);
+  assert.deepEqual(await sendTestMail(env), { to: OWNER });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, OWNER);
+  assert.equal(sent[0].from, 'videos@example.com');
+
+  await assert.rejects(sendTestMail({ ...env, EMAIL_TOKEN: '', CF_ACCOUNT_ID: '' }), (e) => e.status === 503 && /CF_ACCOUNT_ID, EMAIL_TOKEN/.test(e.message));
+
+  globalThis.fetch = async () => new Response(JSON.stringify({ success: false, errors: [{ message: 'recipient_plan_restricted' }] }), { status: 403 });
+  await assert.rejects(sendTestMail(env), (e) => e.status === 502 && /recipient_plan_restricted.*example\.com is onboarded/.test(e.message));
 });

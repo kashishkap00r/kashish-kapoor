@@ -296,9 +296,11 @@ export function dayWord(video, work) {
 /**
  * The ids in the video index whose day is no more than `days` days in the past. Old, finished
  * videos stay in the index for the record, but nothing that runs every few minutes reads them,
- * so the KV reads stay flat as the calendar grows.
+ * so the KV reads stay flat as the calendar grows. Entries without a valid day are skipped.
  */
 export function recentIds(index, now, days) {
   const from = addDays(todayIST(now), -days);
-  return Object.keys(index || {}).filter((id) => String(index[id]?.day || '9999') >= from);
+  // An entry without a real day is left over from the old planner-era calendar (D7: start
+  // fresh, no migration): nothing reads it.
+  return Object.keys(index || {}).filter((id) => isDay(index[id]?.day) && index[id].day >= from);
 }
