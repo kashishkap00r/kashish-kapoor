@@ -5,9 +5,10 @@
 //   YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET   a Google Cloud OAuth client (Web application)
 //   ADMIN_KV                                    holds the login (with its refresh token)
 //
-// Two things Google decides, not this code (docs/notes-admin.md has the steps):
-// - Until Google audits the API project, YouTube keeps every video uploaded through the API
-//   private, whatever publish time it was given.
+// Things Google decides, not this code (docs/notes-admin.md has the steps):
+// - Uploads from unaudited API projects are no longer kept private (Google's "Quota and
+//   compliance audits" page and the videos resource, checked 13 Dec 2026), so publishAt works
+//   within the default quota. publishAt needs privacyStatus "private" sent with it.
 // - While the OAuth app is in "Testing", Google ends the login after 7 days.
 
 import { HttpError } from './http-error.mjs';

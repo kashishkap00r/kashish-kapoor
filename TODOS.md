@@ -12,3 +12,8 @@
 - **What:** there is no `src/pages/404.astro`, so Cloudflare Pages answers any unknown address with the homepage and status 200 (`kashishkapoor.com/nope-xyz/` → 200). Search engines count these as soft 404s, and a broken link looks like it works.
 - **Repro:** `curl -s -o /dev/null -w '%{http_code}' https://kashishkapoor.com/nope-xyz/` prints 200.
 - **Fix:** add a small 404 page in the site's style; Pages then serves it with status 404. Teach `scripts/check-site.mjs` to require `dist/404.html`.
+
+## Content machine v1.1 (decided in the eng review, 2026-12-13)
+- **FinanceRadar ideas:** add FinanceRadar stories to the idea list next to the notes (decision D1: deferred from v1). The laptop worker builds ideas in `video-studio/worker/worker.py` (`parse_notes`); a second feed goes in there, and the site's `PUT /api/worker/ideas` already takes any idea with a key and title.
+- **View counts on the calendar:** show each posted video's views per platform on its day (YouTube, Instagram, LinkedIn, X). Read them in the posting job at most once a day per video to stay inside the KV write budget (1,000 writes/day free).
+- Proof numbers are NOT deferred: every number in a v1 script needs a sourced visual (`scriptReady` in `video-core.mjs`).

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  slotAt, ist, captionProblems, cleanCaptions, defaultCaptions, nextStep, dueWork, parseRange, signFile, checkFileSig,
+  slotAt, ist, captionProblems, cleanCaptions, nextStep, dueWork, parseRange, signFile, checkFileSig,
   sameSecret, summary, allDone, anyGoneOut, readRecord, PREP_MS, STUCK_MS, LATE_MS, LIMITS,
 } from './video-core.mjs';
 
@@ -24,15 +24,12 @@ test('captions: problems are plain sentences, per place', () => {
   // Over-long text is kept, not cut, so nothing typed is lost.
   assert.equal(cleanCaptions({ youtubeTitle: 'a'.repeat(150) }).youtubeTitle.length, 150);
   assert.ok(LIMITS.youtubeTitle < 150);
-  const d = defaultCaptions({ title: 'T', line: 'The line' });
-  assert.equal(d.youtubeTitle, 'T');
-  assert.equal(d.linkedin, 'The line');
 });
 
 test('records read safely and sum up for the calendar', () => {
   assert.deepEqual(readRecord('not json').posts, {});
   const rec = { ...readRecord(null), file: { key: 'k' }, at: 5, posts: { YouTube: { state: 'posted' }, X: { state: 'staged' } } };
-  assert.deepEqual(summary(rec), { file: true, at: 5, time: '19:00', posts: { YouTube: 'posted', X: 'staged' } });
+  assert.deepEqual(summary(rec), { file: true, at: 5, time: '18:00', posts: { YouTube: 'posted', X: 'staged' } }); // every day at 6 pm (PRD 2026-12-13)
   assert.equal(allDone(rec), false);
   assert.equal(anyGoneOut(rec), true);
   assert.equal(allDone({ ...rec, posts: { YouTube: { state: 'posted' } } }), true);
@@ -98,23 +95,9 @@ test('signed file links: right key, not run out, not changed', async () => {
   assert.equal(await sameSecret('abc', 'abd'), false);
 });
 
-test('file names: by note, else by id; newest file per name; only MP4 and MOV', async () => {
-  const { fileStems, stemOf, newestByStem, typeOf } = await import('./video-core.mjs');
-  assert.deepEqual(fileStems([{ id: 'a1b2', slug: 'one' }, { id: 'c3d4', slug: '' }, { id: 'e5f6', slug: 'two' }, { id: 'g7h8', slug: 'two' }]),
-    { a1b2: 'one', c3d4: 'c3d4', e5f6: 'e5f6', g7h8: 'g7h8' });
-  assert.equal(stemOf(' Foxconn-AI.MP4 '), 'foxconn-ai');
-  assert.equal(stemOf('a.mov'), 'a');
-  assert.equal(stemOf('a.mp4.txt'), '');
-  assert.equal(stemOf('.mp4'), '');
-  const files = [
-    { id: '1aaaaaaaaaaa', name: 'x.mp4', modified: 1 },
-    { id: '1bbbbbbbbbbb', name: 'X.mov', modified: 3 },
-    { id: '1ccccccccccc', name: 'y.mp4', modified: 2 },
-    { id: 'bad id', name: 'z.mp4', modified: 9 },
-  ];
-  const by = newestByStem(files);
-  assert.deepEqual(Object.keys(by).sort(), ['x', 'y']);
-  assert.equal(by.x.id, '1bbbbbbbbbbb');
+test('file types: only MP4 and MOV, by the type Drive gives or else the name', async () => {
+  const { typeOf } = await import('./video-core.mjs');
   assert.equal(typeOf('a.MOV', ''), 'video/quicktime');
   assert.equal(typeOf('a.mov', 'video/mp4'), 'video/mp4');
+  assert.equal(typeOf('a.webm', ''), 'video/mp4');
 });

@@ -1,9 +1,10 @@
 // The video calendar's shared rules: captions, slot times, what the posting job does next.
 // Pure functions only (no DOM, no network), used by the admin page, the admin API and the job.
 //
-// A video record (Cloudflare KV, key video:<planner id>; never in this public repo):
-//   { file: { drive (Drive file id), name, size, type, uploaded } | null,
-//     time: 'HH:MM' (India time, on the planner's "Goes out" day),
+// A video record (Cloudflare KV, key video:<id>; never in this public repo; the calendar fields
+// are described at "The calendar" below). The posting job's fields:
+//   { file: { drive (Drive file id), name, size, type, uploaded } | null (set on Approve),
+//     time: 'HH:MM' (India time, on the video's day),
 //     captions: { youtubeTitle, youtube, instagram, linkedin, x },
 //     at: ms when it goes out (0 = not scheduled), scheduledAt,
 //     posts: { YouTube|Instagram|LinkedIn|X: { state, since, url, error, stage } } }
@@ -18,7 +19,8 @@
 import { xLength, X_LIMIT } from './notes-core.mjs';
 
 export const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
-export const DEFAULT_TIME = '19:00';
+/** Every day is a slot: one video a day, out at 6 pm India time (content machine PRD, 2026-12-13). */
+export const DEFAULT_TIME = '18:00';
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // Instagram takes Reels up to 300 MB through its API
 export const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
 /** How long before the slot the job starts uploading to Instagram, LinkedIn and X. */
@@ -85,21 +87,24 @@ export function captionProblems(c, platforms) {
   return out;
 }
 
-/** Simple captions from the planner's title and one-liner, so nothing starts empty. */
-export function defaultCaptions(item) {
-  const title = oneLine(item?.title, 100);
-  const line = oneLine(item?.line, 300);
-  const body = line || title;
-  return cleanCaptions({ youtubeTitle: title, youtube: body, instagram: body, linkedin: body, x: body.slice(0, 270) });
-}
-
 /* ─── Records ─── */
-export const emptyRecord = () => ({ file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
+export const emptyRecord = () => ({ id: '', day: '', noteSlug: '', title: '', caption: '', scriptEdit: '', approved: null, notYet: [], created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
 export function readRecord(raw) {
   if (!raw) return emptyRecord();
   try {
     const r = typeof raw === 'string' ? JSON.parse(raw) : raw;
     return {
+      // The calendar's fields (admin-owned video:<id>, see the calendar section below).
+      id: oneLine(r.id, 40),
+      day: oneLine(r.day, 10),
+      noteSlug: oneLine(r.noteSlug, 120),
+      title: oneLine(r.title, 200),
+      caption: text(r.caption, 3000),
+      scriptEdit: text(r.scriptEdit, 20000),
+      approved: r.approved && typeof r.approved === 'object' ? r.approved : null,
+      notYet: Array.isArray(r.notYet) ? r.notYet : [],
+      created: Number(r.created) || 0,
+      // The posting job's fields.
       file: r.file && typeof r.file === 'object' ? r.file : null,
       time: isTime(r.time) ? r.time : DEFAULT_TIME,
       captions: cleanCaptions(r.captions || {}),
@@ -201,35 +206,99 @@ export function parseRange(header, size) {
   return { offset: start, length: end - start + 1 };
 }
 
-/* ─── Finding the edited file in Drive ─── */
-/**
- * The name each planner video's file goes by in the Edited folder, less .mp4 or .mov: the
- * note's address (slug), or the video's id when it has no note or shares its note with another
- * video. items: the planner's items. Returns { [id]: stem }.
- */
-export function fileStems(items) {
-  const count = {};
-  for (const it of items) if (it.slug) count[it.slug] = (count[it.slug] || 0) + 1;
-  return Object.fromEntries(items.map((it) => [it.id, it.slug && count[it.slug] === 1 ? it.slug : it.id]));
-}
-/** A file name's stem when it is an MP4 or MOV ("Foxconn-AI-Servers.MP4" → "foxconn-ai-servers"), else ''. */
-export function stemOf(name) {
-  const m = /^(.+)\.(mp4|mov)$/i.exec(String(name || '').trim());
-  return m ? m[1].trim().toLowerCase() : '';
-}
 const TYPE_OF_EXT = { mp4: 'video/mp4', mov: 'video/quicktime' };
 /** The file type from the name, when Drive's own is not a video one. */
 export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT[/\.(mp4|mov)$/i.exec(String(name || ''))?.[1]?.toLowerCase()] || 'video/mp4');
-/**
- * Pairs each stem with the newest file in the Edited folder that has that name.
- * files: [{ id, name, size, type, modified }] → { [stem]: file }
+
+/* ─── The calendar: days, filling, approving (content machine) ───
+ * Every calendar day is a slot for at most one video, out at DEFAULT_TIME India time.
+ * Two records per video, each with one writer (PRD eng review D4):
+ *   video:<id>  written by the admin: { id, day, noteSlug, title, caption, scriptEdit,
+ *               approved: { v, driveId, at } | null, notYet: [{ v, note, at }], at, posts }
+ *   work:<id>   written by the laptop: { script: { text, visuals: [{ claim, source, kind }] },
+ *               raw: 'none' | 'in', drafts: [{ v, driveId, at }] }
+ * Pure functions only, so the admin, the laptop routes and the posting job agree.
  */
-export function newestByStem(files) {
-  const out = {};
-  for (const f of files) {
-    const stem = stemOf(f.name);
-    if (!stem || !FILE_KEY.test(f.id || '')) continue;
-    if (!out[stem] || f.modified > out[stem].modified) out[stem] = f;
-  }
-  return out;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+export const isDay = (s) => DAY.test(String(s || '')) && slotAt(s) > 0 && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+export function addDays(ymd, n) {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+/** Today's date in India. */
+export const todayIST = (now = Date.now()) => new Date(now + 5.5 * 3600e3).toISOString().slice(0, 10);
+
+/** A day can take a new video when its slot is at least MIN_LEAD_MS away and no video has it. taken: Set of days. */
+export const canFill = (day, taken, now = Date.now()) => isDay(day) && !taken.has(day) && slotAt(day) >= now + MIN_LEAD_MS;
+
+/** The first day from `day` on that can take a video (looks ahead up to a year). */
+export function nextFreeDay(day, taken, now = Date.now()) {
+  let d = isDay(day) && day > todayIST(now) ? day : todayIST(now);
+  for (let i = 0; i < 366; i++, d = addDays(d, 1)) if (canFill(d, taken, now)) return d;
+  return '';
+}
+
+/** The newest draft the laptop has made, or null. */
+export const latestDraft = (work) => (work?.drafts || []).reduce((a, d) => (!a || d.v > a.v ? d : a), null);
+
+/** A script counts as ready only when every number in it has a source (PRD D8: proof numbers from day one). */
+export function scriptReady(script) {
+  const text = String(script?.text || '').trim();
+  if (!text) return false;
+  const visuals = Array.isArray(script.visuals) ? script.visuals : [];
+  const numbers = text.match(/\d[\d,.]*\s*(%|per ?cent|crore|lakh|billion|million|bn|mn|k)?/gi) || [];
+  if (!numbers.length) return true;
+  return visuals.length > 0 && visuals.every((v) => String(v?.source || '').trim());
+}
+
+/**
+ * Approving draft v of a video (PRD D4/D5, design DR6). Returns the new admin record.
+ * Refuses a version that isn't the newest, a missing draft, or a video already approved;
+ * a day that has passed (or is under MIN_LEAD_MS away) slides to the next free day.
+ * taken: days used by OTHER videos.
+ */
+export function approve(video, work, v, taken, now = Date.now()) {
+  if (video.approved) throw new VideoError('Already approved.');
+  const newest = latestDraft(work);
+  const draft = (work?.drafts || []).find((d) => d.v === Number(v));
+  if (!draft) throw new VideoError('That cut is not there any more. Reload and watch the newest one.');
+  if (newest && newest.v > draft.v) throw new VideoError(`A newer cut (v${newest.v}) just arrived. Watch it first.`);
+  const day = canFill(video.day, taken, now) ? video.day : nextFreeDay(video.day, taken, now);
+  if (!day) throw new VideoError('No free day in the next year.');
+  return { ...video, day, approved: { v: draft.v, driveId: draft.driveId, at: now }, at: slotAt(day) };
+}
+
+/** Taking an approval back (design DR7): only while nothing has gone out or is mid-step. */
+export function takeBack(video) {
+  if (!video.approved) throw new VideoError('This video is not approved.');
+  if (anyGoneOut(video)) throw new VideoError('It has started going out, so it can no longer be taken back.');
+  return { ...video, approved: null, at: 0, posts: {} };
+}
+
+/**
+ * The one word a calendar day shows (design DR8), from both records:
+ * 'script' (being written), 'shoot' (script ready, no footage), 'editing', 'approve',
+ * 'ready' (approved), 'posted', 'retry' (a platform failed).
+ */
+export function dayWord(video, work) {
+  const posts = Object.values(video.posts || {});
+  if (posts.some((p) => p.state === 'failed')) return 'retry';
+  if (video.approved) return posts.length && posts.every((p) => p.state === 'posted') ? 'posted' : 'ready';
+  const newest = latestDraft(work);
+  const asked = (video.notYet || []).some((n) => newest && n.v === newest.v);
+  if (newest && !asked) return 'approve';
+  if (newest || work?.raw === 'in') return 'editing';
+  const script = video.scriptEdit ? { ...work?.script, text: video.scriptEdit } : work?.script;
+  return scriptReady(script) ? 'shoot' : 'script';
+}
+
+/**
+ * The ids in the video index whose day is no more than `days` days in the past. Old, finished
+ * videos stay in the index for the record, but nothing that runs every few minutes reads them,
+ * so the KV reads stay flat as the calendar grows.
+ */
+export function recentIds(index, now, days) {
+  const from = addDays(todayIST(now), -days);
+  return Object.keys(index || {}).filter((id) => String(index[id]?.day || '9999') >= from);
 }

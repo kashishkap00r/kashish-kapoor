@@ -75,100 +75,45 @@ preview answers "not set up" and can't publish. That is on purpose.
 4. **All notes** lists drafts on this device and every published note. Tap
    *Edit* to change one, or *Delete* it under *More options*.
 
-## Video planner (/admin#planner)
-A board for the weekly videos: ideas from your notes, a week calendar, a sheet
-view, a status on every video, and scripts drafted by several cheap models with
-the best one picked by a judge.
+## Videos (/admin#videos)
+A calendar where every day is a slot for one video, out at 6 pm India time. You
+fill only the days you want. Claude on your laptop writes the ideas, the scripts
+and the edits; the site posts. Nothing goes out until you press **Approve** on
+an exact cut.
 
-**Setup, once.** In Pages → Settings → Variables and Secrets (Production):
-- `ADMIN_KV`: the KV namespace binding LinkedIn and X already use. The board,
-  scripts, drafts and settings are stored there, never in this public repo.
-- `OPENROUTER_API_KEY` (encrypted): a key from openrouter.ai, with a few dollars
-  of credit. The drafts are written through it. Without it the planner still
-  works, and you type scripts in yourself.
-- `ANTHROPIC_API_KEY` (encrypted, optional): only for Claude as the judge. It
-  reads 2 or 3 short drafts per video, so it costs little. Without it the first
-  draft model judges instead.
-Redeploy after adding them.
+**The loop.**
+1. **Fill a day.** Tap an empty future day and pick an idea (ideas come from your
+   latest notes, flagged ones first). × dismisses an idea, with Undo for 6 seconds.
+2. **Script.** The laptop writes it. The *Scripts* page lists every script that is
+   ready, for any day, so you can shoot whenever you like. Edit a script there;
+   your edit is what the laptop follows. A number in a script needs a source.
+3. **Shoot.** Put the raw take in Google Drive → *Raw/*. The laptop picks it up.
+4. **Watch the cut.** The laptop edits and uploads v1, v2… to Drive → *Drafts/*.
+   Watch it big on the day's page. **Not yet** (type or voice-type what to change)
+   sends it back; the next cut answers that note.
+5. **Approve.** Two taps. That exact cut is posted at 6 pm on its day to YouTube,
+   Instagram, LinkedIn and X, with the one caption you wrote (the X copy is trimmed
+   to fit). If the day is too close (or taken), it slides to the next free day.
+   **Take back** undoes it until uploads start.
 
-**Each week.**
-1. *Shortlist* holds ideas not yet on a day. *From notes* lists every note not on
-   the board: drag one in, or press *+ Shortlist*. *New idea* adds one that is
-   not from a note.
-2. Drag ideas onto days (on a phone, drag by the ⠿ handle), or press **Plan this
-   week**: it fills Tue, Thu and Sat from the top of the shortlist and writes the
-   missing scripts. Shoot day is the Saturday before the week.
-3. Open a video to read or edit its script, change its status, dates and
-   platforms, or remove it. *Write drafts* sends the note to every draft model
-   at once, then the judge picks one (see below). Every draft stays under the
-   script, with its checks and scores, and *Use this one* swaps it in.
-4. **Sheet** shows every video as a row: sort by any column, filter by status
-   and edit cells in place.
+**Nudges.** One email per event: a script is ready, a new cut is ready, a post
+failed, the laptop has been quiet for 2 hours while work waits, and on Thursday
+after 9 am if next week has nothing. The calendar is also a private feed for
+your phone's calendar app: `/api/worker/calendar.ics?k=<ICS_SECRET>`.
 
-**Statuses:** Idea → Shortlisted → Picked → Scripted → Shot → Edited → Scheduled → Posted.
-Putting a video on a day makes it Picked; a script makes it Scripted; the rest
-you set as the work moves.
+**The laptop worker** lives in the private `video-studio` repo (`worker/`, with
+its own README). It checks the site every 5 minutes with `WORKER_SECRET`.
 
-**How scripts are written.**
-1. Each draft model gets the *Script guide* (the method) plus a fixed format: a
-   one-line point, a chain, a table of rows (voiceover, layout, on screen),
-   what was left out, and what to check.
-2. The code checks every draft: 80 to 170 words, 5 to 14 rows, the hook row on
-   your face and under 22 words, no stock phrases, hashtags or emoji, and no
-   number that isn't in the note. A draft that fails gets the list of problems
-   and one try to fix it.
-3. The drafts that pass go to the judge, which scores point, chain, hook,
-   truth (counted twice), voice and visuals, picks one and says what to fix.
-4. *More → Script settings* sets the draft models (OpenRouter ids, 1 to 4), the
-   judge (auto, claude or an OpenRouter id) and the guide, and shows how often
-   each model passes, wins and gets picked by you. Defaults: Kimi K3.1 Pro,
-   GLM 5.3 and DeepSeek V4.1 Flash.
-
-**Import a list:** More → Import a list takes a JSON list of
-`{slug, title, line, status, platforms, notes}`. Videos already on the board
-(same slug) are skipped.
-
-## Video calendar and posting (inside the planner)
-Open a video in the planner: under the script is **Video and posting**. Put
-the edited video in your Google Drive (below), check the captions, pick the
-time, and press **Schedule** (twice: the second press is your yes). At that
-time it goes out to the places ticked under *Where*. Nothing is posted before
-you press Schedule, and **Unschedule** takes it back while nothing has gone out.
-
-- **The file**: edit on your laptop, then put the finished video in Google
-  Drive, in the folder *kashishkapoor.com videos* → *Edited*, named after the
-  planner video: the note's address plus `.mp4` or `.mov` (for example
-  `foxconn-ai-servers.mp4`). The panel shows the exact name it waits for; a
-  video with no note, or one that shares its note with another video, goes by
-  its id instead. MP4 or MOV, vertical 9:16, under 300 MB (1080×1920 at about
-  10 Mbps is plenty). Never into this repo.
-- **Picking it up**: the posting job looks in the Edited folder every few
-  minutes and links each file to its video by name (the newest one if there
-  are several), and **Look in Drive now** looks at once. To swap the video, put
-  the new file there with the same name. Taking a file out of the folder
-  unlinks it. A scheduled video keeps the file it was scheduled with: to change
-  it, unschedule first. Posting reads the video from Drive, so leave it there
-  until it is out everywhere. The site only reads Drive (Google's
-  `drive.readonly` access); it never changes or deletes anything there.
-- **Captions**: one per place (YouTube title and description, Instagram,
-  LinkedIn, X), with live counts. *Draft from the script* writes them with the
-  first draft model; read them before you schedule.
-- **When**: the video's *Goes out* day, at the time you set (India time,
-  default 19:00). A scheduled video can't be dragged to another day until you
-  unschedule it.
-- **How each place gets it**:
-  - *YouTube*: uploaded right away as private with a publish time; YouTube
-    makes it public at the slot itself.
-  - *Instagram, LinkedIn, X*: uploaded 90 minutes before, so processing is
-    done, then posted at the slot by the posting job.
-  - *Substack*: has no posting API. Download the video and copy a caption.
-- **The posting job** runs every 5 minutes (`.github/workflows/video-tick.yml`
-  knocks on `/api/video-tick`). GitHub can run it a few minutes late, so
-  Instagram, LinkedIn and X can go out a few minutes after the slot.
-- **If a post fails**, the panel says why and offers **Retry**. A post that
+**How each place gets it.**
+- *YouTube*: uploaded as private with a publish time; YouTube makes it public at
+  the slot. Google no longer keeps uploads from unaudited projects private
+  (checked December 2026), so no audit is needed within the default quota.
+- *Instagram, LinkedIn, X*: uploaded 90 minutes before, then posted at the slot
+  by the posting job (`.github/workflows/video-tick.yml`, every 5 minutes;
+  GitHub can run it a few minutes late).
+- *If a post fails*, the day says **retry** and the page says why. A post that
   failed *while posting* is never retried by itself, since it may have gone out:
   check the platform first. A post still not out 6 hours after its slot stops.
-  When everything is out, the video's status becomes *Posted*.
 
 **Setup, once** (all in your own accounts):
 1. **Google project (for Drive and YouTube).** In Google Cloud console: make a
@@ -181,11 +126,17 @@ you press Schedule, and **Unschedule** takes it back while nothing has gone out.
    `https://kashish-kapoor.pages.dev/admin/api/youtube/callback`. Add
    `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` (encrypted) in Pages; Drive
    uses the same pair.
-2. **The job's key.** Make a long random string (40+ characters, for example
-   `openssl rand -hex 32`). Add it twice with the same value:
-   - Pages → Settings → Variables and Secrets → Production: `VIDEO_SECRET` (encrypted).
-   - GitHub repo → Settings → Secrets and variables → Actions → New repository
-     secret: `VIDEO_SECRET`.
+2. **The keys.** Make long random strings (40+ characters, for example
+   `openssl rand -hex 32`), one per key:
+   - `VIDEO_SECRET`, the posting job's key. Add it twice with the same value:
+     Pages → Settings → Variables and Secrets → Production (encrypted), and
+     GitHub repo → Settings → Secrets and variables → Actions.
+   - `WORKER_SECRET`, the laptop's key (24+ characters): in Pages (encrypted),
+     and in `~/.config/content-machine/worker.env` on the laptop (see the
+     worker's README).
+   - `ICS_SECRET`, the calendar feed's key: in Pages (encrypted).
+   - `ADMIN_KV`: the KV namespace binding LinkedIn and X already use. The
+     calendar, scripts and cuts' Drive ids are stored there, never in this repo.
 3. **YouTube** uses the Google project from step 1. Google's *Quota and
    Compliance Audits* page (checked December 2026) says uploads from projects it
    has not audited are no longer kept private, so no audit is needed for a
@@ -213,17 +164,22 @@ you press Schedule, and **Unschedule** takes it back while nothing has gone out.
    after 6 hours.
 5. **LinkedIn and X** use the logins you already connected for notes. X bills
    each post against your API credits.
-6. Redeploy, open a video, and press *Connect* next to Google Drive, YouTube
+6. **Nudge emails.** Pages Functions can't use Cloudflare's email binding, so
+   the site calls the Email Sending REST API. Onboard a sending domain in
+   Cloudflare (Email Service → Email Sending), then add in Pages:
+   `CF_ACCOUNT_ID`, `EMAIL_TOKEN` (an API token allowed to send email,
+   encrypted), `NUDGE_FROM` (for example `videos@` that domain) and
+   `OWNER_EMAIL` (already set for the login). On the free plan it only delivers
+   to verified addresses, so verify your own inbox. Without these, no emails go
+   out and nothing else changes.
+7. Redeploy, open Videos, and press *Connect* next to Google Drive, YouTube
    and Instagram.
-7. **Google Drive** connects with the Google account that holds the
-   *kashishkapoor.com videos* folder (your separate account), not your
-   main one: on Google's screen, pick that account. Google warns that the app
-   is unverified because it asks to read Drive; that's expected for your own
-   project (*Advanced* → *Go to …*). The folder needs an *Edited* folder
-   inside it. If you'd rather keep the videos in another account's Drive,
-   share the *kashishkapoor.com videos* folder with the connected account (it
-   only needs to view), and it is found the same way. If you rename or move
-   the folder, the site finds it again by name.
+8. **Google Drive** connects with the same Google account the laptop's rclone
+   remote (`kkdrive`) uses, so the site can read the cuts the laptop uploads to
+   *Drafts/*. Google warns that the app is unverified because it asks to read
+   Drive; that's expected for your own project (*Advanced* → *Go to …*). The
+   site only reads Drive (`drive.readonly`); it never changes or deletes
+   anything there. Leave a cut in Drive until it is out everywhere.
 
 ## If something goes wrong
 - **"Not signed in" / "login ran out":** reload the page; Access asks you to sign in again. Your draft is kept.
@@ -232,6 +188,6 @@ you press Schedule, and **Unschedule** takes it back while nothing has gone out.
 - **"This note changed since you opened it":** it was edited somewhere else. Open it again from All notes.
 
 ## For developers
-- `npm test`: the note rules, the planner rules, the admin API (fake GitHub, fake KV, fake OpenRouter and Claude + real signed logins), the script checks, and the video calendar and posting job (fake Google Drive, YouTube, Instagram, LinkedIn and X).
+- `npm test`: the note rules, the admin API (fake GitHub, fake KV + real signed logins), the calendar rules, the laptop worker's routes, nudges and calendar feed, and the posting job (fake Google Drive, YouTube, Instagram, LinkedIn and X).
 - `npm run build && npm run check`: the build, and the deploy check (now also checks notes and both RSS feeds).
 - `npm run import:linkedin -- Shares.csv [--write]`: import past LinkedIn posts as notes.

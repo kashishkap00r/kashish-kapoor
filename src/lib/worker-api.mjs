@@ -1,0 +1,379 @@
+// The laptop worker's side of the video calendar (see the contract in the private notes).
+// The laptop polls the queue, writes ideas, scripts, drafts and a heartbeat. It can never change
+// a video whose cut is approved, and it never sees captions.
+//
+// Worker routes (public path, no Google login; "Authorization: Bearer <WORKER_SECRET>"):
+//   GET  queue            what the laptop should do next
+//   PUT  ideas            the newest ideas from the site's notes (at most 10)
+//   PUT  script           the script for one video
+//   POST raw              the raw footage is in
+//   POST draft            a new cut, with its Google Drive file id
+//   POST heartbeat        the laptop is alive (written at most once per 30 minutes)
+// Tick hook (called from the posting job): runNudges(env, now) emails the owner once per event.
+// Calendar feed: icsRequest(request, env) → GET calendar.ics?k=<ICS_SECRET>.
+//
+// Storage: the ADMIN_KV binding. Keys: video:<id> (admin-owned), work:<id> (worker-owned),
+// video:index, ideas, ideas:dismissed, laptop:seen, nudge:<event>.
+// Env: WORKER_SECRET (24+ characters), ICS_SECRET, OWNER_EMAIL, and for nudge emails
+// CF_ACCOUNT_ID + EMAIL_TOKEN (an API token allowed to send email) + NUDGE_FROM (an address on a
+// domain onboarded to Cloudflare Email Sending). Pages Functions cannot use the send_email
+// binding, so mail goes through the Email Sending REST API.
+
+import { HttpError } from './http-error.mjs';
+import {
+  isId, isDay, slotAt, addDays, todayIST, recentIds, latestDraft, scriptReady, dayWord, sameSecret, ist, DEFAULT_TIME,
+} from './video-core.mjs';
+
+const INDEX_KEY = 'video:index';
+const IDEAS_KEY = 'ideas';
+const DISMISSED_KEY = 'ideas:dismissed';
+const SEEN_KEY = 'laptop:seen';
+const MAX_IDEAS = 10;
+const SEEN_GAP_MS = 30 * 60 * 1000;
+const LIVE_DAYS = 14; // videos further back than this are finished: no queue work, no nudges
+const SILENT_MS = 2 * 3600 * 1000;
+const NUDGE_TTL_S = 30 * 24 * 3600;
+const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
+const MAX_SCRIPT = 20000;
+const MAX_VISUALS = 60;
+
+/* ─── Small helpers ─── */
+const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+
+/** Text with control characters removed, trimmed and capped (newlines kept). */
+function text(v, max) {
+  const s = String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+  return Array.from(s).slice(0, max).join('');
+}
+/** One line of text: whitespace collapsed, capped. */
+function line(v, max) {
+  const s = String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return Array.from(s).slice(0, max).join('');
+}
+
+function kv(env) {
+  if (!env.ADMIN_KV) throw new HttpError(503, 'The video calendar needs the ADMIN_KV storage binding in Cloudflare.');
+  return env.ADMIN_KV;
+}
+async function readJSON(env, key, fallback) {
+  try {
+    const v = JSON.parse((await kv(env).get(key)) || 'null');
+    return v ?? fallback;
+  } catch { return fallback; }
+}
+async function readBody(request) {
+  try {
+    const b = await request.json();
+    if (b && typeof b === 'object' && !Array.isArray(b)) return b;
+  } catch { /* fall through */ }
+  throw new HttpError(400, 'Send a JSON object.');
+}
+const readIndex = async (env) => {
+  const idx = await readJSON(env, INDEX_KEY, {});
+  return idx && typeof idx === 'object' ? idx : {};
+};
+const readWork = async (env, id) => {
+  const w = await readJSON(env, `work:${id}`, null);
+  return { script: w?.script || null, raw: w?.raw === 'in' ? 'in' : 'none', drafts: Array.isArray(w?.drafts) ? w.drafts : [] };
+};
+async function loadVideo(env, id) {
+  const rec = await readJSON(env, `video:${id}`, null);
+  return rec && typeof rec === 'object' ? rec : null;
+}
+async function loadVideoOr404(env, id) {
+  if (!isId(id)) throw new HttpError(400, 'Bad video id.');
+  const rec = await loadVideo(env, id);
+  if (!rec) throw new HttpError(404, 'No such video.');
+  return rec;
+}
+/** Every video in the index, with its record and its work record. */
+async function loadAll(env, now) {
+  const index = await readIndex(env);
+  const out = [];
+  for (const id of recentIds(index, now, LIVE_DAYS)) {
+    const rec = await loadVideo(env, id);
+    if (rec) out.push({ id, rec, work: await readWork(env, id) });
+  }
+  return out;
+}
+
+const byDay = (a, b) => String(a.day || '').localeCompare(String(b.day || ''));
+
+/** What the laptop has to do, from the loaded videos (pure). */
+function queueOf(items) {
+  const toScript = [];
+  const toEdit = [];
+  const fixes = [];
+  for (const { id, rec, work } of items) {
+    const base = { id, day: rec.day, noteSlug: rec.noteSlug, title: rec.title };
+    const script = rec.scriptEdit || work.script?.text || '';
+    if (!rec.scriptEdit && !scriptReady(work.script)) toScript.push(base);
+    const newest = latestDraft(work);
+    const lastNote = (rec.notYet || []).reduce((a, n) => (!a || n.v > a.v ? n : a), null);
+    const lastV = lastNote ? lastNote.v : 0;
+    if (work.raw === 'in' && !(newest && newest.v > lastV)) toEdit.push({ ...base, script });
+    if (lastNote && newest && lastNote.v >= newest.v) fixes.push({ id, v: lastNote.v, note: line(lastNote.note, 500) });
+  }
+  toScript.sort(byDay);
+  toEdit.sort(byDay);
+  return { toScript, toEdit, fixes };
+}
+
+/* ─── Worker routes ─── */
+
+async function queue(request, env, now) {
+  const items = await loadAll(env, now);
+  const { toScript, toEdit, fixes } = queueOf(items);
+  const dismissed = await readJSON(env, DISMISSED_KEY, []);
+  const dismissedList = Array.isArray(dismissed) ? dismissed.map((k) => line(k, 200)) : [];
+  const ideas = await readJSON(env, IDEAS_KEY, []);
+  const shown = (Array.isArray(ideas) ? ideas : []).filter((i) => !dismissedList.includes(i?.key));
+  return {
+    now, time: DEFAULT_TIME, toScript, toEdit, fixes,
+    ideasWanted: Math.max(0, MAX_IDEAS - shown.length),
+    dismissed: dismissedList,
+  };
+}
+
+function cleanIdea(x) {
+  const key = line(x?.key || x?.noteSlug, 200);
+  const title = line(x?.title, 300);
+  if (!key || !title) return null;
+  return {
+    key,
+    noteSlug: line(x?.noteSlug || key, 200),
+    title,
+    why: line(x?.why, 500),
+    flagged: !!x?.flagged,
+    addedAt: Number(x?.addedAt) || 0,
+  };
+}
+
+async function putIdeas(request, env) {
+  const body = await readBody(request);
+  if (!Array.isArray(body.ideas)) throw new HttpError(400, 'ideas must be a list.');
+  const dismissed = new Set(await readJSON(env, DISMISSED_KEY, []));
+  const seen = new Set();
+  const kept = [];
+  for (const raw of body.ideas) {
+    if (kept.length >= MAX_IDEAS) break;
+    const idea = cleanIdea(raw);
+    if (!idea || dismissed.has(idea.key) || seen.has(idea.key)) continue;
+    seen.add(idea.key);
+    kept.push(idea);
+  }
+  await kv(env).put(IDEAS_KEY, JSON.stringify(kept));
+  return { count: kept.length };
+}
+
+/** Refuses a write for a video that is approved (its cut is locked) or unknown. Returns the record. */
+async function writable(request, env) {
+  const body = await readBody(request);
+  const id = String(body.id || '');
+  const rec = await loadVideoOr404(env, id);
+  if (rec.approved) throw new HttpError(409, 'This video is approved, so the worker can no longer change it.');
+  return { body, id };
+}
+
+async function putScript(request, env) {
+  const { body, id } = await writable(request, env);
+  const s = body.script && typeof body.script === 'object' ? body.script : {};
+  const scriptText = text(s.text, MAX_SCRIPT);
+  if (!scriptText) throw new HttpError(400, 'The script has no text.');
+  const visuals = (Array.isArray(s.visuals) ? s.visuals : [])
+    .slice(0, MAX_VISUALS)
+    .map((v) => ({ claim: line(v?.claim, 500), source: line(v?.source, 500), kind: line(v?.kind, 40) }))
+    .filter((v) => v.claim || v.source);
+  const script = { text: scriptText, visuals };
+  const work = await readWork(env, id);
+  await kv(env).put(`work:${id}`, JSON.stringify({ ...work, script }));
+  return { ok: true, ready: scriptReady(script) };
+}
+
+async function markRaw(request, env) {
+  const { id } = await writable(request, env);
+  const work = await readWork(env, id);
+  await kv(env).put(`work:${id}`, JSON.stringify({ ...work, raw: 'in' }));
+  return { ok: true };
+}
+
+async function addDraft(request, env, now) {
+  const { body, id } = await writable(request, env);
+  const v = Number(body.v);
+  if (!Number.isInteger(v) || v < 1) throw new HttpError(400, 'v must be a whole number from 1.');
+  const driveId = String(body.driveId || '');
+  if (!DRIVE_ID.test(driveId)) throw new HttpError(400, 'That Drive file id does not look right.');
+  const work = await readWork(env, id);
+  const expected = (latestDraft(work)?.v || 0) + 1;
+  if (v !== expected) throw new HttpError(409, `The next cut is v${expected}.`);
+  await kv(env).put(`work:${id}`, JSON.stringify({ ...work, drafts: [...work.drafts, { v, driveId, at: now }] }));
+  return { ok: true };
+}
+
+async function heartbeat(request, env, now) {
+  const seen = Number(await kv(env).get(SEEN_KEY)) || 0;
+  if (now - seen > SEEN_GAP_MS) await kv(env).put(SEEN_KEY, String(now));
+  return { ok: true };
+}
+
+const ROUTES = {
+  queue: { method: 'GET', run: queue },
+  ideas: { method: 'PUT', run: putIdeas },
+  script: { method: 'PUT', run: putScript },
+  raw: { method: 'POST', run: markRaw },
+  draft: { method: 'POST', run: addDraft },
+  heartbeat: { method: 'POST', run: heartbeat },
+};
+
+/** The six worker routes. route is the path after /api/worker/ (e.g. 'queue'). */
+export async function workerRequest(request, env, route, now = Date.now()) {
+  const spec = Object.prototype.hasOwnProperty.call(ROUTES, route) ? ROUTES[route] : null;
+  if (!spec) return json({ error: 'Not found.' }, 404);
+  if (request.method !== spec.method) return json({ error: `${spec.method} only.` }, 405);
+  if (!env.WORKER_SECRET || env.WORKER_SECRET.length < 24) return json({ error: 'WORKER_SECRET is not set (24 characters or more).' }, 503);
+  const auth = request.headers.get('Authorization') || '';
+  if (!auth.startsWith('Bearer ') || !(await sameSecret(auth.slice(7), env.WORKER_SECRET))) return json({ error: 'Not allowed.' }, 401);
+  try {
+    return json(await spec.run(request, env, now));
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    console.error('worker route', route, e?.name || 'error');
+    return json({ error: 'The worker request failed.' }, 500);
+  }
+}
+
+/* ─── Tick hook: nudges by email ─── */
+
+/**
+ * Sends the owner one email per event. Each event has a nudge:<key> marker, written BEFORE the
+ * send, so an event never repeats (even when the send fails). Events: scripts ready, a new cut
+ * ready, a failed post, the laptop silent for 2 hours while work waits, and on Thursday from
+ * 09:00 IST when next week (Mon–Sun) has no videos.
+ */
+export async function runNudges(env, now = Date.now()) {
+  if (!env.EMAIL_TOKEN || !env.CF_ACCOUNT_ID || !env.NUDGE_FROM || !env.OWNER_EMAIL) return { sent: [] };
+  const items = await loadAll(env, now);
+  const { toScript, toEdit } = queueOf(items);
+  const events = [];
+
+  for (const { id, rec, work } of items) {
+    const title = rec.title || rec.noteSlug || id;
+    if (scriptReady({ text: rec.scriptEdit || work.script?.text, visuals: work.script?.visuals })) {
+      events.push({ key: `script:${id}`, subject: `Script ready: ${title}`, text: `The script for ${rec.day} is ready. Look in /admin before you shoot.` });
+    }
+    const newest = latestDraft(work);
+    if (newest && !rec.approved) {
+      events.push({ key: `draft:${id}:${newest.v}`, subject: `Cut v${newest.v} ready: ${title}`, text: `Cut v${newest.v} of ${rec.day} is in Drive. Watch it in /admin and approve or ask for changes.` });
+    }
+    for (const [platform, st] of Object.entries(rec.posts || {})) {
+      if (st?.state === 'failed') {
+        events.push({ key: `post:${id}:${platform}`, subject: `${platform} post failed: ${title}`, text: `${platform} failed for ${rec.day}: ${line(st.error, 300) || 'no reason was given'}. Retry it in /admin.` });
+      }
+    }
+  }
+
+  const seen = Number(await kv(env).get(SEEN_KEY)) || 0;
+  if (seen && now - seen > SILENT_MS && (toScript.length || toEdit.length)) {
+    events.push({ key: `laptop:${seen}`, subject: 'The laptop worker has gone quiet', text: `Last seen ${ist(seen)} IST, and work is waiting for it.` });
+  }
+
+  const today = todayIST(now);
+  const istNow = new Date(now + 5.5 * 3600e3);
+  const minutes = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
+  if (new Date(`${today}T00:00:00Z`).getUTCDay() === 4 && minutes >= 9 * 60) {
+    const monday = addDays(today, 4);
+    const week = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+    const index = await readIndex(env);
+    const filled = Object.values(index).some((e) => week.includes(e?.day));
+    if (!filled) {
+      events.push({ key: `week:${monday}`, subject: `Next week has no videos (from ${monday})`, text: 'Nothing is filled for Monday to Sunday next week. Fill a day in /admin.' });
+    }
+  }
+
+  const sent = [];
+  for (const ev of events) {
+    const marker = `nudge:${ev.key}`;
+    if (await kv(env).get(marker)) continue;
+    await kv(env).put(marker, '1', { expirationTtl: NUDGE_TTL_S });
+    try {
+      await sendMail(env, ev.subject, ev.text);
+      sent.push(ev.key);
+    } catch (e) {
+      console.error('nudge mail failed', ev.key, e?.message || e);
+    }
+  }
+  return { sent };
+}
+
+/**
+ * Sends one plain-text email to OWNER_EMAIL through the Cloudflare Email Sending REST API.
+ * On the free Workers plan it only delivers to verified destination addresses, which the
+ * owner's own address is. Throws on any refusal so the caller can log it.
+ */
+async function sendMail(env, subject, body) {
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/email/sending/send`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.EMAIL_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ to: env.OWNER_EMAIL, from: env.NUDGE_FROM, subject, text: body }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(`email refused (${res.status}): ${data?.errors?.[0]?.message || 'no reason given'}`);
+  }
+}
+
+/* ─── Calendar feed (.ics) ─── */
+
+const esc = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
+const stamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+const enc = new TextEncoder();
+
+/** RFC 5545 line folding: at most 75 octets a line, continuation lines start with a space. */
+function fold(line) {
+  const out = [];
+  let cur = '';
+  let bytes = 0;
+  for (const ch of line) {
+    const b = enc.encode(ch).length;
+    if (bytes + b > 75) { out.push(cur); cur = ' '; bytes = 1; }
+    cur += ch;
+    bytes += b;
+  }
+  out.push(cur);
+  return out.join('\r\n');
+}
+
+function vevent(id, day, summary, now) {
+  const start = slotAt(day);
+  return [
+    'BEGIN:VEVENT',
+    `UID:${id}@kashishkapoor.com`,
+    `DTSTAMP:${stamp(now)}`,
+    `DTSTART:${stamp(start)}`,
+    `DTEND:${stamp(start + 15 * 60 * 1000)}`,
+    `SUMMARY:${esc(summary)}`,
+    'END:VEVENT',
+  ];
+}
+
+/** GET /api/worker/calendar.ics?k=<ICS_SECRET>. A wrong or missing key is a plain 404. */
+export async function icsRequest(request, env, now = Date.now()) {
+  if (request.method !== 'GET') return new Response('GET only.', { status: 405 });
+  const key = new URL(request.url).searchParams.get('k') || '';
+  if (!env.ICS_SECRET || !(await sameSecret(key, env.ICS_SECRET))) return new Response('Not found.', { status: 404 });
+  const index = await readIndex(env);
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//kashishkapoor.com//content machine//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:kashishkapoor.com videos'];
+  for (const id of Object.keys(index)) {
+    const rec = await loadVideo(env, id);
+    if (!rec) continue;
+    const day = index[id]?.day || rec.day;
+    if (!isDay(day)) continue;
+    const work = await readWork(env, id);
+    const word = dayWord(rec, work);
+    const title = line(rec.title, 300);
+    lines.push(...vevent(id, day, title ? `${word}: ${title}` : word, now));
+  }
+  lines.push('END:VCALENDAR');
+  const body = lines.map(fold).join('\r\n') + '\r\n';
+  return new Response(body, { headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-store' } });
+}

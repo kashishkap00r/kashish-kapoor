@@ -13,8 +13,8 @@
 //   GITHUB_REPO      e.g. kashishkap00r/kashish-kapoor
 //   GITHUB_BRANCH    optional, default main
 //   LinkedIn posting: see src/lib/linkedin.mjs (LINKEDIN_CLIENT_ID/SECRET, ADMIN_KV)
-//   Video planner: see src/lib/planner-api.mjs (ADMIN_KV; OPENROUTER_API_KEY for script writing)
-//   Video calendar and posting: see src/lib/video-api.mjs (files in Google Drive, VIDEO_SECRET)
+//   Videos tab (calendar, approvals, posting): see src/lib/video-api.mjs (ADMIN_KV, VIDEO_SECRET, Google Drive)
+//   The laptop worker's own routes live under /api/worker (see src/lib/worker-api.mjs)
 //
 // Server rules: paths are built here from the slug and date, never taken
 // from the request; every note passes validateNote() before any commit.
@@ -27,8 +27,7 @@ import {
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
-import { plannerRoute } from './planner-api.mjs';
-import { videoRoute, beforeRemove, dropVideo } from './video-api.mjs';
+import { videoRoute } from './video-api.mjs';
 
 export { HttpError };
 
@@ -535,21 +534,7 @@ export async function handle(request, env, route) {
     const key = `${request.method} ${route}`;
     if (request.method !== 'GET') checkSameOrigin(request);
 
-    if (route === 'planner' || route.startsWith('planner/')) {
-      const readNote = async (slug) => {
-        if (slugError(slug)) return null;
-        const g = gh();
-        const f = await findNote(g, slug);
-        const file = f && (await g.file(f.path));
-        if (!file) return null;
-        const { fm, body } = parseMarkdown(file.text);
-        return { title: fm.title || slug, body, url: noteUrl(slug) };
-      };
-      const helpers = { readNote, beforeRemove: (ids) => beforeRemove(env, ids), dropVideo: (id) => dropVideo(env, id) };
-      const res = await plannerRoute(key, request, env, q, helpers, { json, readJson });
-      if (res) return res;
-    }
-    if (/^(video|drive|youtube|instagram)(\/|$)/.test(route)) {
+    if (/^(video|ideas|drive|youtube|instagram)(\/|$)/.test(route)) {
       const res = await videoRoute(key, request, env, q, { json, readJson, page, escHtml });
       if (res) return res;
     }

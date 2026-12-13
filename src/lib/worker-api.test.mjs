@@ -1,0 +1,400 @@
+// node --test: the laptop worker's routes, nudges and calendar feed, against an in-memory KV.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { workerRequest, runNudges, icsRequest } from './worker-api.mjs';
+
+/* ─── Fakes ─── */
+function fakeKV() {
+  const m = new Map();
+  const log = { puts: [] };
+  return {
+    m,
+    log,
+    get: async (k) => (m.has(k) ? m.get(k) : null),
+    put: async (k, v, opts) => { log.puts.push({ k, v, opts }); m.set(k, v); },
+    delete: async (k) => { m.delete(k); },
+  };
+}
+
+const SECRET = 'worker-secret-that-is-long-enough-123';
+const ICS = 'ics-key-that-is-long-enough-456789';
+const NOW = Date.parse('2026-12-14T06:00:00Z'); // Monday 11:30 IST
+const OWNER = 'owner@example.com';
+
+// Nudges post to the Email Sending REST API with the global fetch; each fakeEnv swaps in a
+// recorder (tests in this file run one at a time, so the latest fakeEnv owns it).
+function fakeEnv(kv, extra = {}) {
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /\/accounts\/acct-1\/email\/sending\/send$/);
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ success: true, errors: [], result: {} }), { status: 200 });
+  };
+  return {
+    env: {
+      ADMIN_KV: kv,
+      WORKER_SECRET: SECRET,
+      ICS_SECRET: ICS,
+      OWNER_EMAIL: OWNER,
+      CF_ACCOUNT_ID: 'acct-1',
+      EMAIL_TOKEN: 'email-token',
+      NUDGE_FROM: 'videos@example.com',
+      ...extra,
+    },
+    sent,
+  };
+}
+
+const auth = { Authorization: `Bearer ${SECRET}` };
+function call(env, route, { method, body, headers = auth, now = NOW } = {}) {
+  const init = { method, headers: { ...headers } };
+  if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    init.headers['Content-Type'] = 'application/json';
+  }
+  return workerRequest(new Request(`https://kashish-kapoor.pages.dev/api/worker/${route}`, init), env, route, now);
+}
+const seed = async (kv, key, value) => kv.put(key, typeof value === 'string' ? value : JSON.stringify(value));
+
+async function seedVideo(kv, id, over = {}) {
+  const rec = {
+    id, day: '2026-12-20', noteSlug: `note-${id}`, title: `Title ${id}`, caption: 'SECRET CAPTION TEXT',
+    scriptEdit: '', approved: null, notYet: [], at: 0, posts: {}, created: 1,
+    ...over,
+  };
+  await seed(kv, `video:${id}`, rec);
+  const idx = JSON.parse((await kv.get('video:index')) || '{}');
+  idx[id] = { day: rec.day, at: rec.at };
+  await seed(kv, 'video:index', idx);
+  return rec;
+}
+const READY = { text: 'A plain line with no numbers.', visuals: [] };
+
+/* ─── Auth ─── */
+
+test('no WORKER_SECRET, or one shorter than 24 characters: 503', async () => {
+  const kv = fakeKV();
+  const none = fakeEnv(kv, { WORKER_SECRET: undefined }).env;
+  let r = await call(none, 'queue', { method: 'GET' });
+  assert.equal(r.status, 503);
+  assert.deepEqual(await r.json(), { error: 'WORKER_SECRET is not set (24 characters or more).' });
+  const short = fakeEnv(kv, { WORKER_SECRET: 'too-short' }).env;
+  r = await call(short, 'queue', { method: 'GET', headers: { Authorization: 'Bearer too-short' } });
+  assert.equal(r.status, 503);
+});
+
+test('missing or wrong Bearer secret: 401', async () => {
+  const { env } = fakeEnv(fakeKV());
+  let r = await call(env, 'queue', { method: 'GET', headers: {} });
+  assert.equal(r.status, 401);
+  assert.deepEqual(await r.json(), { error: 'Not allowed.' });
+  r = await call(env, 'queue', { method: 'GET', headers: { Authorization: 'Bearer ' + 'x'.repeat(30) } });
+  assert.equal(r.status, 401);
+  r = await call(env, 'queue', { method: 'GET', headers: { Authorization: SECRET } });
+  assert.equal(r.status, 401, 'the scheme must be Bearer');
+});
+
+test('wrong method and unknown route are refused', async () => {
+  const { env } = fakeEnv(fakeKV());
+  assert.equal((await call(env, 'queue', { method: 'POST' })).status, 405);
+  assert.equal((await call(env, 'nope', { method: 'GET' })).status, 404);
+});
+
+/* ─── Queue ─── */
+
+test('queue: toScript, toEdit, fixes, dismissed and ideasWanted', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  // A: no script yet.
+  await seedVideo(kv, 'aaaa1111', { day: '2026-12-20' });
+  // B: script ready, raw footage in, no cut yet: to edit.
+  await seedVideo(kv, 'bbbb2222', { day: '2026-12-21' });
+  await seed(kv, 'work:bbbb2222', { script: { text: 'Plain.', visuals: [] }, raw: 'in', drafts: [] });
+  // C: cut v1 asked to change (notYet v1): to edit again, with a fix note.
+  await seedVideo(kv, 'cccc3333', { day: '2026-12-22', notYet: [{ v: 1, note: 'Shorter intro', at: 5 }] });
+  await seed(kv, 'work:cccc3333', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }] });
+  // D: cut v1 with no note: nothing to do.
+  await seedVideo(kv, 'dddd4444', { day: '2026-12-23' });
+  await seed(kv, 'work:dddd4444', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileTwo01', at: 1 }] });
+  // E: a script edit from the admin counts as the script: not to script, not to edit (raw none).
+  await seedVideo(kv, 'eeee5555', { day: '2026-12-24', scriptEdit: 'Edited by hand.' });
+  // Ideas: one dismissed key on the list.
+  await seed(kv, 'ideas:dismissed', ['note-x1']);
+  await seed(kv, 'ideas', [{ key: 'note-a', title: 'A', noteSlug: 'note-a' }, { key: 'note-b', title: 'B', noteSlug: 'note-b' }]);
+
+  const r = await call(env, 'queue', { method: 'GET', now: NOW });
+  assert.equal(r.status, 200);
+  const raw = await r.text();
+  assert.ok(!raw.includes('SECRET CAPTION TEXT'), 'captions never leave the server');
+  const body = JSON.parse(raw);
+  assert.deepEqual(body.toScript.map((v) => v.id), ['aaaa1111']);
+  assert.deepEqual(body.toEdit.map((v) => v.id), ['bbbb2222', 'cccc3333']);
+  assert.equal(body.toEdit[0].script, 'Plain.');
+  assert.equal(body.toEdit[1].script, READY.text);
+  assert.deepEqual(body.fixes, [{ id: 'cccc3333', v: 1, note: 'Shorter intro' }]);
+  assert.deepEqual(body.dismissed, ['note-x1']);
+  assert.equal(body.ideasWanted, 8);
+  assert.equal(body.time, '18:00');
+  assert.ok(body.toEdit.every((v) => v.id !== 'eeee5555'));
+  assert.ok(body.toScript.every((v) => v.id !== 'eeee5555'));
+});
+
+/* ─── Ideas ─── */
+
+test('ideas: at most 10, dismissed keys dropped, each item cleaned', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seed(kv, 'ideas:dismissed', ['dismissed-key']);
+  const items = [
+    { key: 'dismissed-key', title: 'Gone', noteSlug: 'dismissed-key' },
+    { key: 'long-title', title: `   ${'t'.repeat(400)}   `, noteSlug: 'long-title', why: 'w', flagged: true, addedAt: 9 },
+    { key: '', title: 'no key', noteSlug: '' },
+    { key: 'no-title', title: '   ' },
+  ];
+  for (let i = 0; i < 12; i++) items.push({ key: `k${i}`, title: `Idea ${i}` });
+  const r = await call(env, 'ideas', { method: 'PUT', body: { ideas: items } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { count: 10 });
+  const stored = JSON.parse(kv.m.get('ideas'));
+  assert.equal(stored.length, 10);
+  assert.ok(stored.every((i) => i.key !== 'dismissed-key'));
+  assert.equal(stored[0].key, 'long-title');
+  assert.equal(stored[0].title.length, 300);
+  assert.equal(stored[0].title, 't'.repeat(300));
+  assert.equal(stored[0].flagged, true);
+  assert.equal(stored[0].addedAt, 9);
+  assert.equal(stored[1].key, 'k0');
+});
+
+test('ideas: a list is required', async () => {
+  const { env } = fakeEnv(fakeKV());
+  const r = await call(env, 'ideas', { method: 'PUT', body: { ideas: 'nope' } });
+  assert.equal(r.status, 400);
+});
+
+/* ─── Script, raw, draft ─── */
+
+test('script and raw are refused for an approved video, and for an unknown one', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'appr1111', { approved: { v: 1, driveId: 'driveFileOne01', at: 1 } });
+  const before = kv.m.get('video:appr1111');
+  let r = await call(env, 'script', { method: 'PUT', body: { id: 'appr1111', script: READY } });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /approved/);
+  r = await call(env, 'raw', { method: 'POST', body: { id: 'appr1111' } });
+  assert.equal(r.status, 409);
+  r = await call(env, 'draft', { method: 'POST', body: { id: 'appr1111', v: 1, driveId: 'driveFileOne01' } });
+  assert.equal(r.status, 409);
+  assert.equal(kv.m.get('video:appr1111'), before, 'the approved record is untouched');
+  assert.equal(kv.m.has('work:appr1111'), false);
+
+  r = await call(env, 'script', { method: 'PUT', body: { id: 'nothere1', script: READY } });
+  assert.equal(r.status, 404);
+  r = await call(env, 'raw', { method: 'POST', body: { id: 'nothere1' } });
+  assert.equal(r.status, 404);
+});
+
+test('script: written to work only, with ready following the sources rule', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'scrp1111');
+  const recBefore = kv.m.get('video:scrp1111');
+
+  let r = await call(env, 'script', { method: 'PUT', body: { id: 'scrp1111', script: { text: 'Costs rose 34% this year.', visuals: [] } } });
+  assert.deepEqual(await r.json(), { ok: true, ready: false });
+  r = await call(env, 'script', { method: 'PUT', body: { id: 'scrp1111', script: { text: 'Costs rose 34% this year.', visuals: [{ claim: '34%', source: 'RBI bulletin', kind: 'stat' }] } } });
+  assert.deepEqual(await r.json(), { ok: true, ready: true });
+
+  const work = JSON.parse(kv.m.get('work:scrp1111'));
+  assert.equal(work.script.visuals[0].source, 'RBI bulletin');
+  assert.equal(kv.m.get('video:scrp1111'), recBefore, 'the admin record is never touched');
+});
+
+test('raw: marks the footage as in', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'raww1111');
+  const r = await call(env, 'raw', { method: 'POST', body: { id: 'raww1111' } });
+  assert.deepEqual(await r.json(), { ok: true });
+  assert.equal(JSON.parse(kv.m.get('work:raww1111')).raw, 'in');
+});
+
+test('draft: v must be the latest plus one; the Drive id must look right', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'drft1111');
+  const post = (body) => call(env, 'draft', { method: 'POST', body: { id: 'drft1111', ...body } });
+
+  let r = await post({ v: 2, driveId: 'driveFileOne01' });
+  assert.equal(r.status, 409);
+  assert.equal((await r.json()).error, 'The next cut is v1.');
+  r = await post({ v: 1, driveId: 'bad id!' });
+  assert.equal(r.status, 400);
+  r = await post({ v: 0, driveId: 'driveFileOne01' });
+  assert.equal(r.status, 400);
+
+  r = await post({ v: 1, driveId: 'driveFileOne01' });
+  assert.deepEqual(await r.json(), { ok: true });
+  r = await post({ v: 1, driveId: 'driveFileTwo01' });
+  assert.equal(r.status, 409);
+  assert.equal((await r.json()).error, 'The next cut is v2.');
+  r = await post({ v: 2, driveId: 'driveFileTwo01' });
+  assert.deepEqual(await r.json(), { ok: true });
+
+  const work = JSON.parse(kv.m.get('work:drft1111'));
+  assert.deepEqual(work.drafts.map((d) => d.v), [1, 2]);
+});
+
+/* ─── Heartbeat ─── */
+
+test('heartbeat: two calls 10 minutes apart write laptop:seen once', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  const t0 = NOW;
+  assert.deepEqual(await (await call(env, 'heartbeat', { method: 'POST', now: t0 })).json(), { ok: true });
+  assert.deepEqual(await (await call(env, 'heartbeat', { method: 'POST', now: t0 + 10 * 60e3 })).json(), { ok: true });
+  const writes = kv.log.puts.filter((p) => p.k === 'laptop:seen');
+  assert.equal(writes.length, 1);
+  assert.equal(Number(kv.m.get('laptop:seen')), t0);
+  await call(env, 'heartbeat', { method: 'POST', now: t0 + 31 * 60e3 });
+  assert.equal(kv.log.puts.filter((p) => p.k === 'laptop:seen').length, 2);
+});
+
+/* ─── Nudges ─── */
+
+test('nudges: each event is sent once across two runs', async () => {
+  const kv = fakeKV();
+  const { env, sent } = fakeEnv(kv);
+  await seedVideo(kv, 'nudA1111', { day: '2026-12-20' });
+  await seed(kv, 'work:nudA1111', { script: READY, raw: 'in', drafts: [] });
+  await seedVideo(kv, 'nudB2222', { day: '2026-12-21', posts: { YouTube: { state: 'failed', error: 'quota exceeded' } } });
+  await seed(kv, 'work:nudB2222', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }] });
+  await seed(kv, 'laptop:seen', String(NOW - 3 * 3600e3));
+
+  const first = await runNudges(env, NOW);
+  assert.deepEqual(first.sent.sort(), [
+    `draft:nudB2222:1`,
+    `laptop:${NOW - 3 * 3600e3}`,
+    `post:nudB2222:YouTube`,
+    `script:nudA1111`,
+    `script:nudB2222`,
+  ].sort());
+  assert.equal(sent.length, 5);
+  assert.equal(kv.m.get('nudge:script:nudA1111'), '1');
+  const puts = kv.log.puts.filter((p) => p.k.startsWith('nudge:'));
+  assert.ok(puts.every((p) => p.opts?.expirationTtl > 0), 'markers expire');
+
+  const second = await runNudges(env, NOW + 60e3);
+  assert.deepEqual(second.sent, []);
+  assert.equal(sent.length, 5, 'nothing sent twice');
+  assert.equal(sent[0].to, OWNER);
+});
+
+test('nudges: a new silence after the laptop comes back is a new event', async () => {
+  const kv = fakeKV();
+  const { env, sent } = fakeEnv(kv);
+  await seedVideo(kv, 'silA1111', { day: '2026-12-20' });
+  const quiet = () => sent.filter((m) => m.subject.includes('quiet')).length;
+  await seed(kv, 'laptop:seen', String(NOW - 3 * 3600e3));
+  await runNudges(env, NOW);
+  assert.equal(quiet(), 1);
+  await runNudges(env, NOW + 10 * 60e3);
+  assert.equal(quiet(), 1, 'one silence, one email');
+  await seed(kv, 'laptop:seen', String(NOW));
+  await runNudges(env, NOW + 3 * 3600e3);
+  assert.equal(quiet(), 2, 'a second silence is a new email');
+  await runNudges(env, NOW + 3 * 3600e3 + 10 * 60e3);
+  assert.equal(quiet(), 2);
+});
+
+test('nudges: Thursday 09:00 IST only when next week has no videos, once', async () => {
+  const thursday = Date.parse('2026-12-17T09:30:00+05:30');
+  assert.equal(new Date(thursday + 5.5 * 3600e3).getUTCDay(), 4, 'the test date is a Thursday');
+
+  // Empty next week: one nudge.
+  const empty = fakeKV();
+  const a = fakeEnv(empty);
+  assert.deepEqual((await runNudges(a.env, thursday)).sent, ['week:2026-12-21']);
+  assert.deepEqual((await runNudges(a.env, thursday + 60e3)).sent, []);
+  assert.equal(a.sent.length, 1);
+
+  // A video next Wednesday: no nudge.
+  const filled = fakeKV();
+  const b = fakeEnv(filled);
+  await seedVideo(filled, 'nextwk11', { day: '2026-12-23' });
+  assert.deepEqual((await runNudges(b.env, thursday)).sent, []);
+
+  // Before 09:00 IST: no nudge.
+  const early = fakeKV();
+  const c = fakeEnv(early);
+  assert.deepEqual((await runNudges(c.env, Date.parse('2026-12-17T08:50:00+05:30'))).sent, []);
+});
+
+test('nudges: nothing is sent without the email settings', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv, { EMAIL_TOKEN: undefined });
+  await seedVideo(kv, 'noemail11', { day: '2026-12-20' });
+  await seed(kv, 'work:noemail11', { script: READY, raw: 'none', drafts: [] });
+  assert.deepEqual(await runNudges(env, NOW), { sent: [] });
+  assert.equal(kv.m.has('nudge:script:noemail11'), false);
+});
+
+/* ─── Calendar feed ─── */
+
+test('ics: wrong or missing key is a 404; right key lists one event per video', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'icsA1111', { day: '2026-12-20', title: 'Tea, sugar; rates' });
+  await seedVideo(kv, 'icsB2222', { day: '2026-12-21', title: 'Plain' });
+  await seed(kv, 'work:icsB2222', { script: READY, raw: 'in', drafts: [] });
+
+  const wrong = await icsRequest(new Request('https://x.test/api/worker/calendar.ics?k=nope'), env);
+  assert.equal(wrong.status, 404);
+  const none = await icsRequest(new Request('https://x.test/api/worker/calendar.ics'), env);
+  assert.equal(none.status, 404);
+  const noSecret = await icsRequest(new Request('https://x.test/api/worker/calendar.ics?k='), fakeEnv(kv, { ICS_SECRET: undefined }).env);
+  assert.equal(noSecret.status, 404);
+
+  const ok = await icsRequest(new Request(`https://x.test/api/worker/calendar.ics?k=${ICS}`), env, NOW);
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get('Content-Type'), /^text\/calendar/);
+  const text = await ok.text();
+  assert.equal((text.match(/BEGIN:VEVENT/g) || []).length, 2);
+  assert.ok(text.startsWith('BEGIN:VCALENDAR\r\n'));
+  assert.ok(text.endsWith('END:VCALENDAR\r\n'));
+  assert.ok(!text.replace(/\r\n/g, '').includes('\n'), 'every line ends with CRLF');
+  assert.ok(text.includes('DTSTART:20261220T123000Z'), '18:00 IST is 12:30 UTC');
+  assert.ok(text.includes('DTEND:20261220T124500Z'), '15 minutes later');
+  assert.ok(text.includes('SUMMARY:script: Tea\\, sugar\\; rates'), 'commas and semicolons escaped');
+  assert.ok(text.includes('SUMMARY:editing: Plain'), 'the second video shows its own word');
+  assert.ok(text.includes('UID:icsA1111@kashishkapoor.com'));
+  assert.ok(!text.includes('SECRET CAPTION TEXT'));
+});
+
+test('ics: long lines are folded at 75 octets', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'longA1111', { day: '2026-12-20', title: 'x'.repeat(200) });
+  const text = await (await icsRequest(new Request(`https://x.test/?k=${ICS}`), env, NOW)).text();
+  for (const l of text.split('\r\n')) assert.ok(Buffer.byteLength(l) <= 75, `line too long: ${l.length}`);
+  assert.ok(text.split('\r\n').some((l) => l.startsWith(' ')), 'a continuation line exists');
+});
+
+test('nudges: a refused email is logged, not retried, and does not stop the others', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  globalThis.fetch = async () => new Response(JSON.stringify({ success: false, errors: [{ code: 10208, message: 'recipient_plan_restricted' }] }), { status: 403 });
+  await seedVideo(kv, 'refused11', { day: '2026-12-20' });
+  await seed(kv, 'work:refused11', { script: READY, raw: 'none', drafts: [] });
+  const orig = console.error;
+  const logged = [];
+  console.error = (...a) => logged.push(a.join(' '));
+  try {
+    assert.deepEqual(await runNudges(env, NOW), { sent: [] });
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(kv.m.has('nudge:script:refused11'), true, 'marker kept, so no email storm every 5 minutes');
+  assert.match(logged.join('\n'), /recipient_plan_restricted/);
+});

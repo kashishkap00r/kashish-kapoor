@@ -73,6 +73,8 @@
   --accent: #B14F2D;          /* links + small accents (AA on cream) */
   --accent-display: #C45A35;  /* big headline italic */
   --up: #3F7D3C;
+  --ok: #3E6B48;              /* Videos: scheduled / posted (5.8:1 on --bg) */
+  --fail: #8E2A2A;            /* Videos: a post failed, always with "! Retry" (7.8:1 on --bg) */
   --hi-bg: #B14F2D;           /* "Say hi" block */
   --hi-text: #FAF7F2;
   --btn-bg: #FAF7F2;
@@ -144,6 +146,8 @@
   --accent: #E27B4C;
   --accent-display: #E27B4C;
   --up: #8CC08A;
+  --ok: #8CC08A;              /* Videos: scheduled / posted (8.8:1 on dark --bg) */
+  --fail: #E8867A;            /* Videos: a post failed (7.1:1 on dark --bg) */
   --hi-bg: #E27B4C;
   --hi-text: #1A1411;
   --btn-bg: #1A1411;

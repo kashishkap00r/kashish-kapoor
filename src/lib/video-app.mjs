@@ -1,227 +1,506 @@
-// The "Video and posting" part of a planner video's panel: the edited file (picked up from the
-// Edited folder in Google Drive, by its name), the captions for
-// each place, the time it goes out, and the Schedule button. Pressing Schedule is your yes:
-// the posting job (src/lib/video-api.mjs) then sends it to each place at that time.
-// Substack has no posting API, so its part is a download and a copy button.
+// The admin's Videos tab (content machine). One calendar: every day is a slot for one video,
+// out at 6:00 pm India time. Home: the next job on top, the laptop line when it has gone quiet,
+// the month grid, and the to-do list. A tap opens a sheet: the ideas (an empty day), or the
+// watch sheet (a draft: Approve in two taps, Not yet, Take back, Retry). Scripts is its own page.
+// Talks only to the admin routes in the contract (/admin/api/video/*, /admin/api/ideas/*).
+// Pure calendar rules come from video-core.mjs; the server decides every refusal and sends a
+// plain sentence in { error }, which is shown as it is.
 
-import { VIDEO_PLATFORMS, LIMITS, MAX_VIDEO_BYTES, captionLength, captionProblems, slotAt, isTime } from './video-core.mjs';
+import { DEFAULT_TIME, PREP_MS, MIN_LEAD_MS, todayIST } from './video-core.mjs';
 
+const API = '/admin/api/';
 const $ = (s, el = document) => el.querySelector(s);
-const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const when = (ms) => new Date(ms).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const mb = (n) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+const enc = encodeURIComponent;
+const HOUR = 3600e3;
+const pad = (n) => String(n).padStart(2, '0');
+const PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
+const WORDS = { script: 'Script', shoot: 'Shoot', editing: 'Editing', approve: 'Approve', ready: 'Ready', posted: 'Posted', retry: '! Retry' };
+const STATE = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed' };
 
-/* ─── The calendar's view of every video (dots on the cards) ─── */
-let index = {};
-export async function loadVideoIndex(api) {
-  try { index = (await api('video/index')).videos || {}; } catch { /* storage not set up yet: no dots */ }
-  return index;
-}
-/** A scheduled video can't move day until it is unscheduled (the slot is part of your yes). */
-export const isScheduled = (id) => (index[id]?.at || 0) > 0;
-export function videoBadge(id) {
-  const v = index[id];
-  if (!v) return '';
-  const states = Object.values(v.posts || {});
-  if (v.at && states.length && states.every((s) => s === 'posted')) return '<span class="pl-vid done" title="Posted everywhere">Posted</span>';
-  if (v.at && states.includes('failed')) return '<span class="pl-vid bad" title="A post failed: open it to see why">Needs a look</span>';
-  if (v.at) return `<span class="pl-vid on" title="Scheduled">${esc(v.time)}</span>`;
-  return v.file ? '<span class="pl-vid" title="Edited video found in Drive">Video</span>' : '';
-}
-
-/* ─── The panel ─── */
-const FIELDS = [
-  // [caption key, label, platform, rows]
-  ['youtubeTitle', 'YouTube title', 'YouTube', 1],
-  ['youtube', 'YouTube description', 'YouTube', 3],
-  ['instagram', 'Instagram caption', 'Instagram', 4],
-  ['linkedin', 'LinkedIn post', 'LinkedIn', 4],
-  ['x', 'X post', 'X', 2],
-];
-const STATE_LABEL = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed' };
-
-/** Where the videos are kept: the Google Drive login and its Edited folder. */
-function driveChip(d) {
-  const state = d.connected ? `<span class="ok">${esc(d.name ? `as ${d.name}` : 'connected')}</span>${d.folder ? ` · <a href="${esc(d.folder)}" target="_blank" rel="noopener">Edited folder ↗</a>` : ''}`
-    : !d.setup ? '<span class="hint">not set up</span>'
-    : `<a href="/admin/api/drive/connect" target="_blank" rel="noopener">${d.broken ? 'Reconnect' : 'Connect'}</a>`;
-  return `<span class="pv-c"><b>Google Drive</b> ${state}</span>`;
+/* ─── API (same pattern as admin-app.mjs) ─── */
+async function api(route, body) {
+  let r;
+  try {
+    r = await fetch(API + route, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('No connection. Check your connection and try again.');
+  }
+  const type = r.headers.get('Content-Type') || '';
+  const data = type.includes('json') ? await r.json().catch(() => ({})) : null;
+  if (!r.ok) {
+    if (r.status === 401 || (!data && r.redirected)) throw Object.assign(new Error('Your login ran out. Reload the page to sign in again.'), { status: 401 });
+    throw Object.assign(new Error(data?.error || `Server error ${r.status}.`), { status: r.status });
+  }
+  if (!data) throw new Error('Unexpected answer from the server. Reload and sign in again.');
+  return data;
 }
 
-/**
- * Draws the video part into el for one planner item, and keeps it up to date.
- * ctx: { api, item: () => current planner item, onChange: (index) => void, say: (msg, tone) => void }
- */
-export function mountVideo(el, id, ctx) {
-  let V = null;           // { video, connections, drive, limits, ready }
-  let busy = '';
-  let dirty = false;
-  const item = () => ctx.item();
+/* ─── Days and times (IST day strings: YYYY-MM-DD) ─── */
+const noon = (ymd) => new Date(`${ymd}T12:00:00Z`);
+const dayShort = (ymd) => noon(ymd).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }); // Tue 15 Dec
+const dayWhen = (ymd) => noon(ymd).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric' }); // Tue 15
+const dowMon = (ymd) => (noon(ymd).getUTCDay() + 6) % 7; // Monday = 0
+const timeLabel = (t) => { const [h, m] = String(t || DEFAULT_TIME).split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'am' : 'pm'}`; };
+const whenLabel = (day, time) => `${dayShort(day)} · ${timeLabel(time)}`;
+const slotMs = (day, time) => Date.parse(`${day}T${time || DEFAULT_TIME}:00+05:30`);
+const clock = (ms) => { const d = new Date(ms + 5.5 * HOUR); return timeLabel(`${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`); };
+const ymOf = (ymd) => { const [y, m] = ymd.split('-').map(Number); return { y, m }; };
+const shiftYm = (ym, n) => { const d = new Date(Date.UTC(ym.y, ym.m - 1 + n, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1 }; };
+const monthName = (ym) => new Date(Date.UTC(ym.y, ym.m - 1, 1)).toLocaleDateString('en-GB', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+/** The month as rows of 7 (Mon–Sun): a day string, or null for the blank days before/after. */
+function monthCells(ym) {
+  const first = `${ym.y}-${pad(ym.m)}-01`;
+  const days = new Date(Date.UTC(ym.y, ym.m, 0)).getUTCDate();
+  const out = Array(dowMon(first)).fill(null);
+  for (let d = 1; d <= days; d++) out.push(`${ym.y}-${pad(ym.m)}-${pad(d)}`);
+  while (out.length % 7) out.push(null);
+  return out;
+}
+const stateOf = (x) => (typeof x === 'string' ? x : x?.state || '');
+const postsOf = (posts = {}) => PLATFORMS.filter((p) => posts[p]).map((p) => [p, typeof posts[p] === 'string' ? { state: posts[p] } : posts[p]]);
+const latestOf = (d) => (d?.work?.drafts || []).reduce((a, x) => (!a || x.v > a.v ? x : a), null);
 
-  const setIndex = () => {
-    if (!V) return;
-    const v = V.video;
-    index[id] = { file: !!v.file, at: v.at, time: v.time, posts: Object.fromEntries(Object.entries(v.posts).map(([p, s]) => [p, s.state])) };
-    ctx.onChange?.();
+/* ─── State ─── */
+let root, msgEl, quietEl, nextEl, calEl, todoEl, accEl, sheetEl, scrEl;
+let undoTimer = 0;
+const S = { today: '', time: DEFAULT_TIME, videos: [], ideas: [], laptopSeen: 0, loaded: false, view: null, screen: 'cal', sheet: '', day: '', err: '', undo: null };
+/** The open watch sheet: one video, its detail from GET video?id=, and what is being asked. */
+const W = { id: '', d: null, ask: false, notyet: false, clear: false, busy: false, err: '', msg: '' };
+
+const say = (text, bad = false) => { msgEl.textContent = text; msgEl.className = `vx-msg${bad ? ' bad' : ''}`; };
+const isOn = () => document.body.classList.contains('videos-on');
+
+/* ─── Calendar: load and draw ─── */
+async function loadCal() {
+  try {
+    const r = await api('video/calendar');
+    Object.assign(S, { today: r.today || todayIST(), time: r.time || DEFAULT_TIME, videos: r.videos || [], ideas: r.ideas || [], laptopSeen: Number(r.laptopSeen) || 0, loaded: true });
+  } catch (e) { say(e.message, true); return; }
+  drawCal();
+  if (S.sheet === 'idea') paintSheet();
+}
+
+function drawCal() {
+  // DR3: the laptop has been quiet for 2 h and work is waiting for it.
+  const waits = S.videos.some((v) => v.word === 'script' || v.word === 'editing');
+  const quiet = waits && (!S.laptopSeen || Date.now() - S.laptopSeen > 2 * HOUR);
+  quietEl.textContent = !quiet ? '' : S.laptopSeen
+    ? `Your laptop was last seen at ${clock(S.laptopSeen)}. Scripts and edits will wait until it's back.`
+    : "Your laptop hasn't checked in yet. Scripts and edits will wait until it's back.";
+  drawNext();
+  drawMonth();
+  drawTodo();
+}
+
+/** DR1: the next job on top. No open job, no card (DR4: the very first week gets a start line). */
+function drawNext() {
+  const up = S.videos.filter((v) => v.day >= S.today).sort((a, b) => (a.day < b.day ? -1 : 1));
+  const card = (title, sub, btn) => `<div class="vx-nc"><p>${title}${sub ? `<small>${sub}</small>` : ''}</p>${btn}</div>`;
+  const first = (w) => up.find((v) => v.word === w);
+  const approve = first('approve');
+  const retry = S.videos.find((v) => v.word === 'retry');
+  const shoot = first('shoot');
+  let html = '';
+  if (approve) html = card(`Approve ${esc(dayShort(approve.day))}’s video`, esc(approve.title), `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(approve.id)}">Watch</button>`);
+  else if (retry) html = card(`${esc(dayShort(retry.day))}: a post didn’t go out`, esc(retry.title), `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(retry.id)}">Open</button>`);
+  else if (shoot) html = card(`Shoot ${esc(dayShort(shoot.day))}’s video`, `${esc(shoot.title)} · script ready`, `<button type="button" class="vx-btn" data-act="scripts">Scripts</button>`);
+  else if (!S.videos.length) html = card('Fill your first week → tap any + below.', '', '');
+  nextEl.innerHTML = html;
+}
+
+/** DR8, DR12: every day is a slot with its date and one word; past days faded; months move with ‹ ›. */
+function drawMonth() {
+  const cur = ymOf(S.today || todayIST());
+  const ym = S.view;
+  const isNow = ym.y === cur.y && ym.m === cur.m;
+  const byDay = new Map(S.videos.map((v) => [v.day, v]));
+  const head = `<div class="vx-mh"><h2>${esc(monthName(ym))}</h2><span class="vx-arrows">${isNow ? '' : '<button type="button" class="vx-ghost" data-act="thismonth">This month</button>'}<button type="button" data-act="prev" aria-label="Previous month">‹</button><button type="button" data-act="next" aria-label="Next month">›</button></span></div>`;
+  const dows = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<div class="vx-dow" aria-hidden="true">${d}</div>`).join('');
+  const cells = monthCells(ym).map((day) => {
+    if (!day) return '<span class="vx-gap" aria-hidden="true"></span>';
+    const v = byDay.get(day);
+    const past = day < S.today;
+    const today = day === S.today;
+    const word = v ? WORDS[v.word] || v.word : '+';
+    const tone = !v ? 'empty' : { approve: 'yes', ready: 'ok', posted: 'ok', retry: 'fail' }[v.word] || '';
+    const tick = v?.word === 'posted' ? '<span class="tk">✓ </span>' : '';
+    const aria = `${dayShort(day)}, ${v ? `${(WORDS[v.word] || v.word).replace('! ', '')}${v.title ? `: ${v.title}` : ''}` : 'empty'}${past ? ', passed' : ''}`;
+    return `<button type="button" class="vx-c${tone ? ` ${tone}` : ''}${past ? ' past' : ''}${today ? ' today' : ''}" data-act="day" data-day="${esc(day)}" aria-label="${esc(aria)}"><span class="n">${Number(day.slice(8))}</span><span class="w">${tick}${esc(word)}</span>${v ? `<span class="t">${esc(v.title)}</span>` : ''}</button>`;
+  }).join('');
+  calEl.innerHTML = `${head}<div class="vx-dows">${dows}</div><div class="vx-days">${cells}</div>`;
+}
+
+/** The to-do list: what needs you, then the scripts page (DR2). */
+function drawTodo() {
+  const t = S.today;
+  const item = (when, title, sub, btn) => `<div class="vx-item"><span class="vx-when">${esc(when)}</span><p>${esc(title)}<small>${esc(sub)}</small></p>${btn}</div>`;
+  const up = S.videos.filter((v) => v.day >= t).sort((a, b) => (a.day < b.day ? -1 : 1));
+  const rows = [];
+  for (const v of up.filter((x) => x.word === 'approve')) {
+    rows.push(item(v.day === t ? 'Today' : dayWhen(v.day), `Approve ${dayShort(v.day)}`, v.title || '', `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(v.id)}">Watch</button>`));
+  }
+  for (const v of S.videos.filter((x) => x.word === 'retry')) {
+    const failed = Object.entries(v.posts || {}).filter(([, s]) => stateOf(s) === 'failed').map(([p]) => p);
+    rows.push(item(dayWhen(v.day), `${failed.join(' and ') || 'A post'} didn’t take the post`, v.title || '', `<button type="button" class="vx-ghost" data-act="watch" data-id="${esc(v.id)}">Open</button>`));
+  }
+  for (const v of up.filter((x) => x.word === 'shoot')) {
+    rows.push(item(v.day === t ? 'Today' : dayWhen(v.day), `Shoot ${dayShort(v.day)}`, `${v.title || ''} · script ready`, '<button type="button" class="vx-ghost" data-act="scripts">Scripts</button>'));
+  }
+  rows.push(item('Any day', 'Scripts', 'Read and edit every ready script', '<button type="button" class="vx-ghost" data-act="scripts">Scripts</button>'));
+  todoEl.innerHTML = `<h3>To fill this calendar, you</h3>${rows.join('')}`;
+}
+
+/** Accounts: Approve needs Drive and all four places connected. Connect opens Google's or the
+ * platform's sign-in in a new tab; the list is read again when you come back to this one. */
+async function loadAccounts() {
+  let list;
+  try { list = (await api('video/accounts')).accounts || []; } catch { return; }
+  const off = list.filter((a) => !a.connected);
+  const row = (a) => `<div class="vx-item"><span class="vx-when">${a.connected ? '✓' : a.broken ? '!' : ''}</span><p>${esc(a.name)}<small>${a.connected ? `Connected${a.as ? ` as ${esc(a.as)}` : ''}` : !a.setup ? 'Not set up in Cloudflare yet (see the setup guide)' : a.broken ? 'The login ended. Connect again.' : 'Not connected'}</small></p>${a.setup && !a.connected ? `<a class="vx-ghost" href="${API}${esc(a.path)}/connect" target="_blank" rel="noopener">Connect</a>` : ''}</div>`;
+  accEl.innerHTML = `<h3>Accounts${off.length ? ` · ${off.length} to connect` : ''}</h3>${list.map(row).join('')}`;
+}
+
+/* ─── Sheets: one place (#vx-sheet). Phones: a bottom sheet over a dim; wide screens: in place. ─── */
+const sheetHead = (kicker, title) => `<div class="vx-sh"><div><p class="k">${esc(kicker)}</p><h3>${esc(title)}</h3></div><button type="button" class="vx-close" data-act="close">Close</button></div>`;
+
+/** Redraws the open sheet, keeping what was typed in its fields (same sheet, same video). */
+function paintSheet() {
+  const ident = `${S.sheet}|${S.day || W.id}`;
+  const same = sheetEl.dataset.ident === ident;
+  const keep = {};
+  if (same) sheetEl.querySelectorAll('[data-field]').forEach((t) => { keep[t.dataset.field] = t.value; });
+  const html = S.sheet === 'idea' ? ideaHTML() : S.sheet === 'watch' ? watchHTML() : '';
+  sheetEl.dataset.ident = ident;
+  sheetEl.innerHTML = html;
+  sheetEl.querySelectorAll('[data-field]').forEach((t) => {
+    if (keep[t.dataset.field] !== undefined) t.value = keep[t.dataset.field];
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  root.classList.toggle('vx-open', !!html);
+}
+
+function closeSheet() {
+  S.sheet = ''; S.err = ''; W.ask = false; W.notyet = false;
+  clearTimeout(undoTimer); S.undo = null;
+  sheetEl.innerHTML = '';
+  sheetEl.dataset.ident = '';
+  root.classList.remove('vx-open');
+}
+
+function onDay(day) {
+  const v = S.videos.find((x) => x.day === day);
+  if (v) return openWatch(v.id);
+  if (day < S.today) return say('That day has passed.', true);
+  S.sheet = 'idea'; S.day = day; S.err = ''; paintSheet();
+}
+
+/* ─── The idea sheet (DR4, DR14) ─── */
+function ideaHTML() {
+  const n = S.ideas.length;
+  const rows = S.ideas.map((i) => `<div class="vx-idea"><p class="tt">${esc(i.title)}<span class="tag">${i.flagged ? '<b>You flagged: video</b>' : ''}${i.flagged && i.why ? ' · ' : ''}${esc(i.why || '')}</span></p><button type="button" class="vx-use" data-act="use" data-k="${esc(i.key)}">Use</button><button type="button" class="vx-x" data-act="drop" data-k="${esc(i.key)}" aria-label="Drop: ${esc(i.title)}">×</button></div>`).join('');
+  const undo = S.undo ? `<div class="vx-undo" role="status"><span>Dropped “${esc(S.undo.title)}”.</span><button type="button" class="vx-ghost" data-act="undo">Undo</button></div>` : '';
+  const err = S.err ? `<p class="vx-err" role="alert">${esc(S.err)}</p>` : '';
+  const body = n
+    ? `<p class="vx-sub">Choose what goes here. Claude writes the script straight away.</p>${rows}${n < 10 ? '<p class="k vx-more">More ideas coming</p>' : ''}`
+    : '<p class="vx-sub">Claude is picking 10 ideas from your notes. Back in a few minutes.</p>';
+  return `${sheetHead('Empty day', `${dayShort(S.day)} · ${timeLabel(S.time)}`)}${err}${body}${undo}`;
+}
+
+async function useIdea(key) {
+  const i = S.ideas.find((x) => x.key === key);
+  const day = S.day;
+  if (!i || !day) return;
+  S.err = '';
+  try { await api('video/fill', { day, noteSlug: i.noteSlug, title: i.title }); }
+  catch (e) { S.err = e.message; paintSheet(); return; }
+  closeSheet();
+  say(`${dayShort(day)} is filled. Claude is writing its script.`);
+  await loadCal();
+}
+
+async function dropIdea(key) {
+  const i = S.ideas.find((x) => x.key === key);
+  if (!i) return;
+  S.err = '';
+  try { const r = await api('ideas/dismiss', { key }); S.ideas = r.ideas || []; }
+  catch (e) { S.err = e.message; paintSheet(); return; }
+  clearTimeout(undoTimer);
+  S.undo = { key, title: i.title };
+  undoTimer = setTimeout(() => { S.undo = null; if (S.sheet === 'idea') paintSheet(); }, 6000);
+  paintSheet();
+}
+
+async function undoIdea() {
+  const key = S.undo?.key;
+  if (!key) return;
+  clearTimeout(undoTimer); S.undo = null;
+  try { const r = await api('ideas/undo', { key }); S.ideas = r.ideas || S.ideas; }
+  catch (e) { S.err = e.message; }
+  paintSheet();
+}
+
+/* ─── The watch sheet: the video large, one caption, Approve in two taps, Not yet, Take back ─── */
+async function openWatch(id) {
+  Object.assign(W, { id, d: null, ask: false, notyet: false, clear: false, err: '', msg: '' });
+  S.sheet = 'watch'; S.day = ''; S.err = '';
+  paintSheet();
+  await reloadWatch();
+}
+
+async function reloadWatch() {
+  const id = W.id;
+  try { const d = await api(`video?id=${enc(id)}`); if (id === W.id) W.d = d; }
+  catch (e) { if (id === W.id) W.err = e.message; }
+  if (S.sheet === 'watch' && id === W.id) paintSheet();
+}
+
+/** Runs one action on the open video, then shows the fresh state and refreshes the calendar. */
+async function watchAct(fn) {
+  if (W.busy || !W.d) return;
+  W.busy = true; W.err = ''; W.msg = '';
+  paintSheet();
+  try { await fn(); } catch (e) { W.err = e.message; }
+  W.busy = false;
+  await reloadWatch();
+  loadCal();
+}
+
+function watchHTML() {
+  const d = W.d;
+  const flash = `${W.msg ? `<p class="vx-ok" role="status">${esc(W.msg)}</p>` : ''}${W.err ? `<p class="vx-err" role="alert">${esc(W.err)}</p>` : ''}`;
+  if (!d) return `${sheetHead('Video', '')}${flash || '<p class="vx-sub">Loading…</p>'}`;
+  const v = d.video || {};
+  const word = d.word || v.word || '';
+  const latest = latestOf(d);
+  const past = (v.day || '') < S.today;
+  const shown = v.approved?.v ?? latest?.v;
+  const asks = (v.notYet || []).filter((n) => latest && n.v === latest.v);
+  const lastAsk = asks[asks.length - 1];
+  const time = v.time || S.time;
+  const media = shown
+    ? `<video class="vx-vid" controls playsinline preload="metadata" src="${API}video/file?id=${enc(W.id)}&amp;v=${enc(shown)}"></video>`
+    : '';
+  const posts = postsOf(v.posts);
+  const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
+  const caption = `<label class="k" for="vx-cap">Caption · goes out on all four</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
+  let body = '';
+  if (word === 'approve') {
+    // Too late for its own day (the same rule as the server's canFill): it moves to the next free day.
+    const late = Date.now() > slotMs(v.day, time) - MIN_LEAD_MS;
+    const q = late
+      ? `Too late for ${esc(dayShort(v.day))}. Post it on the next free day at ${esc(timeLabel(time))}, on YouTube, Instagram, LinkedIn, X?`
+      : `Post ${esc(dayShort(v.day))} · ${esc(timeLabel(time))} on YouTube, Instagram, LinkedIn, X?`;
+    const ask = W.ask
+      ? `<div class="vx-confirm"><p>${q}</p><div class="vx-row2"><button type="button" class="vx-big" data-act="yes">Yes, post it</button><button type="button" class="vx-ghost" data-act="noask">Not now</button></div></div>`
+      : '<button type="button" class="vx-big" data-act="ask">Approve</button>';
+    const notyet = W.notyet
+      ? '<label class="k" for="vx-note">What should Claude fix?</label><textarea id="vx-note" class="vx-ta vx-note" data-field="note" rows="5" aria-label="What to fix" placeholder="Say it, or use the keyboard’s mic."></textarea><div class="vx-row"><button type="button" class="vx-ghost" data-act="notyetcancel">Cancel</button><button type="button" class="vx-btn" data-act="notyetsend" data-go="note" disabled>Send to Claude</button></div>'
+      : '<button type="button" class="vx-ghost vx-wide" data-act="notyet">Not yet: tell Claude what to fix</button>';
+    body = caption + ask + notyet;
+  } else if (word === 'ready') {
+    const cut = slotMs(v.day, time) - PREP_MS;
+    body = `<p class="vx-sub">Scheduled. Goes out ${esc(whenLabel(v.day, time))}.</p>${postList}${past ? '' : `<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Possible until ${esc(clock(cut))}, before uploads start</p>`}`;
+  } else if (word === 'posted') {
+    body = `<p class="vx-sub">Posted on all four.</p>${postList}`;
+  } else if (word === 'retry') {
+    body = `<p class="vx-sub">A post didn’t go out. The others are fine.</p>${postList}`;
+  } else if (word === 'shoot') {
+    body = '<p class="vx-sub">Script ready. Shoot it, then Claude takes the footage from there.</p><button type="button" class="vx-ghost vx-wide" data-act="scripts">Read the script</button>';
+  } else if (word === 'script') {
+    body = '<p class="vx-sub">Claude is writing the script. It shows under Scripts when it’s ready.</p>';
+  } else if (word === 'editing') {
+    body = `<p class="vx-sub">Footage is in. Claude is editing the first cut.</p>${lastAsk ? `<p class="vx-sub">Claude is making v${latest.v + 1} · your note: “${esc(lastAsk.note)}”</p>` : ''}`;
+  }
+  const canClear = ['script', 'shoot', 'editing', 'approve'].includes(word);
+  const clear = !canClear ? '' : W.clear
+    ? `<div class="vx-confirm"><p>Empty ${esc(dayShort(v.day))}? Its script and cuts are dropped from the calendar.</p><div class="vx-row2"><button type="button" class="vx-btn" data-act="clearyes">Yes, empty it</button><button type="button" class="vx-ghost" data-act="clearno">Keep it</button></div></div>`
+    : '<button type="button" class="vx-ghost vx-wide" data-act="clear">Empty this day</button>';
+  return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '')}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${media}${body}${clear}</fieldset>`;
+}
+
+async function approveYes() {
+  const latest = latestOf(W.d);
+  if (!latest) return;
+  const t = sheetEl.querySelector('[data-field="cap"]');
+  const typed = t && t.value !== (t.dataset.orig ?? '') ? t.value : null;
+  await watchAct(async () => {
+    if (typed !== null) await api('video/caption', { id: W.id, caption: typed });
+    const r = await api('video/approve', { id: W.id, v: latest.v });
+    W.ask = false;
+    W.msg = `Scheduled. Goes out ${whenLabel(r.video?.day || W.d.video.day, r.video?.time || W.d.video.time || S.time)}.`;
+  });
+}
+
+async function saveCaption() {
+  const t = sheetEl.querySelector('[data-field="cap"]');
+  if (!t) return;
+  const caption = t.value;
+  await watchAct(async () => { await api('video/caption', { id: W.id, caption }); W.msg = 'Caption saved.'; });
+}
+
+async function sendNotYet() {
+  const note = (sheetEl.querySelector('[data-field="note"]')?.value || '').trim();
+  const latest = latestOf(W.d);
+  if (!note || !latest) return;
+  await watchAct(async () => {
+    await api('video/notyet', { id: W.id, v: latest.v, note });
+    W.notyet = false;
+    W.msg = `Claude is making v${latest.v + 1}. Your note is with it.`;
+  });
+}
+
+async function clearDay() {
+  if (W.busy || !W.d) return;
+  const day = W.d.video?.day || '';
+  W.busy = true; W.err = '';
+  paintSheet();
+  try { await api('video/clear', { id: W.id }); }
+  catch (e) { W.busy = false; W.err = e.message; paintSheet(); return; }
+  W.busy = false;
+  closeSheet();
+  say(`${dayShort(day)} is empty again.`);
+  await loadCal();
+}
+
+async function takeBack() {
+  await watchAct(async () => { await api('video/takeback', { id: W.id }); W.msg = 'Taken back. It needs your yes again.'; });
+}
+
+async function retryPost() {
+  await watchAct(async () => { await api('video/retry', { id: W.id }); W.msg = 'Back in line. It goes out on the job’s next run.'; });
+}
+
+/* ─── The Scripts page (DR2): every ready script, big text, editable until a draft exists ─── */
+async function openScripts() {
+  closeSheet();
+  S.screen = 'scripts';
+  root.classList.add('vx-scr');
+  scrEl.innerHTML = '<div class="vx-sh"><button type="button" class="vx-ghost" data-act="back">← Calendar</button><p class="k" id="vx-scrn"></p></div><h3 class="vx-title">Scripts</h3><p class="vx-sub">Every script that is ready, in day order. Edit it before you shoot. Once a draft is made from a script, it stays as written.</p><div id="vx-scrlist"><p class="vx-sub">Loading…</p></div>';
+  window.scrollTo(0, 0);
+  try {
+    const r = await api('video/scripts');
+    const list = r.scripts || [];
+    $('#vx-scrn', scrEl).textContent = `${list.length} ready`;
+    $('#vx-scrlist', scrEl).innerHTML = list.length ? list.map(scriptHTML).join('') : '<p class="vx-sub">No script is ready yet. Claude writes them as days are filled.</p>';
+  } catch (e) {
+    say(e.message, true);
+    $('#vx-scrlist', scrEl).innerHTML = '';
+  }
+}
+
+function scriptHTML(s) {
+  const id = esc(s.id);
+  const locked = !!s.hasDraft;
+  return `<article class="vx-script"><h4>${esc(dayShort(s.day))} · ${esc(s.title)}</h4><p class="k">${s.edited ? 'Edited by you' : 'Written by Claude'}${locked ? ' · a draft is made from this script, so it is read only' : ''}</p><textarea class="vx-body" aria-label="Script: ${esc(s.title)}" data-field="script-${id}" data-orig="${esc(s.text)}" rows="10" ${locked ? 'readonly' : ''}>${esc(s.text)}</textarea>${locked ? '' : `<div class="vx-row"><span></span><button type="button" class="vx-btn" data-act="script" data-id="${id}" data-go="script-${id}" disabled>Save</button></div>`}</article>`;
+}
+
+async function saveScript(id) {
+  const t = scrEl.querySelector(`[data-field="script-${id}"]`);
+  if (!t) return;
+  const text = t.value;
+  try {
+    await api('video/script', { id, text });
+    t.dataset.orig = text;
+    const b = scrEl.querySelector(`[data-go="script-${id}"]`);
+    if (b) b.disabled = true;
+    say('Script saved.');
+  } catch (e) { say(e.message, true); }
+}
+
+function closeScripts() {
+  S.screen = 'cal';
+  root.classList.remove('vx-scr');
+  loadCal();
+}
+
+/* ─── Events (one listener each, on the root) ─── */
+function onClick(e) {
+  const el = e.target.closest('[data-act]');
+  if (!el || !root.contains(el) || el.disabled) return;
+  const actions = {
+    prev: () => { S.view = shiftYm(S.view, -1); drawMonth(); },
+    next: () => { S.view = shiftYm(S.view, 1); drawMonth(); },
+    thismonth: () => { S.view = ymOf(S.today || todayIST()); drawMonth(); },
+    day: () => onDay(el.dataset.day),
+    watch: () => openWatch(el.dataset.id),
+    close: closeSheet,
+    use: () => useIdea(el.dataset.k),
+    drop: () => dropIdea(el.dataset.k),
+    undo: undoIdea,
+    scripts: openScripts,
+    back: closeScripts,
+    ask: () => { W.ask = true; paintSheet(); },
+    noask: () => { W.ask = false; paintSheet(); },
+    yes: approveYes,
+    notyet: () => { W.notyet = true; paintSheet(); },
+    notyetcancel: () => { W.notyet = false; paintSheet(); },
+    notyetsend: sendNotYet,
+    cap: saveCaption,
+    takeback: takeBack,
+    clear: () => { W.clear = true; paintSheet(); },
+    clearno: () => { W.clear = false; paintSheet(); },
+    clearyes: clearDay,
+    retry: retryPost,
+    script: () => saveScript(el.dataset.id),
   };
-  const note = (msg, tone = '') => { const p = $('.pv-msg', el); if (p) { p.textContent = msg; p.className = `pv-msg ${tone}`; } };
-  const take = (r, msg = '', tone = 'good') => { V = r; dirty = false; setIndex(); draw(); if (msg) note(msg, tone); if (r.note) note(`${msg} ${r.note}`.trim(), tone); };
+  actions[el.dataset.act]?.();
+}
 
-  async function call(route, body, msg) {
-    busy = route;
-    draw();
-    try { take(await ctx.api(route, { id, ...body }), msg); } catch (e) { busy = ''; draw(); note(e.message, 'bad'); return false; }
-    busy = '';
-    draw();
-    return true;
-  }
+/** Enables a Save or Send button only when its field has something new (or, for a note, anything). */
+function onInput(e) {
+  const t = e.target;
+  const f = t.dataset?.field;
+  if (!f) return;
+  const b = [...root.querySelectorAll('[data-go]')].find((x) => x.dataset.go === f);
+  if (b) b.disabled = f === 'note' ? !t.value.trim() : t.value === (t.dataset.orig ?? '');
+}
 
-  function captions() {
-    const c = { ...V.video.captions };
-    for (const t of $$('[data-cap]', el)) c[t.dataset.cap] = t.value;
-    return c;
-  }
+/* ─── Showing the tab: #videos in the hash ─── */
+function show(on) {
+  document.body.classList.toggle('videos-on', on);
+  document.getElementById('nav-videos')?.toggleAttribute('aria-current', on);
+  if (on) { loadCal(); loadAccounts(); }
+  else { closeSheet(); S.screen = 'cal'; root.classList.remove('vx-scr'); }
+}
 
-  function draw() {
-    if (!el.isConnected) return;
-    if (!V) { el.innerHTML = '<div class="pv"><div class="pd-sh"><span class="k">Video and posting</span></div><p class="hint">Loading…</p></div>'; return; }
-    const it = item();
-    if (!it) return;
-    const v = V.video;
-    const conn = V.connections || {};
-    const where = VIDEO_PLATFORMS.filter((p) => it.platforms.includes(p));
-    const sched = v.at > 0;
-    const keep = Object.fromEntries($$('[data-cap]', el).map((t) => [t.dataset.cap, t.value]));
-    const capVal = (k) => (dirty && k in keep ? keep[k] : v.captions[k] || '');
-    const at = it.post && isTime(v.time) ? slotAt(it.post, v.time) : 0;
-    const problems = captionProblems({ ...v.captions, ...(dirty ? keep : {}) }, where);
-    const off = where.filter((p) => !conn[p]?.connected);
-    const fileLink = `/admin/api/video/file?id=${encodeURIComponent(id)}`;
+function sync() {
+  if (location.hash === '#planner') { location.hash = '#videos'; return; }
+  const on = location.hash === '#videos';
+  show(on);
+  // admin-app.mjs marks "New" as the current screen in the same event; the Videos tab owns it while open.
+  setTimeout(() => { if (on) document.getElementById('nav-new')?.removeAttribute('aria-current'); }, 0);
+}
 
-    let why = '';
-    if (!V.ready?.storage) why = 'Connect Google Drive first: it is where the videos are kept.';
-    else if (!v.file) why = `Put ${V.pickup?.expect || 'the edited video'} in the Edited folder in Google Drive first.`;
-    else if (!it.post) why = 'Give it a day first: drag it onto the week, or set “Goes out”.';
-    else if (!where.length) why = 'Pick at least one place under Where.';
-    else if (off.length) why = `Connect ${off.join(' and ')} first, or untick ${off.length === 1 ? 'it' : 'them'} under Where.`;
-    else if (problems.length) why = problems[0];
-    else if (dirty) why = 'Save the captions to schedule.';
-    else if (!V.ready?.secret) why = 'The posting job is not set up yet (VIDEO_SECRET).';
-    else if (at < Date.now() + 15 * 60e3) why = 'That time has passed or is under 15 minutes away.';
-
-    el.innerHTML = `<div class="pv">
-      <div class="pd-sh"><span class="k">Video and posting</span>${sched ? `<span class="pl-vid on">Scheduled · ${esc(when(v.at))}</span>` : ''}</div>
-      <div class="pv-file">${v.file
-        ? `<video controls preload="metadata" playsinline src="${fileLink}"></video>
-           <div class="pv-fmeta"><b>${esc(v.file.name)}</b><span class="hint">${mb(v.file.size)} · from the Edited folder${v.file.modified ? `, saved ${esc(when(v.file.modified))}` : ''}</span>
-             <span class="btns">${sched ? '' : `<button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''} title="To swap the video, put the new one in the Edited folder with the same name.">${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive again'}</button>`}${v.file.link ? `<a class="alt" href="${esc(v.file.link)}" target="_blank" rel="noopener">Open in Drive</a>` : ''}<a class="alt" href="${fileLink}&download=1">Download</a></span></div>`
-        : `<div class="pv-drop">${V.ready?.storage
-            ? `Waiting for <b>${esc(V.pickup?.expect || '')}</b> in the Edited folder of your Google Drive<small>MP4 or MOV, vertical 9:16, under ${mb(MAX_VIDEO_BYTES)}. The site looks there every few minutes and links it by its name.${V.pickup?.at ? ` Last looked ${esc(when(V.pickup.at))}.` : ''}</small>
-               <span class="btns"><button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''}>${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive now'}</button></span>`
-            : 'Connect Google Drive (below) so the site can find the edited video.'}
-            ${V.pickup?.error ? `<small class="bad">${esc(V.pickup.error)}</small>` : ''}
-            ${V.pickup?.skipped ? `<small class="bad">${esc(V.pickup.skipped)}</small>` : ''}
-            ${V.pickup?.unmatched?.length ? `<small>In the folder but not matched to a video: ${esc(V.pickup.unmatched.slice(0, 5).join(', '))}${V.pickup.unmatched.length > 5 ? '…' : ''}</small>` : ''}
-            ${V.ready?.storage ? `<span class="btns"><button type="button" class="alt" data-v="pickup" ${busy ? 'disabled' : ''}>${busy === 'video/pickup' ? 'Looking…' : 'Look in Drive now'}</button></span>` : ''}</div>`}
-      </div>
-
-      <div class="pd-grid pv-when">
-        <div><span class="k lbl">Goes out</span><span class="pv-day">${it.post ? esc(new Date(`${it.post}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })) : 'No day yet'}</span></div>
-        <div><label class="k" for="pv-time">Time (India)</label><input id="pv-time" type="time" value="${esc(v.time)}" ${sched ? 'disabled' : ''} /></div>
-      </div>
-
-      <div class="pv-conn">${VIDEO_PLATFORMS.map((p) => {
-        const c = conn[p] || {};
-        const on = it.platforms.includes(p);
-        const own = p === 'YouTube' || p === 'Instagram';
-        const state = c.connected ? `<span class="ok">${esc(c.name ? `as ${c.name}` : 'connected')}</span>`
-          : !c.setup ? '<span class="hint">not set up</span>'
-          : own ? `<a href="/admin/api/${p.toLowerCase()}/connect" target="_blank" rel="noopener">${c.broken ? 'Reconnect' : 'Connect'}</a>`
-          : '<span class="hint">connect it under Notes</span>';
-        return `<span class="pv-c${on ? '' : ' off'}"><b>${p}</b> ${state}</span>`;
-      }).join('')}${driveChip(V.drive || {})}<span class="pv-c"><b>Substack</b> <span class="hint">by hand: download it and copy the caption</span></span></div>
-
-      <div class="pv-caps">
-        <div class="pd-sh"><span class="k">Captions</span><span class="btns">${sched ? '' : `<button type="button" class="alt" data-v="captions" ${busy ? 'disabled' : ''}>${busy === 'video/captions' ? 'Writing…' : 'Draft from the script'}</button>`}</span></div>
-        ${FIELDS.filter(([, , p]) => where.includes(p)).map(([k, label, , rows]) => {
-          const val = capVal(k);
-          const n = captionLength(k, val);
-          const tag = rows === 1 ? `<input data-cap="${k}" id="pv-${k}" value="${esc(val)}" ${sched ? 'disabled' : ''} />` : `<textarea data-cap="${k}" id="pv-${k}" rows="${rows}" ${sched ? 'disabled' : ''}>${esc(val)}</textarea>`;
-          return `<label class="k" for="pv-${k}">${label} <span class="pv-n${n > LIMITS[k] ? ' bad' : ''}" data-n="${k}">${n}/${LIMITS[k]}</span></label>${tag}`;
-        }).join('') || '<p class="hint">Pick where it goes (Where, above) to write its captions.</p>'}
-        <div class="pd-sh"><button type="button" class="alt" data-v="copy">Copy a caption for Substack</button>${sched ? '' : `<button type="button" data-v="save" ${busy ? 'disabled' : ''}>Save captions</button>`}</div>
-      </div>
-
-      ${sched ? `<div class="pv-posts">${Object.entries(v.posts).map(([p, s]) => `<div class="pv-post ${esc(s.state)}">
-          <b>${p}</b><span>${esc(STATE_LABEL[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>
-          ${s.error ? `<small>${esc(s.error)}</small>` : ''}
-          ${s.state === 'failed' ? `<button type="button" class="alt" data-retry="${p}">Retry</button>` : ''}
-        </div>`).join('')}</div>` : ''}
-
-      <div class="pv-go">
-        ${sched
-          ? `<button type="button" class="alt" data-v="unschedule" ${busy || Object.values(v.posts).some((s) => s.state === 'posted') ? 'disabled' : ''}>Unschedule</button>`
-          : `<button type="button" class="pv-sched" data-v="schedule" ${why || busy ? 'disabled' : ''}>${busy === 'video/schedule' ? 'Scheduling…' : at ? `Schedule for ${esc(when(at))}` : 'Schedule'}</button>`}
-        <p class="pv-msg hint">${sched ? 'Nothing goes out before its time. Unschedule takes it back while nothing has gone out.' : esc(why || `Pressing Schedule sends it to ${where.join(', ')} at that time.`)}</p>
-      </div>
-    </div>`;
-  }
-
-  // Events (one set, on the container)
-  el.addEventListener('change', async (e) => {
-    if (e.target.id === 'pv-time' && isTime(e.target.value)) await call('video/save', { time: e.target.value, ...(dirty ? { captions: captions() } : {}) }, 'Time saved.');
-  });
-  el.addEventListener('input', (e) => {
-    const t = e.target.closest('[data-cap]');
-    if (!t) return;
-    dirty = true;
-    const n = captionLength(t.dataset.cap, t.value);
-    const c = $(`[data-n="${t.dataset.cap}"]`, el);
-    if (c) { c.textContent = `${n}/${LIMITS[t.dataset.cap]}`; c.classList.toggle('bad', n > LIMITS[t.dataset.cap]); }
-    const s = $('[data-v="schedule"]', el);
-    if (s) { s.disabled = true; note('Save the captions to schedule.'); }
-  });
-  el.addEventListener('click', async (e) => {
-    const b = e.target.closest('button');
-    if (!b || !V) return;
-    const v = b.dataset.v;
-    if (b.dataset.retry) { await call('video/retry', { platform: b.dataset.retry }, `${b.dataset.retry} is back in line. It goes out on the job's next run.`); return; }
-    if (v === 'save') await call('video/save', { captions: captions() }, 'Captions saved.');
-    else if (v === 'captions') {
-      if (dirty && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Replace your edits?'; return; }
-      await call('video/captions', {}, 'Drafted from the script. Read them before you schedule.');
-    } else if (v === 'pickup') {
-      const had = V.video.file?.drive || '';
-      if (await call('video/pickup', {}, '')) {
-        const f = V.video.file;
-        note(!f ? `No ${V.pickup?.expect || 'file'} in the Edited folder yet.` : f.drive !== had ? 'Found it in Drive. Check the captions, then schedule it.' : 'Still the same file.', f ? 'good' : '');
-      }
-    } else if (v === 'schedule') {
-      const it = item();
-      const where = VIDEO_PLATFORMS.filter((p) => it.platforms.includes(p));
-      const at = slotAt(it.post, V.video.time);
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = `Yes, post to ${where.join(', ')} at ${when(at)}`; note('This is your yes: it goes public at that time. Press again to confirm.'); return; }
-      if (await call('video/schedule', {}, `Scheduled for ${when(at)}.`)) ctx.say?.(`“${it.title}” is scheduled for ${when(at)}.`, 'good');
-    } else if (v === 'unschedule') {
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Press again to unschedule'; return; }
-      await call('video/unschedule', {}, 'Unscheduled. Nothing went out.');
-    } else if (v === 'copy') {
-      const c = captions();
-      navigator.clipboard?.writeText(c.linkedin || c.instagram || c.youtube || '').then(() => note('Copied. Download the video and post both on Substack.'), () => {});
-    }
-  });
-
-  // Coming back from connecting YouTube or Instagram in another tab: show the new state.
-  const refresh = () => {
-    if (!el.isConnected) { window.removeEventListener('focus', refresh); return; }
-    if (!busy && !dirty) ctx.api(`video?id=${encodeURIComponent(id)}`).then((r) => { if (!busy && !dirty) { V = r; setIndex(); draw(); } }).catch(() => {});
-  };
-  window.addEventListener('focus', refresh);
-
-  ctx.api(`video?id=${encodeURIComponent(id)}`).then((r) => { V = r; setIndex(); draw(); }).catch((e) => {
-    el.innerHTML = `<div class="pv"><div class="pd-sh"><span class="k">Video and posting</span></div><p class="hint">${esc(e.message)}</p></div>`;
-  });
-  draw();
-  return { redraw: draw };
+/** Mounts the Videos tab into #videos. Called once by the admin page, after admin-app's start(). */
+export function startVideos() {
+  root = document.getElementById('videos');
+  if (!root) return;
+  root.innerHTML = `
+    <p class="vx-msg" id="vx-msg" role="status" aria-live="polite"></p>
+    <div class="vx-grid" id="vx-grid">
+      <div class="vx-area-quiet"><p class="vx-quiet" id="vx-quiet"></p></div>
+      <section class="vx-next" id="vx-next" aria-label="Next job"></section>
+      <section class="vx-cal" id="vx-cal" aria-label="Calendar"></section>
+      <aside class="vx-side">
+        <div class="vx-sheet" id="vx-sheet" role="dialog" aria-label="Video"></div>
+        <section class="vx-todo" id="vx-todo" aria-label="To do"></section>
+        <section class="vx-todo vx-acc" id="vx-acc" aria-label="Accounts"></section>
+      </aside>
+    </div>
+    <section class="vx-scripts" id="vx-scripts" aria-label="Scripts"></section>
+    <div class="vx-dim" data-act="close"></div>`;
+  msgEl = $('#vx-msg', root); quietEl = $('#vx-quiet', root); nextEl = $('#vx-next', root);
+  calEl = $('#vx-cal', root); todoEl = $('#vx-todo', root); accEl = $('#vx-acc', root); sheetEl = $('#vx-sheet', root); scrEl = $('#vx-scripts', root);
+  S.view = ymOf(todayIST());
+  root.addEventListener('click', onClick);
+  root.addEventListener('input', onInput);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.sheet) closeSheet(); });
+  document.getElementById('nav-videos')?.addEventListener('click', () => show(true));
+  document.getElementById('nav-new')?.addEventListener('click', () => { if (isOn()) show(false); });
+  addEventListener('hashchange', sync);
+  // The laptop's state changes on its own: look again every minute while the tab is open.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && isOn()) loadAccounts(); });
+  setInterval(() => { if (isOn() && S.screen === 'cal' && !document.hidden) loadCal(); }, 60e3);
+  sync();
 }
