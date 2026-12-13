@@ -4,7 +4,7 @@ import Base from '../../layouts/Base.astro';
 import Ticker from '../../components/Ticker.astro';
 import NoteItem from '../../components/NoteItem.astro';
 import { getNotes, noteFull, noteDay, hostOf, originLabel, type Note } from '../../lib/notes';
-import { SITE, jsonForScript } from '../../lib/notes-core.mjs';
+import { SITE, jsonForScript, noteJsonLd } from '../../lib/notes-core.mjs';
 
 export async function getStaticPaths() {
   const all = await getNotes();
@@ -18,16 +18,7 @@ const { note, newer, older } = Astro.props;
 const d = note.entry.data;
 const synd = Object.entries(d.syndication ?? {}).filter(([, u]) => u) as [string, string][];
 const ogImage = d.images?.[0]?.src ?? d.link?.image;
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'SocialMediaPosting',
-  headline: note.title,
-  datePublished: d.date,
-  url: `${SITE}${note.url}`,
-  author: { '@type': 'Person', name: 'Kashish Kapoor', url: SITE },
-  ...(d.link ? { sharedContent: { '@type': 'WebPage', url: d.link.url, ...(d.link.title ? { headline: d.link.title } : {}) } } : {}),
-  ...(synd.length ? { sameAs: synd.map(([, u]) => u) } : {}),
-};
+const jsonLd = noteJsonLd({ data: d, body: note.entry.body, title: note.title, url: note.url });
 ---
 <Base title={note.title} description={note.excerpt || note.title}>
   <link slot="head" rel="canonical" href={`${SITE}${note.url}`} />

@@ -108,7 +108,14 @@ async function main() {
     const { fm } = parseMarkdown(await readFile(join(notesDir, f), 'utf8'));
     for (const e of validateNote(fm, file.slug)) fail(`src/content/notes/${f}: ${e}`);
     notes.push(file.slug);
-    if (!(await exists(join(DIST, 'notes', file.slug, 'index.html')))) fail(`missing note page /notes/${file.slug}/`);
+    const page = join(DIST, 'notes', file.slug, 'index.html');
+    if (!(await exists(page))) { fail(`missing note page /notes/${file.slug}/`); continue; }
+    // Google needs text, image or video on every posting (Search Console, 2026-12-12).
+    const ld = (await readFile(page, 'utf8')).match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+    let post = null;
+    try { post = ld && JSON.parse(ld[1]); } catch {}
+    if (!post) fail(`/notes/${file.slug}/ has no readable structured data`);
+    else if (!post.text && !post.image?.length && !post.video) fail(`/notes/${file.slug}/ structured data has no text, image or video`);
   }
   const notesRss = join(DIST, 'notes', 'rss.xml');
   if (await exists(notesRss)) {

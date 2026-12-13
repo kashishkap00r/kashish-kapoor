@@ -205,6 +205,34 @@ export function cleanFrontmatter(fm) {
 export const jsonForScript = (value) =>
   JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
+/**
+ * Structured data for one note's page. Google reads SocialMediaPosting as a
+ * discussion-forum post, which must carry "text", "image" or "video", so
+ * every note gets text (its prose, else the quote, the shared link's title or
+ * the note's title) and its pictures as absolute image addresses.
+ */
+export function noteJsonLd({ data, body, title, url, site = SITE }) {
+  const abs = (u) => (/^https?:\/\//.test(u) ? u : `${site}${u.startsWith('/') ? '' : '/'}${u}`);
+  const prose = proseText(body).replace(/\s+/g, ' ').trim();
+  const text = prose || data.quote?.text?.trim() || data.link?.title?.trim() || title;
+  const image = [...(data.images ?? []).map((i) => i.src), ...(data.link?.image ? [data.link.image] : [])]
+    .filter(Boolean).map(abs);
+  const synd = Object.values(data.syndication ?? {}).filter(Boolean);
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'SocialMediaPosting',
+    headline: title,
+    text,
+    ...(image.length ? { image: [...new Set(image)] } : {}),
+    datePublished: data.date,
+    url: `${site}${url}`,
+    mainEntityOfPage: `${site}${url}`,
+    author: { '@type': 'Person', name: 'Kashish Kapoor', url: site },
+    ...(data.link ? { sharedContent: { '@type': 'WebPage', url: data.link.url, ...(data.link.title ? { headline: data.link.title } : {}) } } : {}),
+    ...(synd.length ? { sameAs: synd } : {}),
+  };
+}
+
 export function toMarkdown(fm, body) {
   const clean = cleanFrontmatter(fm);
   const keys = FM_ORDER.filter((k) => k in clean);

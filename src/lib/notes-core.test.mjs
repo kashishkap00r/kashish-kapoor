@@ -5,7 +5,7 @@ import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   adminRedirect, deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
   xText, xLength, xThread, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pictureOptions, pickPictures, xStatus, withoutLinks, youtubeId, cleanFrontmatter, jsonForScript,
-  proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS,
+  proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS, noteJsonLd,
 } from './notes-core.mjs';
 
 const good = (over = {}) => ({ title: 'Quick commerce is a real estate story', date: '2026-12-08T09:41:00+05:30', ...over });
@@ -267,4 +267,19 @@ test('adminRedirect: kashishkapoor.com/admin… goes to the Pages address, keepi
   assert.equal(adminRedirect('https://www.kashishkapoor.com/admin/api/linkedin/callback?code=1&state=2'), 'https://kashish-kapoor.pages.dev/admin/api/linkedin/callback?code=1&state=2');
   assert.equal(adminRedirect('https://kashish-kapoor.pages.dev/admin/'), null);
   assert.equal(adminRedirect('http://127.0.0.1:4322/admin/'), null);
+});
+
+test('noteJsonLd always gives Google text, and pictures as absolute image addresses', () => {
+  const base = { title: 'T', url: '/notes/t/' };
+  const prose = noteJsonLd({ ...base, data: good(), body: 'Some **real** words.\n\nMore.' });
+  assert.equal(prose.text, 'Some real words. More.');
+  assert.equal(prose.image, undefined);
+  const empty = noteJsonLd({ ...base, data: good({
+    link: { url: 'https://example.com/a', title: 'Shared page', image: '/notes/media/t/card.webp' },
+    images: [{ src: '/notes/media/t/1.webp', w: 1, h: 1 }],
+  }), body: '\n\n' });
+  assert.equal(empty.text, 'Shared page');
+  assert.deepEqual(empty.image, ['https://kashishkapoor.com/notes/media/t/1.webp', 'https://kashishkapoor.com/notes/media/t/card.webp']);
+  assert.equal(noteJsonLd({ ...base, data: good({ quote: { text: 'A quote' } }), body: '' }).text, 'A quote');
+  assert.equal(noteJsonLd({ ...base, data: good(), body: '' }).text, 'T');
 });
