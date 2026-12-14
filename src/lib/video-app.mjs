@@ -16,6 +16,7 @@ const HOUR = 3600e3;
 const pad = (n) => String(n).padStart(2, '0');
 const PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
 const WORDS = { script: 'Script', shoot: 'Shoot', editing: 'Editing', making: 'Making', approve: 'Approve', ready: 'Ready', posted: 'Posted', retry: '! Retry', stuck: '! Stuck' };
+// A carousel's YouTube post can't be uploaded ahead (it goes out when made), so its staged label differs (watchHTML).
 const STATE = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed', skipped: 'Left out' };
 /** A day holds a video or a carousel (swipe post): same calendar and Approve, a different output. */
 const isCar = (v) => v?.kind === 'carousel';
@@ -364,7 +365,7 @@ function watchHTML() {
     ? `<div class="vx-problem" role="status"><b>${esc(v.problem.text)}</b>${v.problem.final ? ' Claude gave up after 2 tries. Send a note below with another link or more of your angle, and it starts again.' : ' Trying again in a few minutes.'}</div>`
     : '';
   const posts = postsOf(v.posts);
-  const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
+  const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state === 'staged' ? 'Ready, posts at the slot' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
   const caption = `<label class="k" for="vx-cap">Caption · goes out everywhere</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
   let body = '';
   if (word === 'approve') {
