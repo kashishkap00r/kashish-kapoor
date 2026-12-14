@@ -162,7 +162,9 @@ async function call(env, login, method, path, body) {
   if (r.status === 401 || e.code === 190) throw new HttpError(409, 'Instagram no longer accepts the login. Press Connect Instagram, then retry.', RECONNECT);
   if (e.code === 4 || e.code === 17 || e.code === 32 || e.code === 613 || r.status === 429) throw new HttpError(503, 'Instagram says too many requests for now. It will try again.');
   if (e.code === 9 && e.error_subcode === 2207042) throw new HttpError(503, 'Instagram says this account has posted its limit for today.');
-  throw new HttpError(502, `Instagram error ${r.status}: ${e.error_user_msg || e.message || r.statusText}`);
+  // Meta's code and subcode say why (its short message often doesn't): keep them in the error.
+  const why = [e.code && `code ${e.code}`, e.error_subcode && `subcode ${e.error_subcode}`, e.fbtrace_id && `trace ${e.fbtrace_id}`].filter(Boolean).join(', ');
+  throw new HttpError(502, `Instagram error ${r.status}${why ? ` (${why})` : ''}: ${e.error_user_msg || e.message || r.statusText}`);
 }
 
 /** Step 1: Instagram starts fetching the video. Returns the container id.
