@@ -110,7 +110,7 @@ test('queue: toScript, toEdit, fixes, dismissed and ideasWanted', async () => {
   // B: script ready, raw footage in, no cut yet: to edit.
   await seedVideo(kv, 'bbbb2222', { day: '2026-12-21' });
   await seed(kv, 'work:bbbb2222', { script: { text: 'Plain.', visuals: [] }, raw: 'in', drafts: [] });
-  // C: cut v1 asked to change (notYet v1): to edit again, with a fix note.
+  // C: cut v1 asked to change (notYet v1): a fix only, never a plain edit (that made v2 without the note).
   await seedVideo(kv, 'cccc3333', { day: '2026-12-22', notYet: [{ v: 1, note: 'Shorter intro', at: 5 }] });
   await seed(kv, 'work:cccc3333', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }] });
   // D: cut v1 with no note: nothing to do.
@@ -128,10 +128,10 @@ test('queue: toScript, toEdit, fixes, dismissed and ideasWanted', async () => {
   assert.ok(!raw.includes('SECRET CAPTION TEXT'), 'captions never leave the server');
   const body = JSON.parse(raw);
   assert.deepEqual(body.toScript.map((v) => v.id), ['aaaa1111']);
-  assert.deepEqual(body.toEdit.map((v) => v.id), ['bbbb2222', 'cccc3333']);
+  assert.deepEqual(body.toEdit.map((v) => v.id), ['bbbb2222']);
   assert.equal(body.toEdit[0].script, 'Plain.');
-  assert.equal(body.toEdit[1].script, READY.text);
-  assert.deepEqual(body.fixes, [{ id: 'cccc3333', v: 1, note: 'Shorter intro' }]);
+  assert.deepEqual(body.fixes, [{ id: 'cccc3333', day: '2026-12-22', noteSlug: 'note-cccc3333', title: 'Title cccc3333', v: 1, note: 'Shorter intro' }]);
+  assert.deepEqual(body.feedback, [{ id: 'cccc3333', day: '2026-12-22', noteSlug: 'note-cccc3333', title: 'Title cccc3333', v: 1, note: 'Shorter intro', at: 5 }]);
   assert.deepEqual(body.dismissed, ['note-x1']);
   assert.equal(body.ideasWanted, 8);
   assert.equal(body.time, '18:00');
@@ -426,4 +426,55 @@ test('queue: a script saved as final, and different from Claude\'s, is offered t
   assert.deepEqual(body.learn.map((l) => l.id), ['learn111']);
   assert.equal(body.learn[0].original, 'Fares rose 40%.');
   assert.equal(body.learn[0].edited, 'Your bill went up.');
+});
+
+test('queue: once a newer cut exists, the old note is not a fix or an edit, but stays in feedback', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  // The 16 Dec case: Not yet on v1, then v2 arrived. Nothing to edit; the note is still learned from.
+  await seedVideo(kv, 'fb111111', { day: '2026-12-16', notYet: [{ v: 1, note: 'Graphics feel cheap', at: 7 }] });
+  await seed(kv, 'work:fb111111', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }, { v: 2, driveId: 'driveFileTwo02', at: 9 }] });
+  // A second video: two notes over two cuts; the newest note is on the newest cut, so it is a fix.
+  await seedVideo(kv, 'fb222222', { day: '2026-12-17', notYet: [{ v: 1, note: 'Too fast', at: 3 }, { v: 2, note: 'Still too fast', at: 11 }] });
+  await seed(kv, 'work:fb222222', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }, { v: 2, driveId: 'driveFileTwo02', at: 9 }] });
+  const body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.deepEqual(body.toEdit, []);
+  assert.deepEqual(body.fixes.map((f) => [f.id, f.v, f.note]), [['fb222222', 2, 'Still too fast']]);
+  assert.deepEqual(body.feedback.map((f) => [f.id, f.v, f.note]), [
+    ['fb222222', 1, 'Too fast'], ['fb111111', 1, 'Graphics feel cheap'], ['fb222222', 2, 'Still too fast'],
+  ]);
+});
+
+test('queue: a long note reaches the laptop whole (up to the 2000 characters the admin allows)', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  const long = 'x'.repeat(1990);
+  await seedVideo(kv, 'long1111', { day: '2026-12-18', notYet: [{ v: 1, note: long, at: 2 }] });
+  await seed(kv, 'work:long1111', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }] });
+  const body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.equal(body.fixes[0].note.length, 1990);
+  assert.equal(body.feedback[0].note.length, 1990);
+});
+
+test('queue: notes over the admin limit are cut to it; blank notes are ignored', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'huge1111', { day: '2026-12-18', notYet: [{ v: 1, note: 'x'.repeat(2500), at: 2 }] });
+  await seed(kv, 'work:huge1111', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }] });
+  await seedVideo(kv, 'blank111', { day: '2026-12-19', notYet: [{ v: 1, note: '   ', at: 2 }, { v: '1', note: 'bad v', at: 3 }] });
+  await seed(kv, 'work:blank111', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }] });
+  const body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.deepEqual(body.fixes.map((f) => [f.id, f.note.length]), [['huge1111', 2000]]);
+  assert.deepEqual(body.feedback.map((f) => [f.id, f.note.length]), [['huge1111', 2000]]);
+  assert.deepEqual(body.toEdit, [], 'a cut with only a blank note is waiting for approval, not for an edit');
+});
+
+test('queue: two notes on the same cut both reach the re-cut, oldest first', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'twice111', { day: '2026-12-20', notYet: [{ v: 1, note: 'Second thought', at: 9 }, { v: 1, note: 'First thought', at: 4 }] });
+  await seed(kv, 'work:twice111', { script: READY, raw: 'in', drafts: [{ v: 1, driveId: 'driveFileOne01', at: 1 }] });
+  const body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.equal(body.fixes[0].note, 'First thought / Second thought');
+  assert.deepEqual(body.feedback.map((f) => f.note), ['First thought', 'Second thought']);
 });

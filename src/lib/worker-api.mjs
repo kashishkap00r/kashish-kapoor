@@ -36,6 +36,7 @@ const NUDGE_TTL_S = 30 * 24 * 3600;
 const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
 const MAX_SCRIPT = 20000;
 const MAX_VISUALS = 60;
+const NOTE_MAX = 2000; // the admin accepts "Not yet" notes up to this length (video-api.mjs)
 
 /* ─── Small helpers ─── */
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -105,35 +106,44 @@ function queueOf(items) {
   const toEdit = [];
   const fixes = [];
   const learn = [];
+  const feedback = [];
   for (const { id, rec, work } of items) {
     const base = { id, day: rec.day, noteSlug: rec.noteSlug, title: rec.title };
     const script = rec.scriptEdit || work.script?.text || '';
     if (!rec.scriptEdit && !scriptReady(work.script)) toScript.push(base);
     const newest = latestDraft(work);
-    const lastNote = (rec.notYet || []).reduce((a, n) => (!a || n.v > a.v ? n : a), null);
-    const lastV = lastNote ? lastNote.v : 0;
-    if (work.raw === 'in' && !(newest && newest.v > lastV)) toEdit.push({ ...base, script });
+    const notes = (rec.notYet || []).filter((n) => n && Number.isInteger(n.v) && String(n.note || '').trim());
+    // A cut with "Not yet" notes is listed under fixes only (never toEdit), so the next cut is
+    // made WITH the notes; every note on that cut goes, oldest first. toEdit = footage with no cut.
+    const lastV = notes.reduce((m, n) => Math.max(m, n.v), 0);
+    if (lastV && newest && lastV >= newest.v) {
+      const onCut = notes.filter((n) => n.v === lastV).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
+      fixes.push({ ...base, v: lastV, note: line(onCut.map((n) => n.note).join(' / '), NOTE_MAX) });
+    } else if (work.raw === 'in' && !newest) toEdit.push({ ...base, script });
     // Saved as final and different from Claude's: the laptop writes the lesson (once per version).
     const claude = work.script?.text || '';
     if (rec.scriptFinal && rec.scriptEdit && claude && rec.scriptEdit.trim() !== claude.trim()) learn.push({ ...base, original: claude, edited: rec.scriptEdit });
-    if (lastNote && newest && lastNote.v >= newest.v) fixes.push({ id, v: lastNote.v, note: line(lastNote.note, 500) });
+    // Every "Not yet" note, old ones included: the laptop turns each into a rule in the
+    // video-production skill (once per note), so later videos don't repeat the mistake.
+    for (const n of notes) feedback.push({ ...base, v: n.v, note: line(n.note, NOTE_MAX), at: Number(n.at) || 0 });
   }
   toScript.sort(byDay);
   toEdit.sort(byDay);
-  return { toScript, toEdit, fixes, learn };
+  feedback.sort((a, b) => a.at - b.at);
+  return { toScript, toEdit, fixes, learn, feedback };
 }
 
 /* ─── Worker routes ─── */
 
 async function queue(request, env, now) {
   const items = await loadAll(env, now);
-  const { toScript, toEdit, fixes, learn } = queueOf(items);
+  const { toScript, toEdit, fixes, learn, feedback } = queueOf(items);
   const dismissed = await readJSON(env, DISMISSED_KEY, []);
   const dismissedList = Array.isArray(dismissed) ? dismissed.map((k) => line(k, 200)) : [];
   const ideas = await readJSON(env, IDEAS_KEY, []);
   const shown = (Array.isArray(ideas) ? ideas : []).filter((i) => !dismissedList.includes(i?.key));
   return {
-    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn,
+    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn, feedback,
     ideasWanted: Math.max(0, MAX_IDEAS - shown.length),
     dismissed: dismissedList,
   };
@@ -257,7 +267,7 @@ export async function workerRequest(request, env, route, now = Date.now()) {
 export async function runNudges(env, now = Date.now()) {
   if (!env.EMAIL_TOKEN || !env.CF_ACCOUNT_ID || !env.NUDGE_FROM || !env.OWNER_EMAIL) return { sent: [] };
   const items = await loadAll(env, now);
-  const { toScript, toEdit } = queueOf(items);
+  const { toScript, toEdit, fixes } = queueOf(items);
   const events = [];
 
   for (const { id, rec, work } of items) {
@@ -277,7 +287,7 @@ export async function runNudges(env, now = Date.now()) {
   }
 
   const seen = Number(await kv(env).get(SEEN_KEY)) || 0;
-  if (seen && now - seen > SILENT_MS && (toScript.length || toEdit.length)) {
+  if (seen && now - seen > SILENT_MS && (toScript.length || toEdit.length || fixes.length)) {
     events.push({ key: `laptop:${seen}`, subject: 'The laptop worker has gone quiet', text: `Last seen ${ist(seen)} IST, and work is waiting for it.` });
   }
 
