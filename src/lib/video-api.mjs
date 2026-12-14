@@ -235,15 +235,25 @@ export async function runTick(env, { now = Date.now(), only = '' } = {}) {
   return { did: { id, platform, step: kind, state: after.state, error: after.error || '' }, more: left.length > 0 };
 }
 
-/** POST /api/video-tick (no login; the shared secret instead). */
-export async function tickRequest(request, env) {
+// Two callers knock: the laptop (every 5 minutes, its WORKER_SECRET) and GitHub (VIDEO_SECRET;
+// its schedule runs only a few times a day). GitHub steps aside while the laptop is knocking,
+// so the two never run a step at the same time; when the laptop is off, GitHub takes over.
+const LAPTOP_TICK_KEY = 'tick:laptop';
+const LAPTOP_TICK_FRESH_MS = 15 * 60 * 1000;
+
+/** POST /api/video-tick (no login; a shared secret instead). */
+export async function tickRequest(request, env, now = Date.now()) {
   const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   if (request.method !== 'POST') return json({ error: 'POST only.' }, 405);
   if (!env.VIDEO_SECRET || env.VIDEO_SECRET.length < 24) return json({ error: 'VIDEO_SECRET is not set (24 characters or more).' }, 503);
   const auth = request.headers.get('Authorization') || '';
-  if (!auth.startsWith('Bearer ') || !(await sameSecret(auth.slice(7), env.VIDEO_SECRET))) return json({ error: 'Not allowed.' }, 401);
+  const given = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  const laptop = !!given && !!env.WORKER_SECRET && env.WORKER_SECRET.length >= 24 && (await sameSecret(given, env.WORKER_SECRET));
+  if (!laptop && !(given && (await sameSecret(given, env.VIDEO_SECRET)))) return json({ error: 'Not allowed.' }, 401);
   try {
-    return json(await runTick(env));
+    if (laptop) await kv(env).put(LAPTOP_TICK_KEY, String(now));
+    else if (now - (Number(await kv(env).get(LAPTOP_TICK_KEY)) || 0) < LAPTOP_TICK_FRESH_MS) return json({ did: null, more: false, skipped: 'The laptop is running the posting job.' });
+    return json(await runTick(env, { now }));
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
     console.error('video tick', e);

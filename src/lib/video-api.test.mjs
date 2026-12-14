@@ -686,6 +686,21 @@ test('the job endpoint needs the secret', async () => {
   assert.equal((await tickRequest(new Request(`${ORIGIN}/api/video-tick`), env)).status, 405);
 });
 
+test('the laptop can run the job with its own secret, and GitHub steps aside while it does', async () => {
+  const LAPTOP = 'w'.repeat(40);
+  const e = { ...env, WORKER_SECRET: LAPTOP };
+  const req = (secret) => new Request(`${ORIGIN}/api/video-tick`, { method: 'POST', headers: { Authorization: `Bearer ${secret}` } });
+  const t0 = Date.now();
+  const byLaptop = await tickRequest(req(LAPTOP), e, t0);
+  assert.equal(byLaptop.status, 200);
+  assert.deepEqual(await byLaptop.json(), { did: null, more: false });
+  const byGithub = await (await tickRequest(req(SECRET), e, t0 + 5 * 60e3)).json();
+  assert.match(byGithub.skipped, /laptop is running/);
+  const later = await (await tickRequest(req(SECRET), e, t0 + 16 * 60e3)).json();
+  assert.deepEqual(later, { did: null, more: false }, 'laptop quiet for 15 minutes: GitHub runs it');
+  assert.equal((await tickRequest(req(LAPTOP), { ...env, WORKER_SECRET: '' })).status, 401, 'no laptop secret set: refused');
+});
+
 test('the public file link needs a valid signature', async () => {
   const id = await approvedVideo();
   const key = raw(id).file.drive;
