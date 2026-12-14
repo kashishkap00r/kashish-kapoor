@@ -221,6 +221,19 @@ export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT
  * Pure functions only, so the admin, the laptop routes and the posting job agree.
  */
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * Notes whose title (or address) has every word typed, newest first: the "find any note" box
+ * on an empty day. `notes` is the site's /notes/list.json list ({ slug, title, date }).
+ */
+export function findNotes(notes, query, limit = 8) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return (notes || [])
+    .filter((n) => n?.slug && n?.title && words.every((w) => `${n.title} ${n.slug}`.toLowerCase().includes(w)))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+    .slice(0, limit);
+}
+
 export const isDay = (s) => DAY.test(String(s || '')) && slotAt(s) > 0 && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 export function addDays(ymd, n) {
   const d = new Date(`${ymd}T00:00:00Z`);

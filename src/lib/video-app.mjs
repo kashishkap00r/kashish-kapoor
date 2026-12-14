@@ -6,7 +6,7 @@
 // Pure calendar rules come from video-core.mjs; the server decides every refusal and sends a
 // plain sentence in { error }, which is shown as it is.
 
-import { DEFAULT_TIME, PREP_MS, MIN_LEAD_MS, todayIST } from './video-core.mjs';
+import { DEFAULT_TIME, PREP_MS, MIN_LEAD_MS, todayIST, findNotes } from './video-core.mjs';
 
 const API = '/admin/api/';
 const $ = (s, el = document) => el.querySelector(s);
@@ -64,7 +64,8 @@ const latestOf = (d) => (d?.work?.drafts || []).reduce((a, x) => (!a || x.v > a.
 /* ─── State ─── */
 let root, msgEl, quietEl, nextEl, calEl, todoEl, accEl, sheetEl, scrEl;
 let undoTimer = 0;
-const S = { today: '', time: DEFAULT_TIME, videos: [], ideas: [], laptopSeen: 0, loaded: false, view: null, screen: 'cal', sheet: '', day: '', err: '', undo: null };
+const S = { today: '', time: DEFAULT_TIME, videos: [], ideas: [], laptopSeen: 0, loaded: false, view: null, screen: 'cal', sheet: '', day: '', err: '', undo: null, find: '' };
+let allNotes = null; // the site's /notes/list.json notes, fetched once when an empty day first opens
 /** The open watch sheet: one video, its detail from GET video?id=, and what is being asked. */
 const W = { id: '', d: null, ask: false, notyet: false, clear: false, busy: false, err: '', msg: '' };
 
@@ -194,7 +195,7 @@ function paintSheet() {
 }
 
 function closeSheet() {
-  S.sheet = ''; S.err = ''; W.ask = false; W.notyet = false;
+  S.sheet = ''; S.err = ''; S.find = ''; W.ask = false; W.notyet = false;
   clearTimeout(undoTimer); S.undo = null;
   sheetEl.innerHTML = '';
   sheetEl.dataset.ident = '';
@@ -205,7 +206,7 @@ function onDay(day) {
   const v = S.videos.find((x) => x.day === day);
   if (v) return openWatch(v.id);
   if (day < S.today) return say('That day has passed.', true);
-  S.sheet = 'idea'; S.day = day; S.err = ''; paintSheet();
+  S.sheet = 'idea'; S.day = day; S.err = ''; paintSheet(); loadNotes();
 }
 
 /* ─── The idea sheet (DR4, DR14) ─── */
@@ -217,15 +218,55 @@ function ideaHTML() {
   const body = n
     ? `<p class="vx-sub">Choose what goes here. Claude writes the script straight away.</p>${rows}${n < 10 ? '<p class="k vx-more">More ideas coming</p>' : ''}`
     : '<p class="vx-sub">Claude is picking 10 ideas from your notes. Back in a few minutes.</p>';
-  return `${sheetHead('Empty day', `${dayShort(S.day)} · ${timeLabel(S.time)}`)}${err}${body}${undo}`;
+  const find = `<div class="vx-find"><label class="k" for="vx-find">Or find any note</label><input id="vx-find" type="search" data-find value="${esc(S.find)}" placeholder="Type words from its title" autocomplete="off" enterkeyhint="search"><div id="vx-hits" aria-live="polite">${hitsHTML()}</div></div>`;
+  return `${sheetHead('Empty day', `${dayShort(S.day)} · ${timeLabel(S.time)}`)}${err}${body}${undo}${find}`;
+}
+
+/* ─── Find any note (the 10 ideas are only a start) ─── */
+async function loadNotes() {
+  if (allNotes) return;
+  try {
+    const r = await fetch('/notes/list.json', { cache: 'no-store' });
+    allNotes = r.ok ? (await r.json()).notes || [] : null;
+  } catch { allNotes = null; }
+  drawHits();
+}
+
+const noteDate = (iso) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
+
+function hitsHTML() {
+  if (!S.find.trim()) return '';
+  if (!allNotes) return '<p class="vx-sub">Loading your notes…</p>';
+  const hits = findNotes(allNotes, S.find);
+  if (!hits.length) return '<p class="vx-sub">No note has those words in its title.</p>';
+  const onDay = new Map(S.videos.filter((v) => v.noteSlug).map((v) => [v.noteSlug, v.day]));
+  return hits.map((n) => {
+    const used = onDay.get(n.slug);
+    const tag = `${esc(noteDate(n.date))}${used ? ` · <b>Already on ${esc(dayShort(used))}</b>` : ''}`;
+    return `<div class="vx-idea"><p class="tt">${esc(n.title)}<span class="tag">${tag}</span></p><button type="button" class="vx-use" data-act="usenote" data-slug="${esc(n.slug)}">Use</button></div>`;
+  }).join('');
+}
+
+function drawHits() {
+  const el = sheetEl?.querySelector('#vx-hits');
+  if (el) el.innerHTML = hitsHTML();
+}
+
+async function useNote(slug) {
+  const n = (allNotes || []).find((x) => x.slug === slug);
+  if (n) await fillDay(n.slug, n.title);
 }
 
 async function useIdea(key) {
   const i = S.ideas.find((x) => x.key === key);
+  if (i) await fillDay(i.noteSlug, i.title);
+}
+
+async function fillDay(noteSlug, title) {
   const day = S.day;
-  if (!i || !day) return;
+  if (!day) return;
   S.err = '';
-  try { await api('video/fill', { day, noteSlug: i.noteSlug, title: i.title }); }
+  try { await api('video/fill', { day, noteSlug, title }); }
   catch (e) { S.err = e.message; paintSheet(); return; }
   closeSheet();
   say(`${dayShort(day)} is filled. Claude is writing its script.`);
@@ -447,6 +488,7 @@ function onClick(e) {
     watch: () => openWatch(el.dataset.id),
     close: closeSheet,
     use: () => useIdea(el.dataset.k),
+    usenote: () => useNote(el.dataset.slug),
     drop: () => dropIdea(el.dataset.k),
     undo: undoIdea,
     scripts: openScripts,
@@ -473,6 +515,7 @@ function onClick(e) {
 /** Enables a Save or Send button only when its field has something new (or, for a note, anything). */
 function onInput(e) {
   const t = e.target;
+  if (t.dataset?.find !== undefined) { S.find = t.value; drawHits(); return; }
   const f = t.dataset?.field;
   if (!f) return;
   const b = [...root.querySelectorAll('[data-go]')].find((x) => x.dataset.go === f);

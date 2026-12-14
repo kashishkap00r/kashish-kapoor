@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   slotAt, ist, captionProblems, cleanCaptions, nextStep, dueWork, parseRange, signFile, checkFileSig,
-  sameSecret, summary, allDone, anyGoneOut, readRecord, PREP_MS, STUCK_MS, LATE_MS, LIMITS,
+  sameSecret, summary, allDone, anyGoneOut, readRecord, findNotes, PREP_MS, STUCK_MS, LATE_MS, LIMITS,
 } from './video-core.mjs';
 
 test('slot times are India time', () => {
@@ -100,4 +100,20 @@ test('file types: only MP4 and MOV, by the type Drive gives or else the name', a
   assert.equal(typeOf('a.MOV', ''), 'video/quicktime');
   assert.equal(typeOf('a.mov', 'video/mp4'), 'video/mp4');
   assert.equal(typeOf('a.webm', ''), 'video/mp4');
+});
+
+test('find any note: every word, title or address, newest first, at most the limit', () => {
+  const notes = [
+    { slug: 'india-assembler', title: 'Can India be an assembler of better things?', date: '2026-12-10T09:00:00+05:30' },
+    { slug: 'old-assembly-lines', title: 'Assembly lines in India, 2019', date: '2019-03-01T09:00:00+05:30' },
+    { slug: 'mfi-recovery', title: 'MFI sector recovery', date: '2026-12-12T09:00:00+05:30' },
+    { slug: 'no-title' },
+  ];
+  assert.deepEqual(findNotes(notes, 'india assem').map((n) => n.slug), ['india-assembler', 'old-assembly-lines']);
+  assert.deepEqual(findNotes(notes, 'MFI').map((n) => n.slug), ['mfi-recovery']);
+  assert.deepEqual(findNotes(notes, 'recovery').map((n) => n.slug), ['mfi-recovery']); // address words count too
+  assert.deepEqual(findNotes(notes, '   '), []);
+  assert.deepEqual(findNotes(notes, 'india', 1).map((n) => n.slug), ['india-assembler']);
+  assert.deepEqual(findNotes(null, 'india'), []);
+  assert.deepEqual(findNotes(notes, 'zebra'), []);
 });
