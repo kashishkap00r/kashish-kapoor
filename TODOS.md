@@ -13,6 +13,11 @@
 - **Repro:** `curl -s -o /dev/null -w '%{http_code}' https://kashishkapoor.com/nope-xyz/` prints 200.
 - **Fix:** add a small 404 page in the site's style; Pages then serves it with status 404. Teach `scripts/check-site.mjs` to require `dist/404.html`.
 
+## NEXT: a Cloudflare timer for the 6 pm posts (agreed 2026-12-15, do after the 15 Dec post)
+- **Why:** Instagram, LinkedIn and X can't be scheduled by an app, so something must publish them at the slot. Today that is the laptop timer (`video-studio/worker/content-machine-tick.timer`, every 5 min); GitHub's `*/5` schedule actually fires about twice a day, so with the laptop asleep a post goes out late or fails. Also covers the 22-28 Dec break.
+- **Build:** a tiny Cloudflare Worker with a cron trigger (`*/5 * * * *`) that POSTs `/api/video-tick` with its own secret, with a long enough wait (a step can upload a whole video; hanging up early cancels it). Make the site treat it like the laptop (`tickRequest` in `src/lib/video-api.mjs`: one caller at a time, GitHub steps aside), then retire the laptop timer or keep it as a second fallback.
+- **Owner step:** one `wrangler secret put` command, pasted by Kashish so the secret never passes through chat.
+
 ## Content machine v1.1 (decided in the eng review, 2026-12-13)
 - **FinanceRadar ideas:** add FinanceRadar stories to the idea list next to the notes (decision D1: deferred from v1). The laptop worker builds ideas in `video-studio/worker/worker.py` (`parse_notes`); a second feed goes in there, and the site's `PUT /api/worker/ideas` already takes any idea with a key and title.
 - **View counts on the calendar:** show each posted video's views per platform on its day (YouTube, Instagram, LinkedIn, X). Read them in the posting job at most once a day per video to stay inside the KV write budget (1,000 writes/day free).
