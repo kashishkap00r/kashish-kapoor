@@ -23,8 +23,12 @@ export const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
 export const DEFAULT_TIME = '18:00';
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // Instagram takes Reels up to 300 MB through its API
 export const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
-/** How long before the slot the job starts uploading to Instagram, LinkedIn and X. */
-export const PREP_MS = 90 * 60 * 1000;
+/**
+ * How long before the slot the job starts uploading to Instagram, LinkedIn and X: early, so a
+ * problem shows up hours ahead, not at the slot. Instagram and X keep an upload only 24 hours;
+ * 16 h + LATE_MS (6 h) stays inside that. Publishing still waits for the slot.
+ */
+export const PREP_MS = 16 * 3600 * 1000;
 /** A step that has said "working" this long was cut off; it fails rather than risk a double post. */
 export const STUCK_MS = 20 * 60 * 1000;
 /** After this long past the slot, a post that still can't go out fails instead of going out late. */

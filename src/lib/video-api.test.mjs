@@ -576,13 +576,13 @@ test('the scripts list holds only ready scripts that are not approved, with the 
 test('the job: everything goes out at its time, and the video is marked posted', async () => {
   const id = await approvedVideo();
   const at = SLOT;
-  // Long before: only YouTube uploads, private with the publish time.
-  let did = await runUntilQuiet(at - 5 * 3600e3);
+  // Before the upload window: only YouTube uploads, private with the publish time.
+  let did = await runUntilQuiet(at - PREP_MS - 3600e3);
   assert.deepEqual(did, ['YouTube:start:staged']);
   assert.equal(platform.ytMeta.status.privacyStatus, 'private');
   assert.equal(platform.ytMeta.status.publishAt, new Date(at).toISOString());
   assert.deepEqual(platform.streamed.slice(0, 2), ['PUT www.googleapis.com/upload/youtube/v3/videos', 10]);
-  // 90 minutes before: the others upload; nothing is public yet.
+  // PREP_MS (16 h) before: the others upload; nothing is public yet.
   const prep = at - PREP_MS + 60e3;
   did = await runUntilQuiet(prep);
   assert.deepEqual(did, ['Instagram:start:staged', 'LinkedIn:start:staged', 'X:start:staged']);

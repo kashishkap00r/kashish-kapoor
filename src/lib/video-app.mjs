@@ -6,7 +6,7 @@
 // Pure calendar rules come from video-core.mjs; the server decides every refusal and sends a
 // plain sentence in { error }, which is shown as it is.
 
-import { DEFAULT_TIME, PREP_MS, MIN_LEAD_MS, todayIST, findNotes } from './video-core.mjs';
+import { DEFAULT_TIME, MIN_LEAD_MS, todayIST, findNotes } from './video-core.mjs';
 
 const API = '/admin/api/';
 const $ = (s, el = document) => el.querySelector(s);
@@ -364,8 +364,8 @@ function watchHTML() {
       : '<button type="button" class="vx-ghost vx-wide" data-act="notyet">Not yet: tell Claude what to fix</button>';
     body = caption + ask + notyet;
   } else if (word === 'ready') {
-    const cut = slotMs(v.day, time) - PREP_MS;
-    body = `<p class="vx-sub">Scheduled. Goes out ${esc(whenLabel(v.day, time))}.</p>${postList}${past ? '' : `<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Possible until ${esc(clock(cut))}, before uploads start</p>`}`;
+    // Uploads start early (PREP_MS) but nothing is public before the slot, so it can be taken back until then.
+    body = `<p class="vx-sub">Scheduled. Goes out ${esc(whenLabel(v.day, time))}. The videos upload ahead and go public then.</p>${postList}${past ? '' : `<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Possible until it goes out</p>`}`;
   } else if (word === 'posted') {
     body = `<p class="vx-sub">Posted on all four.</p>${postList}`;
   } else if (word === 'retry') {

@@ -35,7 +35,7 @@ test('records read safely and sum up for the calendar', () => {
   assert.equal(allDone({ ...rec, posts: { YouTube: { state: 'posted' } } }), true);
 });
 
-test('the job: YouTube uploads at once, the others 90 minutes before', () => {
+test('the job: YouTube uploads at once, the others PREP_MS (16 h) before', () => {
   const at = Date.parse('2026-12-15T13:30:00Z');
   const early = at - PREP_MS - 60e3;
   assert.equal(nextStep('YouTube', { state: 'waiting' }, at, early), 'start');
