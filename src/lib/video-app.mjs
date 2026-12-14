@@ -67,7 +67,7 @@ let undoTimer = 0;
 const S = { today: '', time: DEFAULT_TIME, videos: [], ideas: [], laptopSeen: 0, loaded: false, view: null, screen: 'cal', sheet: '', day: '', err: '', undo: null, find: '' };
 let allNotes = null; // the site's /notes/list.json notes, fetched once when an empty day first opens
 /** The open watch sheet: one video, its detail from GET video?id=, and what is being asked. */
-const W = { id: '', d: null, ask: false, notyet: false, clear: false, busy: false, err: '', msg: '' };
+const W = { id: '', d: null, ask: false, notyet: false, clear: false, move: false, busy: false, err: '', msg: '' };
 
 const say = (text, bad = false) => { msgEl.textContent = text; msgEl.className = `vx-msg${bad ? ' bad' : ''}`; };
 const isOn = () => document.body.classList.contains('videos-on');
@@ -307,7 +307,7 @@ async function undoIdea() {
 
 /* ─── The watch sheet: the video large, one caption, Approve in two taps, Not yet, Take back ─── */
 async function openWatch(id) {
-  Object.assign(W, { id, d: null, ask: false, notyet: false, clear: false, err: '', msg: '' });
+  Object.assign(W, { id, d: null, ask: false, notyet: false, clear: false, move: false, err: '', msg: '' });
   S.sheet = 'watch'; S.day = ''; S.err = '';
   paintSheet();
   await reloadWatch();
@@ -369,7 +369,9 @@ function watchHTML() {
   } else if (word === 'posted') {
     body = `<p class="vx-sub">Posted on all four.</p>${postList}`;
   } else if (word === 'retry') {
-    body = `<p class="vx-sub">A post didn’t go out. The others are fine.</p>${postList}`;
+    // Nothing out yet (a failed upload, say): it can still be taken back, for a new cut or day.
+    const out = Object.values(v.posts || {}).some((s) => s.state === 'posted' || s.state === 'working');
+    body = `<p class="vx-sub">A post didn’t go out. The others are fine.</p>${postList}${out || past ? '' : '<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Nothing has gone out yet, so you can take it back and approve again.</p>'}`;
   } else if (word === 'shoot') {
     body = '<p class="vx-sub">Script ready. Shoot it, then Claude takes the footage from there.</p><button type="button" class="vx-ghost vx-wide" data-act="scripts">Read the script</button>';
   } else if (word === 'script') {
@@ -382,7 +384,10 @@ function watchHTML() {
     ? `<div class="vx-confirm"><p>Empty ${esc(dayShort(v.day))}? Its script and cuts are dropped from the calendar.</p><div class="vx-row2"><button type="button" class="vx-btn" data-act="clearyes">Yes, empty it</button><button type="button" class="vx-ghost" data-act="clearno">Keep it</button></div></div>`
     : '<button type="button" class="vx-ghost vx-wide" data-act="clear">Empty this day</button>';
   const angle = v.brief ? `<details class="vx-brief"><summary class="k">Your angle</summary><p>${esc(v.brief)}</p></details>` : '';
-  return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '')}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${media}${body}${angle}${clear}</fieldset>`;
+  const move = !canClear ? '' : W.move
+    ? `<div class="vx-confirm"><label class="k" for="vx-moveday">Move to</label><input id="vx-moveday" type="date" data-field="moveday" min="${esc(S.today)}" value="${esc(v.day)}"><div class="vx-row2"><button type="button" class="vx-btn" data-act="moveyes">Move</button><button type="button" class="vx-ghost" data-act="moveno">Cancel</button></div></div>`
+    : '<button type="button" class="vx-ghost vx-wide" data-act="move">Move to another day</button>';
+  return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '')}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${media}${body}${angle}${move}${clear}</fieldset>`;
 }
 
 async function approveYes() {
@@ -427,6 +432,16 @@ async function clearDay() {
   closeSheet();
   say(`${dayShort(day)} is empty again.`);
   await loadCal();
+}
+
+async function moveDay() {
+  const day = fieldVal('moveday');
+  if (!day || !W.d) return;
+  await watchAct(async () => {
+    const r = await api('video/move', { id: W.id, day });
+    W.move = false;
+    W.msg = `Moved to ${dayShort(r.video?.day || day)}.`;
+  });
 }
 
 async function takeBack() {
@@ -517,6 +532,9 @@ function onClick(e) {
     clear: () => { W.clear = true; paintSheet(); },
     clearno: () => { W.clear = false; paintSheet(); },
     clearyes: clearDay,
+    move: () => { W.move = true; paintSheet(); },
+    moveno: () => { W.move = false; paintSheet(); },
+    moveyes: moveDay,
     retry: retryPost,
     testmail: () => testMail(el),
     script: () => saveScript(el.dataset.id),

@@ -24,7 +24,7 @@ async function driveFetch(d, u, method, init) {
   const auth = (init.headers || {}).Authorization;
   if (auth !== 'Bearer dt') return res({ error: { message: 'bad token' } }, 401);
   if (method !== 'GET') return res({ error: { message: 'read-only: the site must not change Drive' } }, 403);
-  const meta = (id, f) => ({ id, name: f.name, size: String(f.data.length), mimeType: f.type, trashed: !!f.trashed, parents: [], modifiedTime: new Date(f.modified).toISOString() });
+  const meta = (id, f) => ({ id, name: f.name, size: String(f.size ?? f.data.length), mimeType: f.type, trashed: !!f.trashed, parents: [], modifiedTime: new Date(f.modified).toISOString() });
   const m = /^\/drive\/v3\/files\/([\w-]+)$/.exec(u.pathname);
   if (!m) return null;
   const f = d.files.get(m[1]);
@@ -380,6 +380,41 @@ test('takeback before anything goes out: a YouTube upload is taken back to priva
   assert.equal(v.file, null);
   assert.equal(r.body.video.word, 'approve', 'the cut is still there to approve again');
   assert.deepEqual(await runUntilQuiet(SLOT + 3600e3), [], 'nothing goes out after the takeback');
+});
+
+test('a cut too big to post is refused at Approve, before anything is scheduled', async () => {
+  const id = await readyVideo();
+  const work = JSON.parse(await env.ADMIN_KV.get(`work:${id}`));
+  drive.files.get(work.drafts[0].driveId).size = 117_000_000;
+  const r = await api('POST', 'video/approve', { id, v: 1 });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /117 MB, too big to post/);
+  assert.equal(raw(id).approved, null);
+});
+
+test('a failed upload can be taken back, moved to another day and approved again', async () => {
+  const id = await approvedVideo();
+  const rec = raw(id);
+  rec.posts.YouTube = { state: 'failed', error: 'YouTube error 413: Payload Too Large' };
+  await env.ADMIN_KV.put(`video:${id}`, JSON.stringify(rec));
+  assert.equal((await api('POST', 'video/move', { id, day: DAY2 })).status, 409, 'approved: take it back first');
+  assert.equal((await api('POST', 'video/takeback', { id })).status, 200);
+  const moved = await api('POST', 'video/move', { id, day: DAY2 });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal(raw(id).day, DAY2);
+  assert.equal(index()[id].day, DAY2);
+  const again = await api('POST', 'video/approve', { id, v: 1 });
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.equal(raw(id).day, DAY2);
+});
+
+test('move refuses a taken day, a past day and a day that is not a day', async () => {
+  const id = await filled(DAY);
+  await filled(DAY2, 'Other', 'tcs');
+  assert.match((await api('POST', 'video/move', { id, day: DAY2 })).body.error, /already has a video/);
+  assert.equal((await api('POST', 'video/move', { id, day: addDays(todayIST(), -1) })).status, 409);
+  assert.equal((await api('POST', 'video/move', { id, day: 'tomorrow' })).status, 409);
+  assert.equal(raw(id).day, DAY);
 });
 
 test('takeback is refused once a post has gone out', async () => {

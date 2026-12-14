@@ -36,7 +36,7 @@ import { HttpError } from './http-error.mjs';
 import { ADMIN_ORIGIN, xLength } from './notes-core.mjs';
 import {
   VIDEO_PLATFORMS, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
-  readRecord, BRIEF_MAX, cleanCaptions, captionProblems, captionKey, isId, ist,
+  readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
 } from './video-core.mjs';
@@ -417,6 +417,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       // The file must still be in Drive: it is read from there at post time.
       const info = await drive.fileInfo(env, await drive.requireLogin(env), next.approved.driveId);
       if (info.trashed) throw new HttpError(409, 'That cut was deleted from Google Drive. Ask Claude for a new one with Not yet.');
+      if (Number(info.size) > POST_MAX_BYTES) throw new HttpError(409, `That cut is ${Math.round(Number(info.size) / 1e6)} MB, too big to post (the limit is ${POST_MAX_BYTES / 1e6} MB). Ask Claude for a smaller copy with Not yet.`);
       next.file = { drive: info.id, name: info.name, size: Number(info.size), type: typeOf(info.name, info.mimeType) };
       next.scheduledAt = now;
       next.posts = Object.fromEntries(VIDEO_PLATFORMS.map((p) => [p, { state: 'waiting' }]));
@@ -471,6 +472,18 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       video.scriptFinal = body.final === true;
       await putRecord(env, body.id, video);
       return json({ video: shape(video, work) });
+    }
+    case 'POST video/move': {
+      // Another day for a video that is not approved yet (the laptop moves its folder to match).
+      const body = await readJson(request);
+      const video = await requireVideo(env, body.id);
+      if (video.approved) throw new HttpError(409, 'It is approved. Take it back first, then move it.');
+      const day = String(body.day || '');
+      if (day === video.day) return json({ video: shape(video, await getWork(env, video.id)) });
+      if (!canFill(day, takenDays(await readIndex(env), video.id), now)) throw new HttpError(409, 'That day already has a video, or it is too close to 6 pm. Pick another day.');
+      const next = { ...video, day };
+      await putRecord(env, video.id, next);
+      return json({ video: shape(next, await getWork(env, video.id)) });
     }
     case 'POST video/clear': {
       const { id } = await readJson(request);

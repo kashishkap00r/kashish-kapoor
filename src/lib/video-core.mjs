@@ -88,6 +88,8 @@ export function captionProblems(c, platforms) {
 }
 
 /* ─── Records ─── */
+/** Cloudflare sends at most 100 MB in one request: a bigger file can't reach YouTube, Instagram, LinkedIn or X. */
+export const POST_MAX_BYTES = 95_000_000;
 export const BRIEF_MAX = 6000; // the owner's angle for a video: links + how he is thinking about it
 export const emptyRecord = () => ({ id: '', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
 export function readRecord(raw) {
