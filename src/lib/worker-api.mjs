@@ -37,6 +37,7 @@ const DRIVE_ID = /^[A-Za-z0-9_-]{10,200}$/;
 const MAX_SCRIPT = 20000;
 const MAX_VISUALS = 60;
 const NOTE_MAX = 2000; // the admin accepts "Not yet" notes up to this length (video-api.mjs)
+const BRIEF_MAX = 6000; // the owner's angle (video-core.mjs)
 
 /* ─── Small helpers ─── */
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -100,6 +101,13 @@ async function loadAll(env, now) {
 
 const byDay = (a, b) => String(a.day || '').localeCompare(String(b.day || ''));
 
+/** A folder-safe name for a video that starts from his angle, not a note (the laptop names folders by it). */
+export function ownSlug(title, id) {
+  const s = String(title || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+  return s || `idea-${String(id || '').slice(0, 8)}`;
+}
+
 /** What the laptop has to do, from the loaded videos (pure). */
 function queueOf(items) {
   const toScript = [];
@@ -108,7 +116,11 @@ function queueOf(items) {
   const learn = [];
   const feedback = [];
   for (const { id, rec, work } of items) {
-    const base = { id, day: rec.day, noteSlug: rec.noteSlug, title: rec.title };
+    const base = { id, day: rec.day, noteSlug: rec.noteSlug || ownSlug(rec.title, id), title: rec.title };
+    // His angle when he picked it (links + thinking); ownIdea = no note behind it, the angle is the source.
+    if (!rec.noteSlug) base.ownIdea = true;
+    const brief = text(rec.brief, BRIEF_MAX);
+    if (brief) base.brief = brief;
     const script = rec.scriptEdit || work.script?.text || '';
     if (!rec.scriptEdit && !scriptReady(work.script)) toScript.push(base);
     const newest = latestDraft(work);

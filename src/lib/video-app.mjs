@@ -218,8 +218,10 @@ function ideaHTML() {
   const body = n
     ? `<p class="vx-sub">Choose what goes here. Claude writes the script straight away.</p>${rows}${n < 10 ? '<p class="k vx-more">More ideas coming</p>' : ''}`
     : '<p class="vx-sub">Claude is picking 10 ideas from your notes. Back in a few minutes.</p>';
+  const angle = `<div class="vx-angle"><label class="k" for="vx-angle">Your angle · optional</label><textarea id="vx-angle" class="vx-ta" data-field="angle" rows="4" placeholder="Paste a link or two, and dump how you’re thinking about this video. It goes with whatever you pick below."></textarea></div>`;
+  const own = `<div class="vx-find"><label class="k" for="vx-own">Or no note: start from your angle alone</label><input id="vx-own" type="text" data-field="own" placeholder="A working title" autocomplete="off" maxlength="200"><div class="vx-row"><span class="k" id="vx-own-hint" aria-live="polite"></span><button type="button" class="vx-btn" data-act="useown" disabled>Use my angle</button></div></div>`;
   const find = `<div class="vx-find"><label class="k" for="vx-find">Or find any note</label><input id="vx-find" type="search" data-find value="${esc(S.find)}" placeholder="Type words from its title" autocomplete="off" enterkeyhint="search"><div id="vx-hits" aria-live="polite">${hitsHTML()}</div></div>`;
-  return `${sheetHead('Empty day', `${dayShort(S.day)} · ${timeLabel(S.time)}`)}${err}${body}${undo}${find}`;
+  return `${sheetHead('Empty day', `${dayShort(S.day)} · ${timeLabel(S.time)}`)}${err}${angle}${body}${undo}${find}${own}`;
 }
 
 /* ─── Find any note (the 10 ideas are only a start) ─── */
@@ -262,11 +264,20 @@ async function useIdea(key) {
   if (i) await fillDay(i.noteSlug, i.title);
 }
 
+const fieldVal = (f) => sheetEl?.querySelector(`[data-field="${f}"]`)?.value || '';
+
+/** "Use my angle": no note, his title and angle are the whole idea. */
+async function useOwn() {
+  const title = fieldVal('own').trim();
+  if (title && fieldVal('angle').trim()) await fillDay('', title);
+}
+
 async function fillDay(noteSlug, title) {
   const day = S.day;
   if (!day) return;
   S.err = '';
-  try { await api('video/fill', { day, noteSlug, title }); }
+  const brief = fieldVal('angle').trim();
+  try { await api('video/fill', { day, noteSlug, title, brief }); }
   catch (e) { S.err = e.message; paintSheet(); return; }
   closeSheet();
   say(`${dayShort(day)} is filled. Claude is writing its script.`);
@@ -370,7 +381,8 @@ function watchHTML() {
   const clear = !canClear ? '' : W.clear
     ? `<div class="vx-confirm"><p>Empty ${esc(dayShort(v.day))}? Its script and cuts are dropped from the calendar.</p><div class="vx-row2"><button type="button" class="vx-btn" data-act="clearyes">Yes, empty it</button><button type="button" class="vx-ghost" data-act="clearno">Keep it</button></div></div>`
     : '<button type="button" class="vx-ghost vx-wide" data-act="clear">Empty this day</button>';
-  return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '')}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${media}${body}${clear}</fieldset>`;
+  const angle = v.brief ? `<details class="vx-brief"><summary class="k">Your angle</summary><p>${esc(v.brief)}</p></details>` : '';
+  return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '')}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${media}${body}${angle}${clear}</fieldset>`;
 }
 
 async function approveYes() {
@@ -489,6 +501,7 @@ function onClick(e) {
     close: closeSheet,
     use: () => useIdea(el.dataset.k),
     usenote: () => useNote(el.dataset.slug),
+    useown: useOwn,
     drop: () => dropIdea(el.dataset.k),
     undo: undoIdea,
     scripts: openScripts,
@@ -512,12 +525,24 @@ function onClick(e) {
   actions[el.dataset.act]?.();
 }
 
+/** "Use my angle" needs both a working title and the angle itself. */
+function ownReady() {
+  const b = sheetEl?.querySelector('[data-act="useown"]');
+  if (!b) return;
+  const title = fieldVal('own').trim();
+  const angle = fieldVal('angle').trim();
+  b.disabled = !(title && angle);
+  const hint = sheetEl.querySelector('#vx-own-hint');
+  if (hint) hint.textContent = title && !angle ? 'Write your angle at the top first.' : '';
+}
+
 /** Enables a Save or Send button only when its field has something new (or, for a note, anything). */
 function onInput(e) {
   const t = e.target;
   if (t.dataset?.find !== undefined) { S.find = t.value; drawHits(); return; }
   const f = t.dataset?.field;
   if (!f) return;
+  if (f === 'own' || f === 'angle') { ownReady(); return; }
   const b = [...root.querySelectorAll('[data-go]')].find((x) => x.dataset.go === f);
   if (b) b.disabled = f === 'note' ? !t.value.trim() : t.value === (t.dataset.orig ?? '');
   const fin = root.querySelector(`[data-final="${f}"]`);

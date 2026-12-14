@@ -36,7 +36,7 @@ import { HttpError } from './http-error.mjs';
 import { ADMIN_ORIGIN, xLength } from './notes-core.mjs';
 import {
   VIDEO_PLATFORMS, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
-  readRecord, cleanCaptions, captionProblems, captionKey, isId, ist,
+  readRecord, BRIEF_MAX, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
 } from './video-core.mjs';
@@ -311,7 +311,7 @@ export const captionsFor = (video) => cleanCaptions({
 /** What the calendar shows for one video (no planning data beyond what the admin needs). */
 function shape(video, work) {
   return {
-    id: video.id, day: video.day, title: video.title, noteSlug: video.noteSlug, caption: video.caption,
+    id: video.id, day: video.day, title: video.title, noteSlug: video.noteSlug, brief: video.brief || '', caption: video.caption,
     word: dayWord(video, work), approved: video.approved, at: video.at || 0,
     posts: Object.fromEntries(Object.entries(video.posts || {}).map(([p, s]) => [p, { state: s.state, url: s.url || '', error: s.error || '' }])),
     drafts: (work.drafts || []).map((d) => ({ v: d.v, at: d.at })), notYet: video.notYet || [],
@@ -390,10 +390,13 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const title = oneLine(body.title, 200);
       if (!title) throw new HttpError(400, 'Which idea? It needs a title.');
       if (noteSlug && !SLUG.test(noteSlug)) throw new HttpError(400, 'That is not a note address.');
+      // His angle (links + how he is thinking about it) goes with a note, or stands in for one.
+      const brief = longText(body.brief, BRIEF_MAX);
+      if (!noteSlug && !brief) throw new HttpError(400, 'With no note, write your angle: links and how you are thinking about it.');
       const index = await readIndex(env);
       if (!canFill(day, takenDays(index), now)) throw new HttpError(409, 'That day already has a video, or it is too close to 6 pm. Pick another day.');
       const id = newId();
-      const video = { ...readRecord(null), id, day, noteSlug, title, created: now };
+      const video = { ...readRecord(null), id, day, noteSlug, title, brief, created: now };
       await putRecord(env, id, video);
       return json({ video: shape(video, {}) });
     }

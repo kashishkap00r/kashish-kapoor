@@ -139,6 +139,20 @@ test('queue: toScript, toEdit, fixes, dismissed and ideasWanted', async () => {
   assert.ok(body.toScript.every((v) => v.id !== 'eeee5555'));
 });
 
+test('queue: his angle rides with the video; an idea with no note gets a folder name and ownIdea', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'aaaa1111', { day: '2026-12-20', brief: 'https://example.com/x\nMargins, not volumes.' });
+  await seedVideo(kv, 'bbbb2222', { day: '2026-12-21', noteSlug: '', title: 'Why Exporters Love This (2026)!', brief: 'Only my angle.' });
+  await seedVideo(kv, 'cccc3333', { day: '2026-12-22', noteSlug: '', title: '???', brief: 'Angle.' });
+  const body = JSON.parse(await (await call(env, 'queue', { method: 'GET', now: NOW })).text());
+  const [a, b, c] = body.toScript;
+  assert.deepEqual(a, { id: 'aaaa1111', day: '2026-12-20', noteSlug: 'note-aaaa1111', title: 'Title aaaa1111', brief: 'https://example.com/x\nMargins, not volumes.' });
+  assert.deepEqual(b, { id: 'bbbb2222', day: '2026-12-21', noteSlug: 'why-exporters-love-this-2026', title: 'Why Exporters Love This (2026)!', ownIdea: true, brief: 'Only my angle.' });
+  assert.equal(c.noteSlug, 'idea-cccc3333');
+  assert.match(c.noteSlug, /^[a-z0-9][a-z0-9-]{0,120}$/);
+});
+
 /* ─── Ideas ─── */
 
 test('ideas: at most 10, dismissed keys dropped, each item cleaned', async () => {

@@ -253,6 +253,27 @@ test('fill puts an idea on a free day, with a record and a place in the index', 
   assert.equal(raw(r.body.video.id).noteSlug, 'foxconn');
 });
 
+test('fill keeps his angle with a note, and takes an idea with no note when it has an angle', async () => {
+  const angle = 'https://example.com/report\nThe story is margins, not volumes.';
+  const withNote = await api('POST', 'video/fill', { day: DAY, noteSlug: 'foxconn', title: TITLE, brief: `  ${angle}  ` });
+  assert.equal(withNote.status, 200, JSON.stringify(withNote.body));
+  assert.equal(raw(withNote.body.video.id).brief, angle);
+  assert.equal(withNote.body.video.brief, angle);
+  const own = await api('POST', 'video/fill', { day: DAY2, noteSlug: '', title: 'Why exporters love this', brief: angle });
+  assert.equal(own.status, 200, JSON.stringify(own.body));
+  assert.equal(raw(own.body.video.id).noteSlug, '');
+  assert.equal(raw(own.body.video.id).brief, angle);
+});
+
+test('fill refuses an idea with no note and no angle, and caps a long angle', async () => {
+  const bare = await api('POST', 'video/fill', { day: DAY, noteSlug: '', title: 'Just a title', brief: '   ' });
+  assert.equal(bare.status, 400);
+  assert.match(bare.body.error, /write your angle/);
+  const long = await api('POST', 'video/fill', { day: DAY, noteSlug: '', title: 'Long', brief: 'y'.repeat(9000) });
+  assert.equal(long.status, 200);
+  assert.equal(raw(long.body.video.id).brief.length, 6000);
+});
+
 test('fill refuses a taken day, a past day, a day that is not a day, and a missing title', async () => {
   await filled(DAY);
   assert.match((await api('POST', 'video/fill', { day: DAY, noteSlug: 'tcs', title: 'TCS' })).body.error, /already has a video/);
