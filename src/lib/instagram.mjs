@@ -175,6 +175,32 @@ export async function startReel(env, login, { videoUrl, caption }) {
   return String(j.id);
 }
 
+/* ─── Carousels (swipe posts): one container per picture, then one CAROUSEL container ─── */
+export const MAX_CAROUSEL = 10;
+
+/** Step 1 for a carousel: Instagram fetches each JPEG (imageUrls, 2-10), then holds the carousel. Returns its container id. */
+export async function startCarousel(env, login, { imageUrls, caption }) {
+  if (imageUrls.length < 2 || imageUrls.length > MAX_CAROUSEL) throw new HttpError(400, `Instagram carousels take 2 to ${MAX_CAROUSEL} pictures.`);
+  const children = [];
+  for (const url of imageUrls) {
+    const j = await (await call(env, login, 'POST', `/${login.id}/media`, { image_url: url, is_carousel_item: true })).json().catch(() => ({}));
+    if (!j?.id) throw new HttpError(502, `Instagram did not take slide ${children.length + 1}.`);
+    children.push(String(j.id));
+  }
+  const j = await (await call(env, login, 'POST', `/${login.id}/media`, { media_type: 'CAROUSEL', children: children.join(','), caption })).json().catch(() => ({}));
+  if (!j?.id) throw new HttpError(502, 'Instagram did not take the carousel.');
+  return String(j.id);
+}
+
+/** Step 2 for a carousel: 'ready' | 'busy', or throws with Instagram's reason. */
+export async function carouselState(env, login, container) {
+  const j = await (await call(env, login, 'GET', `/${container}?fields=status_code,status`)).json().catch(() => ({}));
+  if (j.status_code === 'FINISHED' || j.status_code === 'PUBLISHED') return 'ready';
+  if (j.status_code === 'ERROR') throw new HttpError(502, `Instagram could not process the carousel: ${j.status || 'no reason given'}. Slides must be JPEGs.`);
+  if (j.status_code === 'EXPIRED') throw new HttpError(502, 'Instagram’s copy of the carousel expired before the slot. Retry to send it again.');
+  return 'busy';
+}
+
 /** Step 2: is the Reel ready? 'ready' | 'busy', or throws with Instagram's reason. */
 export async function reelState(env, login, container) {
   const j = await (await call(env, login, 'GET', `/${container}?fields=status_code,status`)).json().catch(() => ({}));
@@ -185,10 +211,10 @@ export async function reelState(env, login, container) {
   return 'busy';
 }
 
-/** Step 3: publish. Returns the Reel's address. */
-export async function publishReel(env, login, container) {
+/** Step 3: publish. Returns the post's address. what: 'Reel' or 'carousel' (for the error text). */
+export async function publishReel(env, login, container, what = 'Reel') {
   const j = await (await call(env, login, 'POST', `/${login.id}/media_publish`, { creation_id: container })).json().catch(() => ({}));
-  if (!j?.id) throw new HttpError(502, 'Instagram took the Reel but did not say where it is. Check your profile before retrying.');
+  if (!j?.id) throw new HttpError(502, `Instagram took the ${what} but did not say where it is. Check your profile before retrying.`);
   const p = await call(env, login, 'GET', `/${j.id}?fields=permalink`).then((r) => r.json()).catch(() => ({}));
   return /^https:\/\/www\.instagram\.com\//.test(p?.permalink || '') ? p.permalink : `https://www.instagram.com/${login.username || ''}`;
 }

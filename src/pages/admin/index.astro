@@ -372,6 +372,19 @@ import '../../styles/global.css';
   .vx-brief { margin: 12px 0 4px; }
   .vx-brief summary { cursor: pointer; }
   .vx-brief p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+  /* Carousels: the Video | Carousel switch, the slide strips, the laptop's problem note, the C mark */
+  .vx-kind { display: grid; grid-template-columns: 1fr 1fr; border: 1.5px solid var(--text); border-radius: 8px; overflow: hidden; margin: 6px 0 12px; }
+  .vx-kind button { font: 700 14px var(--font-sans); min-height: 44px; border: 0; background: var(--bg); color: var(--text); cursor: pointer; }
+  .vx-kind button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+  .vx-kind button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+  .vx-strip { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -16px; padding: 2px 16px 8px; }
+  .vx-strip img { flex: 0 0 auto; width: 216px; height: 270px; object-fit: cover; border-radius: 6px; scroll-snap-align: start; background: var(--panel); border: 1px solid var(--rule); }
+  .vx-sl { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 10px 0 4px; }
+  .vx-sl small { color: var(--muted); font-size: 12.5px; }
+  .vx-problem { border-left: 3px solid var(--fail); background: var(--panel); padding: 9px 12px; border-radius: 0 6px 6px 0; font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }
+  .vx-sh .dot, .vx-c .dot { display: inline-block; font: 700 10px var(--font-mono); border: 1px solid var(--accent); color: var(--accent); border-radius: 3px; padding: 1px 4px; margin-left: 6px; vertical-align: 2px; }
+  .vx-c .dot { font-size: 9px; padding: 0 3px; margin-left: 4px; vertical-align: 1px; }
+  .vx-post.skipped span, .vx-post.skipped small { color: var(--muted); }
   .vx-scripts { display: none; padding: 12px 16px 60px; }
   #videos.vx-scr .vx-scripts { display: block; }
   #videos.vx-scr .vx-grid { display: none; }

@@ -156,6 +156,36 @@ export async function postThread(env, login, { parts, pictures = [] }, { progres
   return ids;
 }
 
+/** Uploads JPEGs (ArrayBuffers) and returns their media ids, in order. */
+export async function uploadImages(env, login, list) {
+  const ids = [];
+  for (const bytes of list) ids.push(await uploadImage(env, login, bytes));
+  return ids;
+}
+
+/**
+ * A thread where each post carries already-uploaded pictures: parts = [{ text, mediaIds }].
+ * progress: post ids already out (a retry carries on from there, so nothing goes out twice).
+ * On a failure midway the error carries .posted (the ids that did go out). Returns all post ids.
+ */
+export async function postPictureThread(env, login, parts, { progress = [] } = {}) {
+  const ids = [...progress];
+  try {
+    for (let i = ids.length; i < parts.length; i++) {
+      const body = { text: parts[i].text };
+      if (parts[i].mediaIds?.length) body.media = { media_ids: parts[i].mediaIds.slice(0, MAX_X_PICTURES) };
+      if (i > 0) body.reply = { in_reply_to_tweet_id: ids[i - 1] };
+      const j = await (await call(env, login, 'POST', '/2/tweets', body)).json().catch(() => ({}));
+      if (!j?.data?.id) throw new HttpError(502, 'X took the post but did not say where it is. Check your profile before posting again.');
+      ids.push(String(j.data.id));
+    }
+  } catch (e) {
+    e.posted = ids;
+    throw e;
+  }
+  return ids;
+}
+
 export const postUrl = (login, id) => `https://x.com/${login.username || 'i/web'}/status/${id}`;
 
 /* ─── Video (for the video calendar) ─── */

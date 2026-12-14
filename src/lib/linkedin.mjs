@@ -172,6 +172,11 @@ export async function createPost(env, login, { text, pictures = [], article, doc
   return publishPost(env, login, text, content);
 }
 
+/** A carousel's PDF, uploaded ahead of the slot (LinkedIn processes it). Returns the document id. */
+export const uploadPdf = (env, login, bytes, { wait = pause } = {}) => uploadDocument(env, login, bytes, wait);
+/** Posts an uploaded PDF as a swipeable document post. Returns the post's address. */
+export const postPdf = (env, login, { text, document, title }) => publishPost(env, login, text, { media: { id: document, title: String(title || '').slice(0, 400) } });
+
 async function publishPost(env, login, text, content) {
   const r = await call(env, login, 'POST', '/rest/posts', {
     author: login.person,

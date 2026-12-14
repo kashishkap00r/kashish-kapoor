@@ -492,3 +492,108 @@ test('queue: two notes on the same cut both reach the re-cut, oldest first', asy
   assert.equal(body.fixes[0].note, 'First thought / Second thought');
   assert.deepEqual(body.feedback.map((f) => f.note), ['First thought', 'Second thought']);
 });
+
+/* ─── Carousels (same calendar; the laptop makes slides, not a script or a cut) ─── */
+const did = (n) => `driveSlide${String(n).padStart(4, '0')}`;
+const dids = (n, from = 1) => Array.from({ length: n }, (_, i) => did(from + i));
+
+test('queue: a carousel goes to toCarousel only, never toScript or toEdit, with his angle and kind', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'car11111', { kind: 'carousel', brief: 'links + my angle', noteSlug: '' });
+  await seedVideo(kv, 'vid22222', { day: '2026-12-21' });
+  const q = await (await call(env, 'queue', { method: 'GET' })).json();
+  assert.deepEqual(q.toScript.map((x) => x.id), ['vid22222']);
+  assert.equal(q.toScript[0].kind, undefined, 'video items keep their old shape');
+  assert.deepEqual(q.toEdit, []);
+  assert.equal(q.toCarousel.length, 1);
+  assert.equal(q.toCarousel[0].kind, 'carousel');
+  assert.equal(q.toCarousel[0].brief, 'links + my angle');
+  assert.equal(q.toCarousel[0].ownIdea, true);
+  assert.deepEqual(q.carouselFixes, []);
+});
+
+test('carousel: v must follow, slides 7-15, Instagram cut above 10, PDF id; clears a problem note', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'car11111', { kind: 'carousel' });
+  await seed(kv, 'work:car11111', { drafts: [], problem: { text: 'link blocked', final: false, at: 1 } });
+  const send = (body) => call(env, 'carousel', { method: 'POST', body: { id: 'car11111', ...body } });
+  assert.equal((await send({ v: 2, slides: dids(8), pdf: did(99) })).status, 409);
+  assert.equal((await send({ v: 1, slides: dids(6), pdf: did(99) })).status, 400);
+  assert.equal((await send({ v: 1, slides: dids(11), pdf: did(99) })).status, 400, 'needs a cut');
+  assert.equal((await send({ v: 1, slides: dids(8), pdf: 'no' })).status, 400);
+  const r = await send({ v: 1, slides: dids(11), ig: dids(10), pdf: did(99), caption: 'Swipe' });
+  assert.equal(r.status, 200);
+  const work = JSON.parse(kv.m.get('work:car11111'));
+  assert.equal(work.problem, undefined, 'a new version clears the note');
+  assert.deepEqual(work.drafts[0], { v: 1, driveId: did(99), slides: dids(11), ig: dids(10), caption: 'Swipe', at: NOW });
+  const q = await (await call(env, 'queue', { method: 'GET' })).json();
+  assert.deepEqual(q.toCarousel, [], 'made, so nothing to do until a note');
+});
+
+test('carousel and draft routes refuse the wrong kind', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'car11111', { kind: 'carousel' });
+  await seedVideo(kv, 'vid22222');
+  assert.equal((await call(env, 'draft', { method: 'POST', body: { id: 'car11111', v: 1, driveId: did(1) } })).status, 409);
+  assert.equal((await call(env, 'carousel', { method: 'POST', body: { id: 'vid22222', v: 1, slides: dids(8), pdf: did(99) } })).status, 409);
+});
+
+test('queue: a Not yet note on a carousel is a carousel fix and a lesson tagged carousel', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'car11111', { kind: 'carousel', notYet: [{ v: 1, note: 'Fewer words on slide 3', at: 5 }] });
+  await seed(kv, 'work:car11111', { drafts: [{ v: 1, driveId: did(99), slides: dids(8), ig: null, at: 1 }] });
+  const q = await (await call(env, 'queue', { method: 'GET' })).json();
+  assert.equal(q.carouselFixes.length, 1);
+  assert.equal(q.carouselFixes[0].note, 'Fewer words on slide 3');
+  assert.deepEqual(q.fixes, []);
+  assert.equal(q.feedback[0].kind, 'carousel');
+});
+
+test('problem: stored, shown as stuck when final, retried after a newer note, and emailed once', async () => {
+  const kv = fakeKV();
+  const { env, sent } = fakeEnv(kv);
+  await seedVideo(kv, 'car11111', { kind: 'carousel' });
+  assert.equal((await call(env, 'problem', { method: 'POST', body: { id: 'car11111', text: '' } })).status, 400);
+  assert.equal((await call(env, 'problem', { method: 'POST', body: { id: 'car11111', text: 'Could not open the link', final: true } })).status, 200);
+  const work = JSON.parse(kv.m.get('work:car11111'));
+  assert.equal(work.problem.text, 'Could not open the link');
+  assert.equal(work.problem.final, true);
+  let q = await (await call(env, 'queue', { method: 'GET' })).json();
+  assert.deepEqual(q.toCarousel, [], 'gave up: not retried by itself');
+  const first = await runNudges(env, NOW);
+  assert.ok(first.sent.includes(`stuck:car11111:${NOW}`));
+  assert.equal((await runNudges(env, NOW + 1)).sent.filter((k) => k.startsWith('stuck:')).length, 0, 'once');
+  // A Not yet note after the give-up starts it again, carrying the note.
+  await seedVideo(kv, 'car11111', { kind: 'carousel', notYet: [{ v: 0, note: 'Use this link instead', at: NOW + 10 }] });
+  q = await (await call(env, 'queue', { method: 'GET' })).json();
+  assert.equal(q.toCarousel.length, 1);
+  assert.equal(q.toCarousel[0].note, 'Use this link instead');
+  assert.deepEqual(q.feedback, [], 'a restart note is not feedback on a version');
+  assert.ok(sent.length >= 1);
+});
+
+test('nudges: a carousel sends "ready" and never the script/shoot email', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'car11111', { kind: 'carousel' });
+  await seed(kv, 'work:car11111', { script: READY, drafts: [{ v: 1, driveId: did(99), slides: dids(8), at: 1 }] });
+  const r = await runNudges(env, NOW);
+  assert.deepEqual(r.sent, ['draft:car11111:1']);
+});
+
+test('queue: a video the laptop gave up on is paused until a newer note, which rides along', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'vid33333', { day: '2026-12-22' });
+  await seed(kv, 'work:vid33333', { script: READY, raw: 'in', drafts: [], problem: { text: 'Footage would not open', final: true, at: 100 } });
+  let q = await (await call(env, 'queue', { method: 'GET' })).json();
+  assert.deepEqual(q.toEdit, []);
+  await seedVideo(kv, 'vid33333', { day: '2026-12-22', notYet: [{ v: 0, note: 'Try the second clip', at: 200 }] });
+  q = await (await call(env, 'queue', { method: 'GET' })).json();
+  assert.equal(q.toEdit.length, 1);
+  assert.equal(q.toEdit[0].note, 'Try the second clip');
+});

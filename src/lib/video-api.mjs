@@ -39,6 +39,7 @@ import {
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
+  kindOf, PLATFORMS, OPTIONAL, shortSlides, X_PER_POST,
 } from './video-core.mjs';
 import { runNudges, sendTestMail } from './worker-api.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -136,6 +137,7 @@ async function step(env, id, rec, p, kind, now) {
   // From here on a failure may mean it went out anyway, so it is never retried by itself.
   let posting = false;
   try {
+    if (kindOf(rec) === 'carousel') return await carouselStep(env, rec, p, kind, post, st, now, () => { posting = true; });
     if (p === 'YouTube') {
       const login = await youtube.requireLogin(env);
       if (kind === 'start') {
@@ -190,6 +192,7 @@ async function step(env, id, rec, p, kind, now) {
     }
     throw new HttpError(400, `No posting for ${p}.`);
   } catch (e) {
+    if (e.stageWith) post.stage = { ...st, ...e.stageWith };
     if (!(e instanceof HttpError)) { console.error('video job', p, e); e = new HttpError(502, `Something went wrong sending to ${p}: ${e.message || e}`); }
     const busyNow = TEMPORARY.has(e.status) || / error 5\d\d\b/.test(e.message);
     if (posting && !(e.status === 503 && /too many/i.test(e.message))) {
@@ -199,6 +202,95 @@ async function step(env, id, rec, p, kind, now) {
     if (busyNow) return { ...post, checked: now, error: e.message, stage: st.container || st.video || st.mediaId || st.id ? { ...st, checked: now } : st };
     return { ...post, state: 'failed', error: e.message };
   }
+}
+
+/** A slide's JPEG bytes from Drive. */
+async function slideBytes(env, driveId) {
+  return (await drive.read(env, await drive.requireLogin(env), driveId)).arrayBuffer();
+}
+/** A signed link to one Drive file that lasts a few hours (Instagram fetches the slides itself). */
+async function signedLink(env, key, now) {
+  if (!env.VIDEO_SECRET) throw new HttpError(503, 'Instagram needs VIDEO_SECRET in Cloudflare, to make private links to the slides.');
+  const exp = now + FILE_LINK_MS;
+  return `${ADMIN_ORIGIN}/api/video-file?${new URLSearchParams({ k: key, e: String(exp), s: await signFile(env.VIDEO_SECRET, key, exp) })}`;
+}
+/** Slides in X posts of 4: [[a,b,c,d],[e,f,g,h],...]. */
+export const xChunks = (list) => Array.from({ length: Math.ceil(list.length / X_PER_POST) }, (_, i) => list.slice(i * X_PER_POST, (i + 1) * X_PER_POST));
+
+/**
+ * One step of a carousel post. Uploading happens at 'start' (before the slot) and posting at the
+ * slot ('check'), so no single run needs more than Cloudflare's 50 outside calls.
+ *   Instagram  the short cut (10 at most) as a carousel
+ *   LinkedIn   the PDF as a swipeable document
+ *   X          every slide, 4 to a post, as a thread
+ *   YouTube    the short cut as a picture post (posted at the slot; refused = skipped)
+ */
+async function carouselStep(env, rec, p, kind, post, st, now, posting) {
+  const c = rec.captions;
+  const a = rec.approved || {};
+  const short = shortSlides(a);
+  if (p === 'YouTube') {
+    // Picture posts go out the moment they are made, so nothing is sent before the slot.
+    if (kind === 'start') return { state: 'staged', stage: { ready: true, checked: now } };
+    if (now > rec.at + LATE_MS && !(post.retry && now - post.retry < LATE_MS)) return { ...post, state: 'failed', error: `It was not out by ${ist(rec.at + LATE_MS)} (6 hours after its slot), so it was stopped. Retry sends it now.` };
+    const login = await youtube.requireLogin(env);
+    const images = [];
+    for (const id of short) images.push(await slideBytes(env, id));
+    try {
+      return { state: 'posted', url: await youtube.postPictures(env, login, { text: c.youtube, images }), at: now };
+    } catch (e) {
+      // Google keeps picture posts to launch partners; its refusal means nothing went out.
+      if (youtube.notAvailable(e)) return { state: 'skipped', error: `YouTube did not take the picture post (${e.message}). The others went out as normal.` };
+      posting();
+      throw e;
+    }
+  }
+  if (p === 'Instagram') {
+    const login = await instagram.requireLogin(env);
+    if (kind === 'start') {
+      const imageUrls = [];
+      for (const id of short) imageUrls.push(await signedLink(env, id, now));
+      const container = await instagram.startCarousel(env, login, { imageUrls, caption: c.instagram });
+      return { state: 'staged', stage: { container, checked: now } };
+    }
+    const ready = (await instagram.carouselState(env, login, st.container)) === 'ready';
+    if (!ready || now < rec.at) return { ...post, stage: { ...st, ready, checked: now } };
+    posting();
+    return { state: 'posted', url: await instagram.publishReel(env, login, st.container, 'carousel'), at: now };
+  }
+  if (p === 'LinkedIn') {
+    const login = await linkedin.requireLogin(env);
+    if (kind === 'start') {
+      const bytes = await (await fileBody(env, rec)).arrayBuffer();
+      const document = await linkedin.uploadPdf(env, login, bytes);
+      return { state: 'staged', stage: { document, ready: true, checked: now } };
+    }
+    if (now < rec.at) return { ...post, stage: { ...st, checked: now } };
+    posting();
+    return { state: 'posted', url: await linkedin.postPdf(env, login, { text: c.linkedin, document: st.document, title: rec.title }), at: now };
+  }
+  if (p === 'X') {
+    const login = await xapi.requireLogin(env);
+    if (kind === 'start') {
+      const media = [];
+      for (const id of a.slides || []) media.push(await slideBytes(env, id));
+      const mediaIds = await xapi.uploadImages(env, login, media);
+      return { state: 'staged', stage: { mediaIds, ready: true, checked: now } };
+    }
+    if (now < rec.at) return { ...post, stage: { ...st, checked: now } };
+    const groups = xChunks(st.mediaIds || []);
+    const parts = groups.map((mediaIds, i) => ({ text: i === 0 ? c.x : `${i + 1}/${groups.length}`, mediaIds }));
+    posting();
+    try {
+      const ids = await xapi.postPictureThread(env, login, parts, { progress: st.posted || [] });
+      return { state: 'posted', url: xapi.postUrl(login, ids[0]), at: now, stage: { ...st, posted: ids } };
+    } catch (e) {
+      // Keep the posts that did go out, so a Retry carries the thread on instead of starting again.
+      if (e.posted?.length) e.stageWith = { posted: e.posted };
+      throw e;
+    }
+  }
+  throw new HttpError(400, `No carousel posting for ${p}.`);
 }
 
 /**
@@ -263,12 +355,14 @@ export async function tickRequest(request, env, now = Date.now()) {
 
 /* ─── Serving the file ─── */
 /** Streams the file from Drive, with byte ranges (a video player and Instagram both ask for them). file: { drive, size, type } */
+/** The only types ever served: the videos, plus a carousel's JPEG slides and PDF. */
+const SERVED_TYPES = new Set([...Object.keys(VIDEO_TYPES), 'image/jpeg', 'application/pdf']);
 async function serveFile(request, env, file, { download = '' } = {}) {
   const size = Number(file.size) || 0;
   const range = parseRange(request.headers.get('Range'), size);
   if (range === false) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
   const headers = {
-    'Content-Type': VIDEO_TYPES[file.type] ? file.type : 'video/mp4',
+    'Content-Type': SERVED_TYPES.has(file.type) ? file.type : 'video/mp4',
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'private, no-store',
     'X-Content-Type-Options': 'nosniff',
@@ -320,12 +414,23 @@ export const captionsFor = (video) => cleanCaptions({
 
 /** What the calendar shows for one video (no planning data beyond what the admin needs). */
 function shape(video, work) {
-  return {
-    id: video.id, day: video.day, title: video.title, noteSlug: video.noteSlug, brief: video.brief || '', caption: video.caption,
+  const kind = kindOf(video);
+  const newest = latestDraft(work);
+  const out = {
+    id: video.id, kind, day: video.day, title: video.title, noteSlug: video.noteSlug, brief: video.brief || '',
+    // A carousel's caption starts as the one Claude wrote with the slides, until he edits it.
+    caption: video.caption || (kind === 'carousel' ? newest?.caption || '' : ''),
     word: dayWord(video, work), approved: video.approved, at: video.at || 0,
     posts: Object.fromEntries(Object.entries(video.posts || {}).map(([p, s]) => [p, { state: s.state, url: s.url || '', error: s.error || '' }])),
-    drafts: (work.drafts || []).map((d) => ({ v: d.v, at: d.at })), notYet: video.notYet || [],
+    // A carousel version: how many slides, how many in the Instagram cut, and which slides the cut drops (from 1).
+    drafts: (work.drafts || []).map((d) => (kind === 'carousel'
+      ? { v: d.v, at: d.at, slides: (d.slides || []).length, ig: (d.ig || []).length, dropped: d.ig ? (d.slides || []).map((x, i) => (d.ig.includes(x) ? 0 : i + 1)).filter(Boolean) : [] }
+      : { v: d.v, at: d.at })),
+    notYet: video.notYet || [],
   };
+  // Why the laptop could not make it (shown on the day; final = it gave up).
+  if (work.problem?.text) out.problem = { text: work.problem.text, final: !!work.problem.final, at: work.problem.at || 0 };
+  return out;
 }
 const scriptOf = (video, work) => (video.scriptEdit ? { ...(work.script || {}), text: video.scriptEdit } : work.script || null);
 const refuse = (e) => { if (e instanceof VideoError) throw new HttpError(409, e.message); throw e; };
@@ -366,7 +471,8 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const id = q.get('id') || '';
       const video = await requireVideo(env, id);
       const work = await getWork(env, id);
-      return json({ video: shape(video, work), work: { script: scriptOf(video, work), drafts: (work.drafts || []).map((d) => ({ v: d.v, at: d.at })) }, word: dayWord(video, work) });
+      const s = shape(video, work);
+      return json({ video: s, work: { script: kindOf(video) === 'carousel' ? null : scriptOf(video, work), drafts: s.drafts }, word: s.word });
     }
     case 'GET video/file': {
       const id = q.get('id') || '';
@@ -375,9 +481,14 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const v = Number(q.get('v')) || latestDraft(work)?.v || 0;
       const draft = (work.drafts || []).find((d) => d.v === v);
       if (!draft || !FILE_KEY.test(draft.driveId || '')) throw new HttpError(404, 'That cut is not there yet.');
-      const info = await drive.fileInfo(env, await drive.requireLogin(env), draft.driveId);
-      if (info.trashed) throw new HttpError(404, 'That cut was deleted from Google Drive.');
-      return serveFile(request, env, { drive: info.id, size: Number(info.size), type: typeOf(info.name, info.mimeType) });
+      // A carousel: ?slide=N or ?ig=N (from 1) is one JPEG; otherwise the PDF.
+      const pick = (list, n) => (Number.isInteger(n) && n >= 1 && Array.isArray(list) ? list[n - 1] : undefined);
+      const slide = q.has('slide') ? pick(draft.slides, Number(q.get('slide'))) : q.has('ig') ? pick(draft.ig, Number(q.get('ig'))) : null;
+      if (slide === undefined || (slide !== null && !FILE_KEY.test(slide))) throw new HttpError(404, 'That slide is not there.');
+      const info = await drive.fileInfo(env, await drive.requireLogin(env), slide || draft.driveId);
+      if (info.trashed) throw new HttpError(404, 'That file was deleted from Google Drive.');
+      const type = slide ? 'image/jpeg' : draft.slides ? 'application/pdf' : typeOf(info.name, info.mimeType);
+      return serveFile(request, env, { drive: info.id, size: Number(info.size), type });
     }
     case 'GET video/scripts': {
       const index = await readIndex(env);
@@ -406,7 +517,8 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const index = await readIndex(env);
       if (!canFill(day, takenDays(index), now)) throw new HttpError(409, 'That day already has a video, or it is too close to 6 pm. Pick another day.');
       const id = newId();
-      const video = { ...readRecord(null), id, day, noteSlug, title, brief, created: now };
+      const kind = body.kind === 'carousel' ? 'carousel' : 'video';
+      const video = { ...readRecord(null), id, kind, day, noteSlug, title, brief, created: now };
       await putRecord(env, id, video);
       return json({ video: shape(video, {}) });
     }
@@ -417,20 +529,30 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       let next;
       try { next = approve(video, work, v, takenDays(await readIndex(env), id), now); } catch (e) { refuse(e); }
       if (!env.VIDEO_SECRET) throw new HttpError(503, 'The posting job is not set up yet: add VIDEO_SECRET in Cloudflare and GitHub (docs/notes-admin.md).');
+      const kind = kindOf(next);
+      // A carousel with no caption of his own goes out with the one Claude wrote for it.
+      if (!next.caption && kind === 'carousel') next.caption = longText((work.drafts || []).find((d) => d.v === next.approved.v)?.caption, 3000);
       next.captions = captionsFor(next);
-      const problems = captionProblems(next.captions, VIDEO_PLATFORMS);
+      const problems = captionProblems(next.captions, PLATFORMS[kind], kind);
       if (!next.caption) problems.unshift('Write the caption first.');
       if (problems.length) throw new HttpError(400, problems.join(' '));
       const conn = await connections(env);
-      const off = VIDEO_PLATFORMS.filter((p) => !conn[p]?.connected);
+      const off = PLATFORMS[kind].filter((p) => !conn[p]?.connected && !OPTIONAL[kind].includes(p));
       if (off.length) throw new HttpError(409, `Connect ${off.join(' and ')} first.`);
-      // The file must still be in Drive: it is read from there at post time.
-      const info = await drive.fileInfo(env, await drive.requireLogin(env), next.approved.driveId);
-      if (info.trashed) throw new HttpError(409, 'That cut was deleted from Google Drive. Ask Claude for a new one with Not yet.');
-      if (Number(info.size) > POST_MAX_BYTES) throw new HttpError(409, `That cut is ${Math.round(Number(info.size) / 1e6)} MB, too big to post (the limit is ${POST_MAX_BYTES / 1e6} MB). Ask Claude for a smaller copy with Not yet.`);
-      next.file = { drive: info.id, name: info.name, size: Number(info.size), type: typeOf(info.name, info.mimeType) };
+      // The files must still be in Drive: they are read from there at post time.
+      const login = await drive.requireLogin(env);
+      const info = await drive.fileInfo(env, login, next.approved.driveId);
+      if (info.trashed) throw new HttpError(409, `That ${kind === 'carousel' ? 'PDF' : 'cut'} was deleted from Google Drive. Ask Claude for a new one with Not yet.`);
+      if (kind === 'carousel') {
+        for (const s of new Set([...(next.approved.slides || []), ...(next.approved.ig || [])])) {
+          if ((await drive.fileInfo(env, login, s)).trashed) throw new HttpError(409, 'A slide was deleted from Google Drive. Ask Claude for a new version with Not yet.');
+        }
+      } else if (Number(info.size) > POST_MAX_BYTES) {
+        throw new HttpError(409, `That cut is ${Math.round(Number(info.size) / 1e6)} MB, too big to post (the limit is ${POST_MAX_BYTES / 1e6} MB). Ask Claude for a smaller copy with Not yet.`);
+      }
+      next.file = { drive: info.id, name: info.name, size: Number(info.size), type: kind === 'carousel' ? 'application/pdf' : typeOf(info.name, info.mimeType) };
       next.scheduledAt = now;
-      next.posts = Object.fromEntries(VIDEO_PLATFORMS.map((p) => [p, { state: 'waiting' }]));
+      next.posts = Object.fromEntries(PLATFORMS[kind].map((p) => [p, !conn[p]?.connected ? { state: 'skipped', error: `${p} is not connected, so it was left out.` } : { state: 'waiting' }]));
       await putRecord(env, id, next);
       return json({ video: shape(next, work) });
     }
@@ -458,8 +580,10 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       if (!note) throw new HttpError(400, 'Say what to fix.');
       const work = await getWork(env, body.id);
       const newest = latestDraft(work);
-      if (!newest || Number(body.v) !== newest.v) throw new HttpError(409, newest ? `A newer cut (v${newest.v}) arrived. Watch it first.` : 'There is no cut yet.');
-      video.notYet = [...video.notYet, { v: newest.v, note, at: now }].slice(-20);
+      // When the laptop gave up before making anything, a note (v0) is how he starts it again.
+      const restart = !newest && work.problem?.final && Number(body.v) === 0;
+      if (!restart && (!newest || Number(body.v) !== newest.v)) throw new HttpError(409, newest ? `A newer cut (v${newest.v}) arrived. Watch it first.` : 'There is no cut yet.');
+      video.notYet = [...video.notYet, { v: newest?.v || 0, note, at: now }].slice(-20);
       await putRecord(env, body.id, video);
       return json({ video: shape(video, work) });
     }
@@ -510,7 +634,11 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       for (const [platform, post] of failed) {
         // A YouTube upload that went up but stayed private is still on the channel: don't upload twice.
         const keepYt = platform === 'YouTube' && post.stage?.id && !/deleted/.test(post.error || '');
-        video.posts[platform] = keepYt ? { state: 'staged', url: post.url, stage: { id: post.stage.id }, retry: now } : { state: 'waiting', retry: now };
+        // A carousel thread on X that broke midway carries on from the last post that went out.
+        const keepX = platform === 'X' && kindOf(video) === 'carousel' && post.stage?.posted?.length && post.stage?.mediaIds?.length;
+        video.posts[platform] = keepYt ? { state: 'staged', url: post.url, stage: { id: post.stage.id }, retry: now }
+          : keepX ? { state: 'staged', stage: { mediaIds: post.stage.mediaIds, posted: post.stage.posted, ready: true }, retry: now }
+          : { state: 'waiting', retry: now };
       }
       await putRecord(env, id, video);
       return json({ video: shape(video, await getWork(env, id)) });

@@ -1,0 +1,72 @@
+// node --test: carousel rules in video-core.mjs (same calendar as videos; only the output differs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  readRecord, kindOf, readCarouselDraft, shortSlides, approve, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
+  SLIDES_MIN, SLIDES_MAX, IG_MAX,
+} from './video-core.mjs';
+
+const NOW = Date.parse('2026-12-13T12:00:00+05:30');
+const ok = (s) => /^[A-Za-z0-9_-]{10,200}$/.test(s);
+const id = (n) => `drive-slide-${String(n).padStart(3, '0')}`;
+const ids = (n, from = 1) => Array.from({ length: n }, (_, i) => id(from + i));
+
+test('kind defaults to video and survives a round trip', () => {
+  assert.equal(readRecord(null).kind, 'video');
+  assert.equal(readRecord({ id: 'a' }).kind, 'video');
+  assert.equal(readRecord({ id: 'a', kind: 'nonsense' }).kind, 'video');
+  const r = readRecord(JSON.stringify({ id: 'a', kind: 'carousel', brief: 'my angle' }));
+  assert.equal(r.kind, 'carousel');
+  assert.equal(r.brief, 'my angle');
+  assert.equal(kindOf(r), 'carousel');
+});
+
+test('a carousel draft has 7 to 15 slides, a PDF, and an Instagram cut only above 10', () => {
+  const d = readCarouselDraft({ slides: ids(7), pdf: id(900), caption: ' hi ' }, ok);
+  assert.deepEqual(d, { driveId: id(900), slides: ids(7), ig: null, caption: 'hi' });
+  assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MIN - 1), pdf: id(900) }, ok), VideoError);
+  assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MAX + 1), pdf: id(900) }, ok), VideoError);
+  assert.throws(() => readCarouselDraft({ slides: ids(8), pdf: 'bad id!' }, ok), /PDF/);
+  assert.throws(() => readCarouselDraft({ slides: [...ids(7), 'x'], pdf: id(900) }, ok), /bad Google Drive id/);
+  // 11 slides need a cut of 2-10; 10 slides must not send one.
+  assert.throws(() => readCarouselDraft({ slides: ids(11), pdf: id(900) }, ok), /Instagram cut/);
+  assert.throws(() => readCarouselDraft({ slides: ids(11), ig: ids(IG_MAX + 1), pdf: id(900) }, ok), /Instagram cut/);
+  assert.equal(readCarouselDraft({ slides: ids(11), ig: ids(10), pdf: id(900) }, ok).ig.length, 10);
+  assert.throws(() => readCarouselDraft({ slides: ids(10), ig: ids(9), pdf: id(900) }, ok), /only for more than/);
+  assert.equal(readCarouselDraft({ slides: ids(10), ig: [], pdf: id(900) }, ok).ig, null);
+});
+
+test('approving a carousel keeps its slides and Instagram cut', () => {
+  const video = readRecord({ id: 'c1', kind: 'carousel', day: '2026-12-15' });
+  const work = { drafts: [{ v: 1, driveId: id(900), slides: ids(11), ig: ids(10), at: 1 }] };
+  const next = approve(video, work, 1, new Set(), NOW);
+  assert.deepEqual(next.approved.slides, ids(11));
+  assert.deepEqual(shortSlides(next.approved), ids(10));
+  assert.deepEqual(shortSlides({ slides: ids(8), ig: null }), ids(8));
+  // A video's approval stays exactly as before (no slide fields).
+  const v = approve(readRecord({ id: 'v1', day: '2026-12-15' }), { drafts: [{ v: 1, driveId: id(900) }] }, 1, new Set(), NOW);
+  assert.deepEqual(Object.keys(v.approved).sort(), ['at', 'driveId', 'v']);
+});
+
+test('a carousel day reads making -> approve -> ready -> posted, and stuck when the laptop gives up', () => {
+  const c = readRecord({ id: 'c1', kind: 'carousel', day: '2026-12-15' });
+  assert.equal(dayWord(c, {}), 'making');
+  assert.equal(dayWord(c, { problem: { text: 'link blocked', final: false } }), 'making');
+  assert.equal(dayWord(c, { problem: { text: 'link blocked', final: true } }), 'stuck');
+  const work = { drafts: [{ v: 1, driveId: id(900) }] };
+  assert.equal(dayWord(c, work), 'approve');
+  assert.equal(dayWord({ ...c, notYet: [{ v: 1, note: 'shorter' }] }, work), 'making');
+  const posts = { YouTube: { state: 'skipped' }, Instagram: { state: 'posted' }, LinkedIn: { state: 'posted' }, X: { state: 'posted' } };
+  assert.equal(dayWord({ ...c, approved: { v: 1 }, posts: { ...posts, X: { state: 'staged' } } }, work), 'ready');
+  assert.equal(dayWord({ ...c, approved: { v: 1 }, posts }, work), 'posted', 'skipped YouTube still counts as done');
+  assert.ok(allDone({ at: 1, posts }));
+  // A video that the laptop gave up on says stuck too; otherwise its words are unchanged.
+  assert.equal(dayWord(readRecord({ id: 'v' }), { problem: { final: true } }), 'stuck');
+  assert.equal(dayWord(readRecord({ id: 'v' }), {}), 'script');
+});
+
+test('a carousel needs no YouTube title', () => {
+  const c = cleanCaptions({ youtubeTitle: '', youtube: 'text', instagram: 'a', linkedin: 'a', x: 'a' });
+  assert.deepEqual(captionProblems(c, ['YouTube', 'Instagram', 'LinkedIn', 'X'], 'carousel'), []);
+  assert.ok(captionProblems(c, ['YouTube'], 'video').includes('YouTube needs a title.'));
+});

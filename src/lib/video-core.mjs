@@ -15,10 +15,26 @@
 //            publish time; others: uploaded or processing, posted at the slot)
 //   posted   public, with its link
 //   failed   stopped, with the reason; Retry puts it back to waiting
+//   skipped  a carousel's optional platform (YouTube) was not connected or refused it; counts as done
 
 import { xLength, X_LIMIT } from './notes-core.mjs';
 
 export const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
+/**
+ * What a day holds: a video, or a carousel (swipe post). Same calendar, same Approve; only the
+ * output differs. Carousels go to Instagram (10 slides at most), LinkedIn (a swipeable PDF), X (a
+ * thread, 4 slides a post) and YouTube (a picture post; Google keeps that API to launch partners,
+ * so a refusal marks it skipped and never stops the others).
+ */
+export const KINDS = ['video', 'carousel'];
+export const kindOf = (rec) => (rec?.kind === 'carousel' ? 'carousel' : 'video');
+export const PLATFORMS = { video: VIDEO_PLATFORMS, carousel: VIDEO_PLATFORMS };
+/** Platforms a carousel can do without: when not connected (or refused) it is skipped, not failed. */
+export const OPTIONAL = { video: [], carousel: ['YouTube'] };
+export const SLIDES_MIN = 7;
+export const SLIDES_MAX = 15;
+export const IG_MAX = 10; // Instagram's API takes at most 10 pictures in one carousel
+export const X_PER_POST = 4; // X allows 4 pictures a post
 /** Every day is a slot: one video a day, out at 6 pm India time (content machine PRD, 2026-12-13). */
 export const DEFAULT_TIME = '18:00';
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // Instagram takes Reels up to 300 MB through its API
@@ -75,10 +91,15 @@ export function cleanCaptions(raw = {}) {
 export const captionLength = (key, s) => (key === 'x' ? xLength(s) : [...String(s || '')].length);
 
 /** What stops these captions from going out on these platforms: a list of plain sentences. */
-export function captionProblems(c, platforms) {
+export function captionProblems(c, platforms, kind = 'video') {
   const out = [];
   for (const p of platforms) {
     const k = captionKey(p);
+    if (p === 'YouTube' && kind === 'carousel') {
+      // A YouTube picture post has text only, no title.
+      if (captionLength(k, c[k]) > LIMITS[k]) out.push(`The YouTube text is over ${LIMITS[k]} characters.`);
+      continue;
+    }
     if (p === 'YouTube') {
       if (!c.youtubeTitle) out.push('YouTube needs a title.');
       else if (captionLength('youtubeTitle', c.youtubeTitle) > LIMITS.youtubeTitle) out.push(`The YouTube title is over ${LIMITS.youtubeTitle} characters.`);
@@ -95,7 +116,7 @@ export function captionProblems(c, platforms) {
 /** Cloudflare sends at most 100 MB in one request: a bigger file can't reach YouTube, Instagram, LinkedIn or X. */
 export const POST_MAX_BYTES = 95_000_000;
 export const BRIEF_MAX = 6000; // the owner's angle for a video: links + how he is thinking about it
-export const emptyRecord = () => ({ id: '', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
+export const emptyRecord = () => ({ id: '', kind: 'video', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
 export function readRecord(raw) {
   if (!raw) return emptyRecord();
   try {
@@ -103,6 +124,7 @@ export function readRecord(raw) {
     return {
       // The calendar's fields (admin-owned video:<id>, see the calendar section below).
       id: oneLine(r.id, 40),
+      kind: kindOf(r),
       day: oneLine(r.day, 10),
       noteSlug: oneLine(r.noteSlug, 120),
       title: oneLine(r.title, 200),
@@ -136,7 +158,9 @@ export function summary(rec) {
 
 /** True when nothing has gone out and nothing is mid-step: the schedule can still be taken back cleanly. */
 export const anyGoneOut = (rec) => Object.values(rec.posts || {}).some((s) => s.state === 'posted' || s.state === 'working');
-export const allDone = (rec) => rec.at > 0 && Object.keys(rec.posts).length > 0 && Object.values(rec.posts).every((s) => s.state === 'posted');
+/** A post that is finished: out, or skipped (a carousel's optional platform that was not available). */
+export const isDone = (s) => s?.state === 'posted' || s?.state === 'skipped';
+export const allDone = (rec) => rec.at > 0 && Object.keys(rec.posts).length > 0 && Object.values(rec.posts).every(isDone);
 
 /* ─── The posting job's choices ─── */
 
@@ -222,10 +246,13 @@ export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT
 /* ─── The calendar: days, filling, approving (content machine) ───
  * Every calendar day is a slot for at most one video, out at DEFAULT_TIME India time.
  * Two records per video, each with one writer (PRD eng review D4):
- *   video:<id>  written by the admin: { id, day, noteSlug, title, brief (his angle; noteSlug may be empty then), caption, scriptEdit, scriptFinal,
+ *   video:<id>  written by the admin: { id, kind ('video' | 'carousel'), day, noteSlug, title, brief (his angle; noteSlug may be empty then), caption, scriptEdit, scriptFinal,
  *               approved: { v, driveId, at } | null, notYet: [{ v, note, at }], at, posts }
  *   work:<id>   written by the laptop: { script: { text, visuals: [{ claim, source, kind }] },
- *               raw: 'none' | 'in', drafts: [{ v, driveId, at }] }
+ *               raw: 'none' | 'in', drafts: [{ v, driveId, at }],
+ *               problem: { text, final, v, at } | absent (the laptop could not make it) }
+ *   A carousel's draft is { v, driveId (the PDF), slides: [driveId], ig: [driveId] | null, caption, at },
+ *   and its approval also keeps slides + ig.
  * Pure functions only, so the admin, the laptop routes and the posting job agree.
  */
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -261,6 +288,30 @@ export function nextFreeDay(day, taken, now = Date.now()) {
   return '';
 }
 
+/**
+ * A carousel draft from the laptop, checked in one place (the laptop route and Approve both use it).
+ * { slides: [driveId] (7-15), ig: [driveId] (2-10, only when there are more than 10 slides), pdf: driveId,
+ *   caption } -> the clean draft fields, or throws VideoError with the reason.
+ */
+export function readCarouselDraft(d, isDriveId) {
+  const ids = (a) => (Array.isArray(a) ? a.map(String) : null);
+  const slides = ids(d?.slides);
+  if (!slides || slides.length < SLIDES_MIN || slides.length > SLIDES_MAX) throw new VideoError(`A carousel has ${SLIDES_MIN} to ${SLIDES_MAX} slides.`);
+  if (!slides.every(isDriveId)) throw new VideoError('A slide has a bad Google Drive id.');
+  let ig = null;
+  if (slides.length > IG_MAX) {
+    ig = ids(d?.ig);
+    if (!ig || ig.length < 2 || ig.length > IG_MAX) throw new VideoError(`With more than ${IG_MAX} slides, send an Instagram cut of 2 to ${IG_MAX}.`);
+    if (!ig.every(isDriveId)) throw new VideoError('An Instagram slide has a bad Google Drive id.');
+  } else if (d?.ig != null && !(Array.isArray(d.ig) && d.ig.length === 0)) throw new VideoError(`An Instagram cut is only for more than ${IG_MAX} slides.`);
+  const pdf = String(d?.pdf || '');
+  if (!isDriveId(pdf)) throw new VideoError('The PDF needs a Google Drive id.');
+  return { driveId: pdf, slides, ig, caption: text(d?.caption, 2200) };
+}
+
+/** The slides that go to Instagram and YouTube (10 at most): the cut, else all of them. */
+export const shortSlides = (a) => (a?.ig?.length ? a.ig : a?.slides || []);
+
 /** The newest draft the laptop has made, or null. */
 export const latestDraft = (work) => (work?.drafts || []).reduce((a, d) => (!a || d.v > a.v ? d : a), null);
 
@@ -288,7 +339,9 @@ export function approve(video, work, v, taken, now = Date.now()) {
   if (newest && newest.v > draft.v) throw new VideoError(`A newer cut (v${newest.v}) just arrived. Watch it first.`);
   const day = canFill(video.day, taken, now) ? video.day : nextFreeDay(video.day, taken, now);
   if (!day) throw new VideoError('No free day in the next year.');
-  return { ...video, day, approved: { v: draft.v, driveId: draft.driveId, at: now }, at: slotAt(day) };
+  const approved = { v: draft.v, driveId: draft.driveId, at: now };
+  if (kindOf(video) === 'carousel') Object.assign(approved, { slides: draft.slides || [], ig: draft.ig || null });
+  return { ...video, day, approved, at: slotAt(day) };
 }
 
 /** Taking an approval back (design DR7): only while nothing has gone out or is mid-step. */
@@ -301,15 +354,19 @@ export function takeBack(video) {
 /**
  * The one word a calendar day shows (design DR8), from both records:
  * 'script' (being written), 'shoot' (script ready, no footage), 'editing', 'approve',
- * 'ready' (approved), 'posted', 'retry' (a platform failed).
+ * 'ready' (approved), 'posted', 'retry' (a platform failed), 'stuck' (the laptop gave up).
+ * A carousel shows 'making' instead of script/shoot/editing.
  */
 export function dayWord(video, work) {
   const posts = Object.values(video.posts || {});
   if (posts.some((p) => p.state === 'failed')) return 'retry';
-  if (video.approved) return posts.length && posts.every((p) => p.state === 'posted') ? 'posted' : 'ready';
+  if (video.approved) return posts.length && posts.every(isDone) ? 'posted' : 'ready';
   const newest = latestDraft(work);
   const asked = (video.notYet || []).some((n) => newest && n.v === newest.v);
   if (newest && !asked) return 'approve';
+  // The laptop gave up (it says why on the card); a Not yet note or a new draft starts it again.
+  if (work?.problem?.final) return 'stuck';
+  if (kindOf(video) === 'carousel') return 'making';
   if (newest || work?.raw === 'in') return 'editing';
   const script = video.scriptEdit ? { ...work?.script, text: video.scriptEdit } : work?.script;
   return scriptReady(script) ? 'shoot' : 'script';

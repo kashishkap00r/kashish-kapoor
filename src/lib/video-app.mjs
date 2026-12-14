@@ -15,8 +15,11 @@ const enc = encodeURIComponent;
 const HOUR = 3600e3;
 const pad = (n) => String(n).padStart(2, '0');
 const PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
-const WORDS = { script: 'Script', shoot: 'Shoot', editing: 'Editing', approve: 'Approve', ready: 'Ready', posted: 'Posted', retry: '! Retry' };
-const STATE = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed' };
+const WORDS = { script: 'Script', shoot: 'Shoot', editing: 'Editing', making: 'Making', approve: 'Approve', ready: 'Ready', posted: 'Posted', retry: '! Retry', stuck: '! Stuck' };
+const STATE = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed', skipped: 'Left out' };
+/** A day holds a video or a carousel (swipe post): same calendar and Approve, a different output. */
+const isCar = (v) => v?.kind === 'carousel';
+const thing = (v) => (isCar(v) ? 'carousel' : 'video');
 
 /* ─── API (same pattern as admin-app.mjs) ─── */
 async function api(route, body) {
@@ -64,7 +67,7 @@ const latestOf = (d) => (d?.work?.drafts || []).reduce((a, x) => (!a || x.v > a.
 /* ─── State ─── */
 let root, msgEl, quietEl, nextEl, calEl, todoEl, accEl, sheetEl, scrEl;
 let undoTimer = 0;
-const S = { today: '', time: DEFAULT_TIME, videos: [], ideas: [], laptopSeen: 0, loaded: false, view: null, screen: 'cal', sheet: '', day: '', err: '', undo: null, find: '' };
+const S = { today: '', time: DEFAULT_TIME, videos: [], ideas: [], laptopSeen: 0, loaded: false, view: null, screen: 'cal', sheet: '', day: '', err: '', undo: null, find: '', kind: 'video' };
 let allNotes = null; // the site's /notes/list.json notes, fetched once when an empty day first opens
 /** The open watch sheet: one video, its detail from GET video?id=, and what is being asked. */
 const W = { id: '', d: null, ask: false, notyet: false, clear: false, move: false, busy: false, err: '', msg: '' };
@@ -84,7 +87,7 @@ async function loadCal() {
 
 function drawCal() {
   // DR3: the laptop has been quiet for 2 h and work is waiting for it.
-  const waits = S.videos.some((v) => v.word === 'script' || v.word === 'editing');
+  const waits = S.videos.some((v) => v.word === 'script' || v.word === 'editing' || v.word === 'making');
   const quiet = waits && (!S.laptopSeen || Date.now() - S.laptopSeen > 2 * HOUR);
   quietEl.textContent = !quiet ? '' : S.laptopSeen
     ? `Your laptop was last seen at ${clock(S.laptopSeen)}. Scripts and edits will wait until it's back.`
@@ -103,7 +106,9 @@ function drawNext() {
   const retry = S.videos.find((v) => v.word === 'retry');
   const shoot = first('shoot');
   let html = '';
-  if (approve) html = card(`Approve ${esc(dayShort(approve.day))}’s video`, esc(approve.title), `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(approve.id)}">Watch</button>`);
+  const stuck = S.videos.find((v) => v.word === 'stuck' && v.day >= S.today);
+  if (approve) html = card(`Approve ${esc(dayShort(approve.day))}’s ${thing(approve)}`, esc(approve.title), `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(approve.id)}">${isCar(approve) ? 'Look' : 'Watch'}</button>`);
+  else if (stuck) html = card(`${esc(dayShort(stuck.day))}: Claude got stuck`, esc(stuck.problem?.text || stuck.title), `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(stuck.id)}">Open</button>`);
   else if (retry) html = card(`${esc(dayShort(retry.day))}: a post didn’t go out`, esc(retry.title), `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(retry.id)}">Open</button>`);
   else if (shoot) html = card(`Shoot ${esc(dayShort(shoot.day))}’s video`, `${esc(shoot.title)} · script ready`, `<button type="button" class="vx-btn" data-act="scripts">Scripts</button>`);
   else if (!S.videos.length) html = card('Fill your first week → tap any + below.', '', '');
@@ -124,10 +129,11 @@ function drawMonth() {
     const past = day < S.today;
     const today = day === S.today;
     const word = v ? WORDS[v.word] || v.word : '+';
-    const tone = !v ? 'empty' : { approve: 'yes', ready: 'ok', posted: 'ok', retry: 'fail' }[v.word] || '';
+    const tone = !v ? 'empty' : { approve: 'yes', ready: 'ok', posted: 'ok', retry: 'fail', stuck: 'fail' }[v.word] || '';
     const tick = v?.word === 'posted' ? '<span class="tk">✓ </span>' : '';
-    const aria = `${dayShort(day)}, ${v ? `${(WORDS[v.word] || v.word).replace('! ', '')}${v.title ? `: ${v.title}` : ''}` : 'empty'}${past ? ', passed' : ''}`;
-    return `<button type="button" class="vx-c${tone ? ` ${tone}` : ''}${past ? ' past' : ''}${today ? ' today' : ''}" data-act="day" data-day="${esc(day)}" aria-label="${esc(aria)}"><span class="n">${Number(day.slice(8))}</span><span class="w">${tick}${esc(word)}</span>${v ? `<span class="t">${esc(v.title)}</span>` : ''}</button>`;
+    const aria = `${dayShort(day)}, ${v ? `${isCar(v) ? 'carousel, ' : ''}${(WORDS[v.word] || v.word).replace('! ', '')}${v.title ? `: ${v.title}` : ''}` : 'empty'}${past ? ', passed' : ''}`;
+    const dot = isCar(v) ? '<span class="dot" aria-hidden="true" title="Carousel">C</span>' : '';
+    return `<button type="button" class="vx-c${tone ? ` ${tone}` : ''}${past ? ' past' : ''}${today ? ' today' : ''}" data-act="day" data-day="${esc(day)}" aria-label="${esc(aria)}"><span class="n">${Number(day.slice(8))}${dot}</span><span class="w">${tick}${esc(word)}</span>${v ? `<span class="t">${esc(v.title)}</span>` : ''}</button>`;
   }).join('');
   calEl.innerHTML = `${head}<div class="vx-dows">${dows}</div><div class="vx-days">${cells}</div>`;
 }
@@ -139,7 +145,10 @@ function drawTodo() {
   const up = S.videos.filter((v) => v.day >= t).sort((a, b) => (a.day < b.day ? -1 : 1));
   const rows = [];
   for (const v of up.filter((x) => x.word === 'approve')) {
-    rows.push(item(v.day === t ? 'Today' : dayWhen(v.day), `Approve ${dayShort(v.day)}`, v.title || '', `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(v.id)}">Watch</button>`));
+    rows.push(item(v.day === t ? 'Today' : dayWhen(v.day), `Approve ${dayShort(v.day)}${isCar(v) ? ' · carousel' : ''}`, v.title || '', `<button type="button" class="vx-btn" data-act="watch" data-id="${esc(v.id)}">${isCar(v) ? 'Look' : 'Watch'}</button>`));
+  }
+  for (const v of up.filter((x) => x.word === 'stuck')) {
+    rows.push(item(v.day === t ? 'Today' : dayWhen(v.day), 'Claude got stuck', v.problem?.text || v.title || '', `<button type="button" class="vx-ghost" data-act="watch" data-id="${esc(v.id)}">Open</button>`));
   }
   for (const v of S.videos.filter((x) => x.word === 'retry')) {
     const failed = Object.entries(v.posts || {}).filter(([, s]) => stateOf(s) === 'failed').map(([p]) => p);
@@ -206,7 +215,7 @@ function onDay(day) {
   const v = S.videos.find((x) => x.day === day);
   if (v) return openWatch(v.id);
   if (day < S.today) return say('That day has passed.', true);
-  S.sheet = 'idea'; S.day = day; S.err = ''; paintSheet(); loadNotes();
+  S.sheet = 'idea'; S.day = day; S.err = ''; S.kind = 'video'; paintSheet(); loadNotes();
 }
 
 /* ─── The idea sheet (DR4, DR14) ─── */
@@ -215,13 +224,16 @@ function ideaHTML() {
   const rows = S.ideas.map((i) => `<div class="vx-idea"><p class="tt">${esc(i.title)}<span class="tag">${i.flagged ? '<b>You flagged: video</b>' : ''}${i.flagged && i.why ? ' · ' : ''}${esc(i.why || '')}</span></p><button type="button" class="vx-use" data-act="use" data-k="${esc(i.key)}">Use</button><button type="button" class="vx-x" data-act="drop" data-k="${esc(i.key)}" aria-label="Drop: ${esc(i.title)}">×</button></div>`).join('');
   const undo = S.undo ? `<div class="vx-undo" role="status"><span>Dropped “${esc(S.undo.title)}”.</span><button type="button" class="vx-ghost" data-act="undo">Undo</button></div>` : '';
   const err = S.err ? `<p class="vx-err" role="alert">${esc(S.err)}</p>` : '';
+  const car = S.kind === 'carousel';
   const body = n
-    ? `<p class="vx-sub">Choose what goes here. Claude writes the script straight away.</p>${rows}${n < 10 ? '<p class="k vx-more">More ideas coming</p>' : ''}`
+    ? `<p class="vx-sub">Choose what goes here. ${car ? 'Claude makes the carousel' : 'Claude writes the script'} straight away.</p>${rows}${n < 10 ? '<p class="k vx-more">More ideas coming</p>' : ''}`
     : '<p class="vx-sub">Claude is picking 10 ideas from your notes. Back in a few minutes.</p>';
-  const angle = `<div class="vx-angle"><label class="k" for="vx-angle">Your angle · optional</label><textarea id="vx-angle" class="vx-ta" data-field="angle" rows="4" placeholder="Paste a link or two, and dump how you’re thinking about this video. It goes with whatever you pick below."></textarea></div>`;
+  // One switch on top: the same day, the same picks, a video or a carousel out of it.
+  const kind = `<div class="vx-kind" role="group" aria-label="What goes on this day"><button type="button" data-act="kind" data-kind="video" aria-pressed="${!car}">Video</button><button type="button" data-act="kind" data-kind="carousel" aria-pressed="${car}">Carousel</button></div>`;
+  const angle = `<div class="vx-angle"><label class="k" for="vx-angle">Your angle · optional</label><textarea id="vx-angle" class="vx-ta" data-field="angle" rows="4" placeholder="Paste a link or two, and dump how you’re thinking about this ${car ? 'carousel' : 'video'}. It goes with whatever you pick below."></textarea></div>`;
   const own = `<div class="vx-find"><label class="k" for="vx-own">Or no note: start from your angle alone</label><input id="vx-own" type="text" data-field="own" placeholder="A working title" autocomplete="off" maxlength="200"><div class="vx-row"><span class="k" id="vx-own-hint" aria-live="polite"></span><button type="button" class="vx-btn" data-act="useown" disabled>Use my angle</button></div></div>`;
   const find = `<div class="vx-find"><label class="k" for="vx-find">Or find any note</label><input id="vx-find" type="search" data-find value="${esc(S.find)}" placeholder="Type words from its title" autocomplete="off" enterkeyhint="search"><div id="vx-hits" aria-live="polite">${hitsHTML()}</div></div>`;
-  return `${sheetHead('Empty day', `${dayShort(S.day)} · ${timeLabel(S.time)}`)}${err}${angle}${body}${undo}${find}${own}`;
+  return `${sheetHead('Empty day', `${dayShort(S.day)} · ${timeLabel(S.time)}`)}${err}${kind}${angle}${body}${undo}${find}${own}`;
 }
 
 /* ─── Find any note (the 10 ideas are only a start) ─── */
@@ -277,10 +289,11 @@ async function fillDay(noteSlug, title) {
   if (!day) return;
   S.err = '';
   const brief = fieldVal('angle').trim();
-  try { await api('video/fill', { day, noteSlug, title, brief }); }
+  const kind = S.kind;
+  try { await api('video/fill', { day, noteSlug, title, brief, kind }); }
   catch (e) { S.err = e.message; paintSheet(); return; }
   closeSheet();
-  say(`${dayShort(day)} is filled. Claude is writing its script.`);
+  say(`${dayShort(day)} is filled. ${kind === 'carousel' ? 'Claude is making the carousel.' : 'Claude is writing its script.'}`);
   await loadCal();
 }
 
@@ -343,31 +356,36 @@ function watchHTML() {
   const asks = (v.notYet || []).filter((n) => latest && n.v === latest.v);
   const lastAsk = asks[asks.length - 1];
   const time = v.time || S.time;
-  const media = shown
-    ? `<video class="vx-vid" controls playsinline preload="metadata" src="${API}video/file?id=${enc(W.id)}&amp;v=${enc(shown)}"></video>`
+  const car = isCar(v);
+  const media = !shown ? '' : car ? slidesHTML(d, shown)
+    : `<video class="vx-vid" controls playsinline preload="metadata" src="${API}video/file?id=${enc(W.id)}&amp;v=${enc(shown)}"></video>`;
+  // The laptop's reason it could not make this (final = it gave up until a new note).
+  const problem = v.problem && ['making', 'editing', 'script', 'stuck'].includes(word)
+    ? `<div class="vx-problem" role="status"><b>${esc(v.problem.text)}</b>${v.problem.final ? ' Claude gave up after 2 tries. Send a note below with another link or more of your angle, and it starts again.' : ' Trying again in a few minutes.'}</div>`
     : '';
   const posts = postsOf(v.posts);
   const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
-  const caption = `<label class="k" for="vx-cap">Caption · goes out on all four</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
+  const caption = `<label class="k" for="vx-cap">Caption · goes out everywhere</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
   let body = '';
   if (word === 'approve') {
     // Too late for its own day (the same rule as the server's canFill): it moves to the next free day.
     const late = Date.now() > slotMs(v.day, time) - MIN_LEAD_MS;
+    const where = car ? 'Instagram, LinkedIn, X, and YouTube if it takes picture posts' : 'YouTube, Instagram, LinkedIn, X';
     const q = late
-      ? `Too late for ${esc(dayShort(v.day))}. Post it on the next free day at ${esc(timeLabel(time))}, on YouTube, Instagram, LinkedIn, X?`
-      : `Post ${esc(dayShort(v.day))} · ${esc(timeLabel(time))} on YouTube, Instagram, LinkedIn, X?`;
+      ? `Too late for ${esc(dayShort(v.day))}. Post it on the next free day at ${esc(timeLabel(time))}, on ${where}?`
+      : `Post ${esc(dayShort(v.day))} · ${esc(timeLabel(time))} on ${where}?`;
     const ask = W.ask
       ? `<div class="vx-confirm"><p>${q}</p><div class="vx-row2"><button type="button" class="vx-big" data-act="yes">Yes, post it</button><button type="button" class="vx-ghost" data-act="noask">Not now</button></div></div>`
       : '<button type="button" class="vx-big" data-act="ask">Approve</button>';
     const notyet = W.notyet
       ? '<label class="k" for="vx-note">What should Claude fix?</label><textarea id="vx-note" class="vx-ta vx-note" data-field="note" rows="5" aria-label="What to fix" placeholder="Say it, or use the keyboard’s mic."></textarea><div class="vx-row"><button type="button" class="vx-ghost" data-act="notyetcancel">Cancel</button><button type="button" class="vx-btn" data-act="notyetsend" data-go="note" disabled>Send to Claude</button></div>'
-      : '<button type="button" class="vx-ghost vx-wide" data-act="notyet">Not yet: tell Claude what to fix</button>';
+      : `<button type="button" class="vx-ghost vx-wide" data-act="notyet">Not yet: tell Claude what to ${car ? 'change' : 'fix'}</button>`;
     body = caption + ask + notyet;
   } else if (word === 'ready') {
     // Uploads start early (PREP_MS) but nothing is public before the slot, so it can be taken back until then.
     body = `<p class="vx-sub">Scheduled. Goes out ${esc(whenLabel(v.day, time))}. The videos upload ahead and go public then.</p>${postList}${past ? '' : `<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Possible until it goes out</p>`}`;
   } else if (word === 'posted') {
-    body = `<p class="vx-sub">Posted on all four.</p>${postList}`;
+    body = `<p class="vx-sub">${posts.some(([, s]) => s.state === 'skipped') ? 'Posted.' : 'Posted on all four.'}</p>${postList}`;
   } else if (word === 'retry') {
     // Nothing out yet (a failed upload, say): it can still be taken back, for a new cut or day.
     const out = Object.values(v.posts || {}).some((s) => s.state === 'posted' || s.state === 'working');
@@ -378,16 +396,40 @@ function watchHTML() {
     body = '<p class="vx-sub">Claude is writing the script. It shows under Scripts when it’s ready.</p>';
   } else if (word === 'editing') {
     body = `<p class="vx-sub">Footage is in. Claude is editing the first cut.</p>${lastAsk ? `<p class="vx-sub">Claude is making v${latest.v + 1} · your note: “${esc(lastAsk.note)}”</p>` : ''}`;
+  } else if (word === 'making') {
+    body = lastAsk
+      ? `<p class="vx-sub">Claude is making v${latest.v + 1} · your note: “${esc(lastAsk.note)}”</p>`
+      : '<p class="vx-sub">Claude is making the carousel from your pick and your angle. You get an email when it’s ready.</p>';
   }
-  const canClear = ['script', 'shoot', 'editing', 'approve'].includes(word);
+  if (word === 'stuck') {
+    // Gave up: a note is how it starts again (on the newest version, or v0 when there is none).
+    body = `<label class="k" for="vx-note">Another link, or more of your angle</label><textarea id="vx-note" class="vx-ta vx-note" data-field="note" rows="5" aria-label="Note for Claude"></textarea><div class="vx-row"><span></span><button type="button" class="vx-btn" data-act="notyetsend" data-go="note" disabled>Try again with this</button></div>`;
+  }
+  const canClear = ['script', 'shoot', 'editing', 'making', 'stuck', 'approve'].includes(word);
   const clear = !canClear ? '' : W.clear
-    ? `<div class="vx-confirm"><p>Empty ${esc(dayShort(v.day))}? Its script and cuts are dropped from the calendar.</p><div class="vx-row2"><button type="button" class="vx-btn" data-act="clearyes">Yes, empty it</button><button type="button" class="vx-ghost" data-act="clearno">Keep it</button></div></div>`
+    ? `<div class="vx-confirm"><p>Empty ${esc(dayShort(v.day))}? ${car ? 'Its slides are' : 'Its script and cuts are'} dropped from the calendar.</p><div class="vx-row2"><button type="button" class="vx-btn" data-act="clearyes">Yes, empty it</button><button type="button" class="vx-ghost" data-act="clearno">Keep it</button></div></div>`
     : '<button type="button" class="vx-ghost vx-wide" data-act="clear">Empty this day</button>';
   const angle = v.brief ? `<details class="vx-brief"><summary class="k">Your angle</summary><p>${esc(v.brief)}</p></details>` : '';
   const move = !canClear ? '' : W.move
     ? `<div class="vx-confirm"><label class="k" for="vx-moveday">Move to</label><input id="vx-moveday" type="date" data-field="moveday" min="${esc(S.today)}" value="${esc(v.day)}"><div class="vx-row2"><button type="button" class="vx-btn" data-act="moveyes">Move</button><button type="button" class="vx-ghost" data-act="moveno">Cancel</button></div></div>`
     : '<button type="button" class="vx-ghost vx-wide" data-act="move">Move to another day</button>';
-  return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '')}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${media}${body}${angle}${move}${clear}</fieldset>`;
+  const tag = car ? ' <span class="dot">CAROUSEL</span>' : '';
+  return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '').replace('</p>', `${tag}</p>`)}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${problem}${media}${body}${angle}${move}${clear}</fieldset>`;
+}
+
+/** A carousel version as swipeable strips: every slide (LinkedIn + X), then the Instagram cut when there is one.
+ * Sized images (no layout jump), the first three load at once and the rest as you swipe. */
+function slidesHTML(d, v) {
+  const draft = (d.work?.drafts || []).find((x) => x.v === v) || {};
+  const src = (q, i) => `${API}video/file?id=${enc(W.id)}&amp;v=${enc(v)}&amp;${q}=${i}`;
+  const strip = (q, count) => `<div class="vx-strip">${Array.from({ length: count }, (_, i) => `<img src="${src(q, i + 1)}" width="216" height="270" alt="Slide ${i + 1}" decoding="async"${i > 2 ? ' loading="lazy"' : ''}>`).join('')}</div>`;
+  const pdf = `<a href="${API}video/file?id=${enc(W.id)}&amp;v=${enc(v)}" target="_blank" rel="noopener">PDF ↗</a>`;
+  let html = `<div class="vx-sl"><span class="k">${draft.slides || 0} slides · LinkedIn + X</span><small>${pdf} · swipe →</small></div>${strip('slide', draft.slides || 0)}`;
+  if (draft.ig) {
+    const drop = (draft.dropped || []).length ? `slide${draft.dropped.length > 1 ? 's' : ''} ${draft.dropped.join(', ')} dropped` : '';
+    html += `<div class="vx-sl"><span class="k">Instagram + YouTube cut · ${draft.ig}</span><small>${esc(drop)}</small></div>${strip('ig', draft.ig)}`;
+  }
+  return html;
 }
 
 async function approveYes() {
@@ -413,11 +455,13 @@ async function saveCaption() {
 async function sendNotYet() {
   const note = (sheetEl.querySelector('[data-field="note"]')?.value || '').trim();
   const latest = latestOf(W.d);
-  if (!note || !latest) return;
+  // Stuck with nothing made yet: the note goes on v0 and starts it again.
+  const v = latest?.v ?? (W.d?.word === 'stuck' ? 0 : null);
+  if (!note || v === null) return;
   await watchAct(async () => {
-    await api('video/notyet', { id: W.id, v: latest.v, note });
+    await api('video/notyet', { id: W.id, v, note });
     W.notyet = false;
-    W.msg = `Claude is making v${latest.v + 1}. Your note is with it.`;
+    W.msg = v ? `Claude is making v${v + 1}. Your note is with it.` : 'Claude is starting again with your note.';
   });
 }
 
@@ -517,6 +561,7 @@ function onClick(e) {
     use: () => useIdea(el.dataset.k),
     usenote: () => useNote(el.dataset.slug),
     useown: useOwn,
+    kind: () => { S.kind = el.dataset.kind === 'carousel' ? 'carousel' : 'video'; paintSheet(); },
     drop: () => dropIdea(el.dataset.k),
     undo: undoIdea,
     scripts: openScripts,

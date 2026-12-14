@@ -8,6 +8,8 @@
 //   PUT  script           the script for one video
 //   POST raw              the raw footage is in
 //   POST draft            a new cut, with its Google Drive file id
+//   POST carousel         a new carousel version: slide, Instagram-cut and PDF Drive ids + caption
+//   POST problem          the laptop could not make something: a plain reason (final = gave up)
 //   POST heartbeat        the laptop is alive (written at most once per 30 minutes)
 // Tick hook (called from the posting job): runNudges(env, now) emails the owner once per event.
 // Calendar feed: icsRequest(request, env) → GET calendar.ics?k=<ICS_SECRET>.
@@ -22,6 +24,7 @@
 import { HttpError } from './http-error.mjs';
 import {
   isId, isDay, slotAt, addDays, todayIST, recentIds, latestDraft, scriptReady, dayWord, sameSecret, ist, DEFAULT_TIME,
+  kindOf, readCarouselDraft, VideoError,
 } from './video-core.mjs';
 
 const INDEX_KEY = 'video:index';
@@ -76,7 +79,9 @@ const readIndex = async (env) => {
 };
 const readWork = async (env, id) => {
   const w = await readJSON(env, `work:${id}`, null);
-  return { script: w?.script || null, raw: w?.raw === 'in' ? 'in' : 'none', drafts: Array.isArray(w?.drafts) ? w.drafts : [] };
+  const out = { script: w?.script || null, raw: w?.raw === 'in' ? 'in' : 'none', drafts: Array.isArray(w?.drafts) ? w.drafts : [] };
+  if (w?.problem && typeof w.problem === 'object') out.problem = w.problem;
+  return out;
 };
 async function loadVideo(env, id) {
   const rec = await readJSON(env, `video:${id}`, null);
@@ -115,47 +120,67 @@ function queueOf(items) {
   const fixes = [];
   const learn = [];
   const feedback = [];
+  const toCarousel = [];
+  const carouselFixes = [];
   for (const { id, rec, work } of items) {
+    const kind = kindOf(rec);
     const base = { id, day: rec.day, noteSlug: rec.noteSlug || ownSlug(rec.title, id), title: rec.title };
+    if (kind === 'carousel') base.kind = 'carousel'; // video items keep their old shape (no kind = video)
     // His angle when he picked it (links + thinking); ownIdea = no note behind it, the angle is the source.
     if (!rec.noteSlug) base.ownIdea = true;
     const brief = text(rec.brief, BRIEF_MAX);
     if (brief) base.brief = brief;
-    const script = rec.scriptEdit || work.script?.text || '';
-    if (!rec.scriptEdit && !scriptReady(work.script)) toScript.push(base);
     const newest = latestDraft(work);
     const notes = (rec.notYet || []).filter((n) => n && Number.isInteger(n.v) && String(n.note || '').trim());
+    // Every "Not yet" note becomes a rule in the matching skill (the laptop routes it by kind).
+    // A v0 note (a restart after the laptop gave up, with nothing made yet) is not feedback on a version.
+    for (const n of notes) if (n.v > 0) feedback.push({ ...base, v: n.v, note: line(n.note, NOTE_MAX), at: Number(n.at) || 0 });
+    // The laptop gave up (work.problem.final): nothing more is asked of it until he sends a
+    // "Not yet" note after that, which starts it again with the note (design D3).
+    const gaveUpAt = work.problem?.final ? Number(work.problem.at) || 0 : -1;
+    const fresh = notes.filter((n) => (Number(n.at) || 0) > gaveUpAt);
+    const paused = gaveUpAt >= 0 && !fresh.length;
+    const retry = gaveUpAt >= 0 && fresh.length ? { note: line(fresh.map((n) => n.note).join(' / '), NOTE_MAX) } : {};
+    const lastV = notes.reduce((m, n) => Math.max(m, n.v), 0);
+    // The notes on the newest version, oldest first (a fix carries all of them).
+    const onNewest = () => line(notes.filter((n) => n.v === lastV).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)).map((n) => n.note).join(' / '), NOTE_MAX);
+    if (kind === 'carousel') {
+      // A carousel never gets a script or a cut: the laptop makes the slides from the note and his angle.
+      if (rec.approved || paused) continue;
+      if (lastV && newest && lastV >= newest.v) carouselFixes.push({ ...base, v: lastV, note: onNewest() });
+      else if (!newest) toCarousel.push({ ...base, ...retry });
+      continue;
+    }
+    const script = rec.scriptEdit || work.script?.text || '';
+    if (!paused && !rec.scriptEdit && !scriptReady(work.script)) toScript.push({ ...base, ...retry });
     // A cut with "Not yet" notes is listed under fixes only (never toEdit), so the next cut is
     // made WITH the notes; every note on that cut goes, oldest first. toEdit = footage with no cut.
-    const lastV = notes.reduce((m, n) => Math.max(m, n.v), 0);
-    if (lastV && newest && lastV >= newest.v) {
-      const onCut = notes.filter((n) => n.v === lastV).sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0));
-      fixes.push({ ...base, v: lastV, note: line(onCut.map((n) => n.note).join(' / '), NOTE_MAX) });
-    } else if (work.raw === 'in' && !newest) toEdit.push({ ...base, script });
+    if (paused) { /* waiting for his note */ } else if (lastV && newest && lastV >= newest.v) {
+      fixes.push({ ...base, v: lastV, note: onNewest() });
+    } else if (work.raw === 'in' && !newest) toEdit.push({ ...base, script, ...retry });
     // Saved as final and different from Claude's: the laptop writes the lesson (once per version).
     const claude = work.script?.text || '';
     if (rec.scriptFinal && rec.scriptEdit && claude && rec.scriptEdit.trim() !== claude.trim()) learn.push({ ...base, original: claude, edited: rec.scriptEdit });
-    // Every "Not yet" note, old ones included: the laptop turns each into a rule in the
-    // video-production skill (once per note), so later videos don't repeat the mistake.
-    for (const n of notes) feedback.push({ ...base, v: n.v, note: line(n.note, NOTE_MAX), at: Number(n.at) || 0 });
   }
   toScript.sort(byDay);
   toEdit.sort(byDay);
+  toCarousel.sort(byDay);
+  carouselFixes.sort(byDay);
   feedback.sort((a, b) => a.at - b.at);
-  return { toScript, toEdit, fixes, learn, feedback };
+  return { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes };
 }
 
 /* ─── Worker routes ─── */
 
 async function queue(request, env, now) {
   const items = await loadAll(env, now);
-  const { toScript, toEdit, fixes, learn, feedback } = queueOf(items);
+  const { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes } = queueOf(items);
   const dismissed = await readJSON(env, DISMISSED_KEY, []);
   const dismissedList = Array.isArray(dismissed) ? dismissed.map((k) => line(k, 200)) : [];
   const ideas = await readJSON(env, IDEAS_KEY, []);
   const shown = (Array.isArray(ideas) ? ideas : []).filter((i) => !dismissedList.includes(i?.key));
   return {
-    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn, feedback,
+    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes,
     ideasWanted: Math.max(0, MAX_IDEAS - shown.length),
     dismissed: dismissedList,
   };
@@ -198,7 +223,7 @@ async function writable(request, env) {
   const id = String(body.id || '');
   const rec = await loadVideoOr404(env, id);
   if (rec.approved) throw new HttpError(409, 'This video is approved, so the worker can no longer change it.');
-  return { body, id };
+  return { body, id, rec };
 }
 
 async function putScript(request, env) {
@@ -211,7 +236,7 @@ async function putScript(request, env) {
     .map((v) => ({ claim: line(v?.claim, 500), source: line(v?.source, 500), kind: line(v?.kind, 40) }))
     .filter((v) => v.claim || v.source);
   const script = { text: scriptText, visuals };
-  const work = await readWork(env, id);
+  const { problem, ...work } = await readWork(env, id); // a script arriving means it worked
   await kv(env).put(`work:${id}`, JSON.stringify({ ...work, script }));
   return { ok: true, ready: scriptReady(script) };
 }
@@ -224,7 +249,8 @@ async function markRaw(request, env) {
 }
 
 async function addDraft(request, env, now) {
-  const { body, id } = await writable(request, env);
+  const { body, id, rec } = await writable(request, env);
+  if (kindOf(rec) === 'carousel') throw new HttpError(409, 'This day is a carousel: send it to carousel, not draft.');
   const v = Number(body.v);
   if (!Number.isInteger(v) || v < 1) throw new HttpError(400, 'v must be a whole number from 1.');
   const driveId = String(body.driveId || '');
@@ -232,7 +258,38 @@ async function addDraft(request, env, now) {
   const work = await readWork(env, id);
   const expected = (latestDraft(work)?.v || 0) + 1;
   if (v !== expected) throw new HttpError(409, `The next cut is v${expected}.`);
-  await kv(env).put(`work:${id}`, JSON.stringify({ ...work, drafts: [...work.drafts, { v, driveId, at: now }] }));
+  const { problem, ...rest } = work; // a new cut clears any "could not make it" note
+  await kv(env).put(`work:${id}`, JSON.stringify({ ...rest, drafts: [...work.drafts, { v, driveId, at: now }] }));
+  return { ok: true };
+}
+
+/** A new carousel version: { id, v, slides: [driveId], ig: [driveId] | null, pdf: driveId, caption }. */
+async function addCarousel(request, env, now) {
+  const { body, id, rec } = await writable(request, env);
+  if (kindOf(rec) !== 'carousel') throw new HttpError(409, 'This day is a video, not a carousel.');
+  const v = Number(body.v);
+  if (!Number.isInteger(v) || v < 1) throw new HttpError(400, 'v must be a whole number from 1.');
+  let draft;
+  try { draft = readCarouselDraft(body, (x) => DRIVE_ID.test(x)); } catch (e) {
+    if (e instanceof VideoError) throw new HttpError(400, e.message);
+    throw e;
+  }
+  const work = await readWork(env, id);
+  const expected = (latestDraft(work)?.v || 0) + 1;
+  if (v !== expected) throw new HttpError(409, `The next version is v${expected}.`);
+  const { problem, ...rest } = work;
+  await kv(env).put(`work:${id}`, JSON.stringify({ ...rest, drafts: [...work.drafts, { v, ...draft, at: now }] }));
+  return { ok: true };
+}
+
+/** The laptop could not make something: { id, text, final }. Shown on the day; final = it gave up. */
+async function reportProblem(request, env, now) {
+  const { body, id } = await writable(request, env);
+  const reason = line(body.text, 300);
+  if (!reason) throw new HttpError(400, 'Say what went wrong.');
+  const work = await readWork(env, id);
+  const problem = { text: reason, final: body.final === true, v: (latestDraft(work)?.v || 0), at: now };
+  await kv(env).put(`work:${id}`, JSON.stringify({ ...work, problem }));
   return { ok: true };
 }
 
@@ -248,10 +305,12 @@ const ROUTES = {
   script: { method: 'PUT', run: putScript },
   raw: { method: 'POST', run: markRaw },
   draft: { method: 'POST', run: addDraft },
+  carousel: { method: 'POST', run: addCarousel },
+  problem: { method: 'POST', run: reportProblem },
   heartbeat: { method: 'POST', run: heartbeat },
 };
 
-/** The six worker routes. route is the path after /api/worker/ (e.g. 'queue'). */
+/** The worker routes. route is the path after /api/worker/ (e.g. 'queue'). */
 export async function workerRequest(request, env, route, now = Date.now()) {
   const spec = Object.prototype.hasOwnProperty.call(ROUTES, route) ? ROUTES[route] : null;
   if (!spec) return json({ error: 'Not found.' }, 404);
@@ -279,11 +338,22 @@ export async function workerRequest(request, env, route, now = Date.now()) {
 export async function runNudges(env, now = Date.now()) {
   if (!env.EMAIL_TOKEN || !env.CF_ACCOUNT_ID || !env.NUDGE_FROM || !env.OWNER_EMAIL) return { sent: [] };
   const items = await loadAll(env, now);
-  const { toScript, toEdit, fixes } = queueOf(items);
+  const { toScript, toEdit, fixes, toCarousel, carouselFixes } = queueOf(items);
   const events = [];
 
   for (const { id, rec, work } of items) {
     const title = rec.title || rec.noteSlug || id;
+    if (work.problem?.final && !rec.approved) {
+      events.push({ key: `stuck:${id}:${work.problem.at}`, subject: `The laptop gave up: ${title}`, text: `It could not make ${rec.day}: ${line(work.problem.text, 300)}. Tap Not yet in /admin with another link or more of your angle, and it starts again.` });
+    }
+    if (kindOf(rec) === 'carousel') {
+      const newest = latestDraft(work);
+      if (newest && !rec.approved) events.push({ key: `draft:${id}:${newest.v}`, subject: `Carousel v${newest.v} ready: ${title}`, text: `Carousel v${newest.v} for ${rec.day} is ready. Swipe through it in /admin and approve or ask for changes.` });
+      for (const [platform, st] of Object.entries(rec.posts || {})) {
+        if (st?.state === 'failed') events.push({ key: `post:${id}:${platform}`, subject: `${platform} post failed: ${title}`, text: `${platform} failed for ${rec.day}: ${line(st.error, 300) || 'no reason was given'}. Retry it in /admin.` });
+      }
+      continue;
+    }
     if (scriptReady({ text: rec.scriptEdit || work.script?.text, visuals: work.script?.visuals })) {
       events.push({ key: `script:${id}`, subject: `Script ready: ${title}`, text: `The script for ${rec.day} is ready. Look in /admin before you shoot.` });
     }
@@ -299,7 +369,7 @@ export async function runNudges(env, now = Date.now()) {
   }
 
   const seen = Number(await kv(env).get(SEEN_KEY)) || 0;
-  if (seen && now - seen > SILENT_MS && (toScript.length || toEdit.length || fixes.length)) {
+  if (seen && now - seen > SILENT_MS && (toScript.length || toEdit.length || fixes.length || toCarousel.length || carouselFixes.length)) {
     events.push({ key: `laptop:${seen}`, subject: 'The laptop worker has gone quiet', text: `Last seen ${ist(seen)} IST, and work is waiting for it.` });
   }
 
