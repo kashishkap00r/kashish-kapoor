@@ -397,7 +397,8 @@ function watchHTML() {
   } else if (word === 'script') {
     body = '<p class="vx-sub">Claude is writing the script. It shows under Scripts when it’s ready.</p>';
   } else if (word === 'editing') {
-    body = `<p class="vx-sub">Footage is in. Claude is editing the first cut.</p>${lastAsk ? `<p class="vx-sub">Claude is making v${latest.v + 1} · your note: “${esc(lastAsk.note)}”</p>` : ''}`;
+    const retried = v.retryAt ? `<p class="vx-ok" role="status">You pressed Retry now at ${esc(clock(v.retryAt))}. Your laptop does one thing at a time, so it starts this as soon as it’s free.</p>` : '';
+    body = `${retried}${lastAsk ? `<p class="vx-sub">Claude is making v${latest.v + 1} · your note: “${esc(lastAsk.note)}”</p>` : `<p class="vx-sub">Footage is in. Claude is editing the ${latest ? `next cut (v${latest.v + 1})` : 'first cut'}.</p>`}`;
   } else if (word === 'making') {
     body = lastAsk
       ? `<p class="vx-sub">Claude is making v${latest.v + 1} · your note: “${esc(lastAsk.note)}”</p>`

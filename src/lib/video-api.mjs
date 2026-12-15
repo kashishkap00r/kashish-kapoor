@@ -441,6 +441,8 @@ function shape(video, work) {
     notYet: video.notYet || [],
   };
   // Why the laptop could not make it (shown on the day; final = it gave up).
+  // Retry now pressed since the laptop's last report: /admin says it is waiting for the laptop.
+  if (work.problem?.text && retriedSince(video, work)) out.retryAt = video.retryEdit;
   if (work.problem?.text && !retriedSince(video, work)) out.problem = { text: work.problem.text, final: !!work.problem.final, at: work.problem.at || 0 };
   return out;
 }

@@ -898,6 +898,7 @@ test('retryedit: after the laptop gave up, Retry now puts the edit back in the q
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.video.word, 'editing');
   assert.equal(r.body.video.problem, undefined, 'the old problem is not shown once retried');
+  assert.ok(r.body.video.retryAt > at, 'admin shows when Retry now was pressed, until the laptop reports again');
   assert.ok(Number(env.ADMIN_KV.m.get('laptop:wake')) > at, 'the laptop is woken');
   const q = await queue();
   assert.deepEqual(q.toEdit.map((x) => [x.id, x.retryAt > at]), [[id, true]]);
