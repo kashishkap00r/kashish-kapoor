@@ -116,7 +116,7 @@ export function captionProblems(c, platforms, kind = 'video') {
 /** Cloudflare sends at most 100 MB in one request: a bigger file can't reach YouTube, Instagram, LinkedIn or X. */
 export const POST_MAX_BYTES = 95_000_000;
 export const BRIEF_MAX = 6000; // the owner's angle for a video: links + how he is thinking about it
-export const emptyRecord = () => ({ id: '', kind: 'video', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], rawPick: null, created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
+export const emptyRecord = () => ({ id: '', kind: 'video', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], rawPick: null, retryEdit: 0, created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
 export function readRecord(raw) {
   if (!raw) return emptyRecord();
   try {
@@ -136,6 +136,8 @@ export function readRecord(raw) {
       notYet: Array.isArray(r.notYet) ? r.notYet : [],
       // A Drive Raw/ file he picked as this day's footage (its name did not say the day).
       rawPick: cleanPick(r.rawPick),
+      // When he pressed Retry now on a failed edit (the laptop tries again at once, even after giving up).
+      retryEdit: Number(r.retryEdit) || 0,
       created: Number(r.created) || 0,
       // The posting job's fields.
       file: r.file && typeof r.file === 'object' ? r.file : null,
@@ -437,6 +439,9 @@ export function takeBack(video) {
  * 'ready' (approved), 'posted', 'retry' (a platform failed), 'stuck' (the laptop gave up).
  * A carousel shows 'making' instead of script/shoot/editing.
  */
+/** He pressed Retry now after the laptop's last problem report: the problem is old news. */
+export const retriedSince = (video, work) => (Number(video?.retryEdit) || 0) > (Number(work?.problem?.at) || 0);
+
 export function dayWord(video, work) {
   const posts = Object.values(video.posts || {});
   if (posts.some((p) => p.state === 'failed')) return 'retry';
@@ -445,7 +450,7 @@ export function dayWord(video, work) {
   const asked = (video.notYet || []).some((n) => newest && n.v === newest.v);
   if (newest && !asked) return 'approve';
   // The laptop gave up (it says why on the card); a Not yet note or a new draft starts it again.
-  if (work?.problem?.final) return 'stuck';
+  if (work?.problem?.final && !retriedSince(video, work)) return 'stuck';
   if (kindOf(video) === 'carousel') return 'making';
   if (newest || work?.raw === 'in') return 'editing';
   const script = video.scriptEdit ? { ...work?.script, text: video.scriptEdit } : work?.script;

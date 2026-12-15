@@ -363,7 +363,7 @@ function watchHTML() {
     : `<video class="vx-vid" controls playsinline preload="metadata" src="${API}video/file?id=${enc(W.id)}&amp;v=${enc(shown)}"></video>`;
   // The laptop's reason it could not make this (final = it gave up until a new note).
   const problem = v.problem && ['making', 'editing', 'script', 'stuck'].includes(word)
-    ? `<div class="vx-problem" role="status"><b>${esc(v.problem.text)}</b>${v.problem.final ? ' Claude gave up after 2 tries. Send a note below with another link or more of your angle, and it starts again.' : ' Trying again in a few minutes.'}</div>`
+    ? `<div class="vx-problem" role="status"><b>${esc(v.problem.text)}</b>${v.problem.final ? ` Claude gave up after 2 tries. ${v.kind === 'carousel' ? '' : 'Press Retry now, or '}send a note below with another link or more of your angle, and it starts again.` : /trying again|tries again/i.test(v.problem.text) ? '' : ' Trying again in a few minutes.'}${v.kind !== 'carousel' && word !== 'script' ? '<button type="button" class="vx-ghost vx-wide" data-act="retryedit">Retry now</button>' : ''}</div>`
     : '';
   const posts = postsOf(v.posts);
   const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state === 'staged' ? 'Ready, posts at the slot' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
@@ -708,6 +708,7 @@ function onClick(e) {
     moveno: () => { W.move = false; paintSheet(); },
     moveyes: moveDay,
     footage: () => lookForFootage(),
+    retryedit: () => watchAct(async () => { await api('video/retryedit', { id: W.id }); W.msg = 'Retrying now. Your laptop starts the edit within a minute.'; }),
     usefootage: () => lookForFootage(el.dataset.file),
     retry: retryPost,
     testmail: () => testMail(el),

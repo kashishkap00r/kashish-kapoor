@@ -883,3 +883,35 @@ test('queue: a dated file in any Raw folder goes to the laptop by its Drive id, 
   env.ADMIN_KV.m.delete('drive:login');
   assert.deepEqual(await ask(), [], 'Drive not connected: the queue still answers');
 });
+
+/* ─── Retry now on a failed edit ─── */
+test('retryedit: after the laptop gave up, Retry now puts the edit back in the queue at once', async () => {
+  const id = await filled();
+  const at = Date.now() - 60_000;
+  setWork(id, [], { raw: 'in', problem: { text: 'The edit of v1 failed (usage limit).', final: true, v: 1, at } });
+  const { workerRequest } = await import('./worker-api.mjs');
+  env.WORKER_SECRET = SECRET;
+  const queue = async () => (await workerRequest(new Request(`${ORIGIN}/api/worker/queue`, { headers: { Authorization: `Bearer ${SECRET}` } }), env, 'queue')).json();
+  assert.equal((await api('GET', `video?id=${id}`)).body.word, 'stuck');
+  assert.deepEqual((await queue()).toEdit, [], 'gave up: nothing asked of the laptop');
+  const r = await api('POST', 'video/retryedit', { id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.video.word, 'editing');
+  assert.equal(r.body.video.problem, undefined, 'the old problem is not shown once retried');
+  assert.ok(Number(env.ADMIN_KV.m.get('laptop:wake')) > at, 'the laptop is woken');
+  const q = await queue();
+  assert.deepEqual(q.toEdit.map((x) => [x.id, x.retryAt > at]), [[id, true]]);
+  // A new failure after the retry shows again.
+  setWork(id, [], { raw: 'in', problem: { text: 'Claude hit its usage limit. It tries again by itself at 8:10 pm.', final: false, v: 1, at: Date.now() + 1000 } });
+  assert.match((await api('GET', `video?id=${id}`)).body.video.problem.text, /usage limit/);
+});
+
+test('retryedit: refused with no footage, with nothing failed, and for a carousel', async () => {
+  const id = await filled();
+  setWork(id, [], { raw: 'none', problem: { text: 'x', final: true, v: 1, at: 1 } });
+  assert.equal((await api('POST', 'video/retryedit', { id })).status, 409);
+  setWork(id, [], { raw: 'in' });
+  assert.equal((await api('POST', 'video/retryedit', { id })).status, 409);
+  const c = await api('POST', 'video/fill', { day: DAY2, noteSlug: 'gold', title: 'Gold', kind: 'carousel' });
+  assert.equal((await api('POST', 'video/retryedit', { id: c.body.video.id })).status, 409);
+});

@@ -130,6 +130,7 @@ function queueOf(items) {
     const kind = kindOf(rec);
     const base = { id, day: rec.day, noteSlug: rec.noteSlug || ownSlug(rec.title, id), title: rec.title };
     if (kind === 'carousel') base.kind = 'carousel'; // video items keep their old shape (no kind = video)
+    else if (Number(rec.retryEdit) > 0) base.retryAt = Number(rec.retryEdit); // Retry now: the laptop resets its tries once per press
     // His angle when he picked it (links + thinking); ownIdea = no note behind it, the angle is the source.
     if (!rec.noteSlug) base.ownIdea = true;
     const brief = text(rec.brief, BRIEF_MAX);
@@ -143,7 +144,9 @@ function queueOf(items) {
     // "Not yet" note after that, which starts it again with the note (design D3).
     const gaveUpAt = work.problem?.final ? Number(work.problem.at) || 0 : -1;
     const fresh = notes.filter((n) => (Number(n.at) || 0) > gaveUpAt);
-    const paused = gaveUpAt >= 0 && !fresh.length;
+    // Retry now in /admin after it gave up starts it again too, with no note.
+    const retried = (Number(rec.retryEdit) || 0) > gaveUpAt;
+    const paused = gaveUpAt >= 0 && !fresh.length && !retried;
     const retry = gaveUpAt >= 0 && fresh.length ? { note: line(fresh.map((n) => n.note).join(' / '), NOTE_MAX) } : {};
     const lastV = notes.reduce((m, n) => Math.max(m, n.v), 0);
     // The notes on the newest version, oldest first (a fix carries all of them).

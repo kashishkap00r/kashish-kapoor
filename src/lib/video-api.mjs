@@ -21,6 +21,7 @@
 //   POST video/script         your edits to the script (until a draft exists)
 //   POST video/footage        looks in his Drive Raw folder for this day's footage now, and wakes the laptop
 //   POST video/footage/use    this Raw/ file is the day's footage (when its name doesn't say the day)
+//   POST video/retryedit      Retry now: the laptop makes the failed cut again at once (even after giving up)
 //   POST video/clear          empties a day (not once approved)
 //   POST video/retry          puts failed posts back in line
 //   POST ideas/dismiss, ideas/undo
@@ -41,7 +42,7 @@ import {
   VIDEO_PLATFORMS, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
-  todayIST, canFill, footageMatches, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
+  todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, OPTIONAL, shortSlides, youtubeSlides, X_PER_POST,
   fitX, threadFor, threadTexts, threadProblems, threadOpen, readThread,
 } from './video-core.mjs';
@@ -440,7 +441,7 @@ function shape(video, work) {
     notYet: video.notYet || [],
   };
   // Why the laptop could not make it (shown on the day; final = it gave up).
-  if (work.problem?.text) out.problem = { text: work.problem.text, final: !!work.problem.final, at: work.problem.at || 0 };
+  if (work.problem?.text && !retriedSince(video, work)) out.problem = { text: work.problem.text, final: !!work.problem.final, at: work.problem.at || 0 };
   return out;
 }
 /** The draft a carousel's X thread is for: the approved one, else the newest. { v, slides, x } or null */
@@ -684,6 +685,19 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
         files: (files || []).slice(0, 20).map((f) => ({ ...f, match: footageMatches(f.name, video.day, video.noteSlug || ownSlug(video.title, video.id)) })),
         picked: next.rawPick, raw: work.raw === 'in', laptopSeen: Number(await kv(env).get(SEEN_KEY)) || 0,
       });
+    }
+    case 'POST video/retryedit': {
+      const body = await readJson(request);
+      const video = await requireVideo(env, body.id);
+      if (kindOf(video) === 'carousel') throw new HttpError(409, 'This day is a carousel: send a note with Not yet to make it again.');
+      if (video.approved) throw new HttpError(409, 'It is approved already.');
+      const work = await getWork(env, video.id);
+      if (work.raw !== 'in') throw new HttpError(409, 'There is no footage yet, so there is nothing to edit.');
+      if (!work.problem) throw new HttpError(409, 'Nothing failed: Claude is on it.');
+      const next = { ...video, retryEdit: now };
+      await putRecord(env, video.id, next);
+      await kv(env).put(WAKE_KEY, String(now));
+      return json({ video: shape(next, work) });
     }
     case 'POST video/clear': {
       const { id } = await readJson(request);
