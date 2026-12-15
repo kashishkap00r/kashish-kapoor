@@ -446,14 +446,14 @@ function footageHTML(v) {
     ? `<p class="k">Your laptop was last seen ${f.laptopSeen ? `at ${esc(clock(f.laptopSeen))}` : 'a while ago'}. It copies the footage in when it’s back on.</p>`
     : '<p class="k">Your laptop has been told to look now. The day turns to “editing” once it has the file (a big file takes a few minutes to copy).</p>';
   if (f.raw) return '<p class="vx-ok" role="status">The laptop already has the footage. Claude is editing.</p>';
-  if (!f.folder) return '<p class="vx-err" role="alert">There is no folder called Raw on the Google Drive connected under Accounts, or shared with it. Make one with that name, upload the video into it, then look again.</p>';
+  if (!f.folder) return '<p class="vx-err" role="alert">The site doesn’t know your Raw folder yet (it is set once, by Claude on the laptop). Ask Claude to set it.</p>';
   const name = `${dayFirst(v.day)}.mp4`;
   const found = f.files.filter((x) => x.match);
   if (found.length) return `<div class="vx-foot" role="status"><p class="vx-ok">Found it: ${found.map(fileLine).join('<br>')}</p>${laptop}</div>`;
   const picked = f.picked && f.files.find((x) => x.id === f.picked.driveId);
   if (picked) return `<div class="vx-foot" role="status"><p class="vx-ok">Using ${fileLine(picked)}</p>${laptop}</div>`;
   if (!f.files.length) {
-    return `<div class="vx-foot" role="status"><p class="vx-sub">Raw is empty. A file shows here only once its upload has finished, so if it’s still uploading, wait and look again.</p><p class="k">Check it went into a folder called Raw on the Google account connected under Accounts, or one shared with it (not Drafts, not another folder).</p></div>`;
+    return `<div class="vx-foot" role="status"><p class="vx-sub">Raw is empty. A file shows here only once its upload has finished, so if it’s still uploading, wait and look again.</p><p class="k">Check it went into your Raw folder (the shared one), not another folder.</p></div>`;
   }
   const rows = f.files.map((x) => `<li><span>${fileLine(x)}</span><button type="button" class="vx-ghost" data-act="usefootage" data-file="${esc(x.id)}">Use this</button></li>`).join('');
   return `<div class="vx-foot" role="status"><p class="vx-sub">Nothing in Raw is named for ${esc(dayShort(v.day))}. Is it one of these? (Or rename it ${esc(name)} in Drive.)</p><ul class="vx-files">${rows}</ul></div>`;

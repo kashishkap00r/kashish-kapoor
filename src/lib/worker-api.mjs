@@ -179,8 +179,8 @@ function queueOf(items) {
 /* ─── Worker routes ─── */
 
 /**
- * Footage in any Drive folder called Raw (his own or one shared with the Drive login) whose name
- * has the day: added to rawPicks, so the laptop copies it in by its file id wherever it lives.
+ * Footage in his Drive Raw folder (drive.rawFolderId) whose name has the day: added to rawPicks,
+ * so the laptop copies it in by its file id.
  * Only looks when a video from today on still needs footage. Drive not connected or down: none.
  */
 async function rawInDrive(env, items, rawPicks, now) {
@@ -188,7 +188,7 @@ async function rawInDrive(env, items, rawPicks, now) {
   const waiting = items.filter(({ rec, work }) => kindOf(rec) !== 'carousel' && !rec.approved && work.raw !== 'in' && String(rec.day) >= today);
   if (!waiting.length || !drive.isSetUp(env)) return;
   let files;
-  try { files = await drive.listVideos(env, await drive.requireLogin(env), 'Raw'); } catch { return; }
+  try { files = await drive.listVideos(env, await drive.requireLogin(env)); } catch { return; }
   for (const { id, rec } of waiting) {
     const slug = rec.noteSlug || ownSlug(rec.title, id);
     for (const f of files || []) {

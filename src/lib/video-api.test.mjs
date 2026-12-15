@@ -26,9 +26,8 @@ async function driveFetch(d, u, method, init) {
   if (method !== 'GET') return res({ error: { message: 'read-only: the site must not change Drive' } }, 403);
   const meta = (id, f) => ({ id, name: f.name, size: String(f.size ?? f.data.length), mimeType: f.type, trashed: !!f.trashed, parents: [], modifiedTime: new Date(f.modified).toISOString() });
   if (u.pathname === '/drive/v3/files') {
-    // A search: the Raw folder at the top of My Drive, or the files in it (d.raw: null = no folder).
+    // A search for the files in his Raw folder (its id is in KV drive:rawFolder).
     const q = u.searchParams.get('q') || '';
-    if (/^name = 'Raw' and mimeType/.test(q)) return res({ files: d.raw ? [{ id: 'RawFolder0001' }] : [] });
     if (/^'RawFolder0001' in parents/.test(q)) return res({ files: (d.raw || []).map((f) => ({ mimeType: 'video/mp4', size: '5000000', createdTime: new Date().toISOString(), ...f })) });
     return res({ files: [] });
   }
@@ -66,6 +65,7 @@ function resetEnv() {
   kv.set('youtube:login', JSON.stringify({ refresh: 'r', token: 'yt', expiresAt: FAR, handle: '@me' }));
   kv.set('instagram:login', JSON.stringify({ token: 'ig', id: '1789', username: 'me', expiresAt: 0, renewedAt: Date.now() }));
   kv.set('linkedin:login', JSON.stringify({ token: 'li', person: 'urn:li:person:1', expiresAt: FAR, name: 'Me' }));
+  kv.set('drive:rawFolder', 'RawFolder0001');
   kv.set('drive:login', JSON.stringify({ refresh: 'dr', token: 'dt', expiresAt: FAR, email: 'me@example.com' }));
   kv.set('x:login', JSON.stringify({ token: 'xt', refresh: 'xr', expiresAt: FAR, username: 'me' }));
 }
@@ -824,7 +824,7 @@ test('footage: finds a Raw file named for the day (day-first, the way he saves i
   assert.equal(raw(id).rawPick ?? null, null, 'looking alone picks nothing');
 });
 
-test('footage: the note slug in the name also matches; no Raw folder and an empty one say so', async () => {
+test('footage: the note slug in the name also matches; an empty Raw folder and an unset one say so', async () => {
   const id = await filled();
   setWork(id, [], { raw: 'none' });
   drive.raw = [{ id: 'RawFileSlug001', name: 'Foxconn take 2.MOV' }, { id: 'RawFileNotes01', name: 'notes.txt', mimeType: 'text/plain' }];
@@ -833,9 +833,9 @@ test('footage: the note slug in the name also matches; no Raw folder and an empt
   drive.raw = [];
   r = await api('POST', 'video/footage', { id });
   assert.deepEqual([r.body.folder, r.body.files], [true, []]);
-  drive.raw = null;
+  env.ADMIN_KV.m.delete('drive:rawFolder');
   r = await api('POST', 'video/footage', { id });
-  assert.equal(r.body.folder, false);
+  assert.equal(r.body.folder, false, 'no Raw folder set: says so');
 });
 
 test('footage/use: picks a misnamed Raw file for the day; the laptop gets it in the queue', async () => {

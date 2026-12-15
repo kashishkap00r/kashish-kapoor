@@ -126,26 +126,28 @@ export async function fileInfo(env, login, id) {
 const FOLDER = 'application/vnd.google-apps.folder';
 /** Kinds of file the laptop treats as footage (worker.py VIDEO_EXTENSIONS). */
 export const VIDEO_NAME = /\.(mp4|mov|m4v|mkv|webm|mts)$/i;
-const quote = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
 /**
- * The videos in every folder with this name that the Drive login can see: its own (the laptop's
- * rclone remote reads Raw/ at the top of My Drive) and ones shared with it (he uploads to
- * "kashishkapoor.com videos/Raw", shared from another account). Newest first; null when there is
- * no such folder. A file still uploading is not listed yet.
+ * The one Drive folder footage comes in through: his Raw folder (shared with the Drive login from
+ * another account). Its id is kept in KV (drive:rawFolder), not in this public code. Set it with
+ *   npx wrangler kv key put drive:rawFolder <folder id> --namespace-id <ADMIN_KV id> --remote
  */
-export async function listVideos(env, login, folder) {
-  const find = async (q, fields, extra = '') => (await call(env, login, 'GET', `${API}/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent(fields)}${extra}`)).json();
-  const dirs = await find(`name = '${quote(folder)}' and mimeType = '${FOLDER}' and trashed = false`, 'files(id)', '&pageSize=10');
-  const ids = (dirs?.files || []).map((f) => f.id).filter((id) => DRIVE_ID.test(String(id || '')));
-  if (!ids.length) return null;
+export async function rawFolderId(env) {
+  const id = String((await env.ADMIN_KV.get('drive:rawFolder')) || '').trim();
+  return DRIVE_ID.test(id) ? id : '';
+}
+
+/** The videos in the Raw folder, newest first; null when no folder is set. A file still uploading is not listed yet. */
+export async function listVideos(env, login) {
+  const folder = await rawFolderId(env);
+  if (!folder) return null;
+  const q = `'${folder}' in parents and trashed = false and mimeType != '${FOLDER}'`;
+  const fields = 'files(id,name,size,mimeType,createdTime)';
+  const got = await (await call(env, login, 'GET', `${API}/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent(fields)}&orderBy=createdTime%20desc&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true`)).json();
   const files = [];
-  for (const id of ids) {
-    const got = await find(`'${id}' in parents and trashed = false and mimeType != '${FOLDER}'`, 'files(id,name,size,mimeType,createdTime)', '&orderBy=createdTime%20desc&pageSize=100');
-    for (const f of got?.files || []) {
-      if (!DRIVE_ID.test(String(f.id || '')) || !(VIDEO_NAME.test(f.name || '') || String(f.mimeType || '').startsWith('video/'))) continue;
-      files.push({ id: f.id, name: String(f.name || ''), size: Number(f.size) || 0, at: Date.parse(f.createdTime) || 0 });
-    }
+  for (const f of got?.files || []) {
+    if (!DRIVE_ID.test(String(f.id || '')) || !(VIDEO_NAME.test(f.name || '') || String(f.mimeType || '').startsWith('video/'))) continue;
+    files.push({ id: f.id, name: String(f.name || ''), size: Number(f.size) || 0, at: Date.parse(f.createdTime) || 0 });
   }
   return files.sort((a, b) => b.at - a.at);
 }

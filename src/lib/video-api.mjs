@@ -18,7 +18,7 @@
 //   POST video/notyet         sends a fix note to the laptop
 //   POST video/caption        the one caption used everywhere
 //   POST video/script         your edits to the script (until a draft exists)
-//   POST video/footage        looks in Drive Raw/ for this day's footage now, and wakes the laptop
+//   POST video/footage        looks in his Drive Raw folder for this day's footage now, and wakes the laptop
 //   POST video/footage/use    this Raw/ file is the day's footage (when its name doesn't say the day)
 //   POST video/clear          empties a day (not once approved)
 //   POST video/retry          puts failed posts back in line
@@ -60,7 +60,6 @@ const IDEAS_KEY = 'ideas';
 const DISMISSED_KEY = 'ideas:dismissed';
 const SEEN_KEY = 'laptop:seen';
 const WAKE_KEY = 'laptop:wake'; // when he last asked the laptop to look now (it checks every 30 s while idle)
-const RAW_FOLDER = 'Raw'; // any folder named Raw the Drive login sees: its own (kkdrive:Raw) or shared with it
 const FILE_LINK_MS = 6 * 3600 * 1000;
 const YT_PRIVATE_GRACE_MS = 30 * 60 * 1000;
 
@@ -630,7 +629,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       if (kindOf(video) === 'carousel') throw new HttpError(409, 'This day is a carousel: it needs no footage.');
       if (video.approved) throw new HttpError(409, 'It is approved already.');
       const work = await getWork(env, video.id);
-      const files = await drive.listVideos(env, await drive.requireLogin(env), RAW_FOLDER);
+      const files = await drive.listVideos(env, await drive.requireLogin(env));
       let next = video;
       if (key === 'POST video/footage/use' && work.raw !== 'in') {
         const file = (files || []).find((f) => f.id === String(body.fileId || ''));
