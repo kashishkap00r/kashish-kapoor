@@ -316,6 +316,7 @@ export function nextFreeDay(day, taken, now = Date.now()) {
  * A carousel draft from the laptop, checked in one place (the laptop route and Approve both use it).
  * { slides: [driveId] (7-15), ig: [driveId] (2-10, only when there are more than 10 slides), pdf: driveId,
  *   yt: [driveId] (optional, 2-10 square copies of the short cut, for YouTube),
+ *   igSlides: [n] (optional, which slides the cut keeps, from 1, when ig is its own drawings),
  *   x: [{ n, text }] (optional, Claude's X thread over every slide), caption }
  *   -> the clean draft fields, or throws VideoError with the reason.
  */
@@ -339,8 +340,11 @@ export function readCarouselDraft(d, isDriveId) {
     if (!yt || yt.length < 2 || yt.length > IG_MAX) throw new VideoError(`The square YouTube copies are 2 to ${IG_MAX} slides.`);
     if (!yt.every(isDriveId)) throw new VideoError('A square YouTube slide has a bad Google Drive id.');
   }
+  // Which slides the Instagram cut keeps (from 1), now that the laptop draws the cut as its own
+  // files (renumbered, signposts re-chained) rather than reusing the slides. Optional.
+  const igSlides = ig && keptSlides(d?.igSlides, ig.length, slides.length);
   // Claude's X thread for these slides; a bad one is dropped (the split falls back to 4 a tweet), never a refusal.
-  return { driveId: pdf, slides, ig, yt, x: readThread(d?.x, slides.length), caption: text(d?.caption, 2200) };
+  return { driveId: pdf, slides, ig, igSlides: igSlides || null, yt, x: readThread(d?.x, slides.length), caption: text(d?.caption, 2200) };
 }
 
 /* ─── X threads (carousels) ───
@@ -388,6 +392,19 @@ export function threadProblems(thread, first) {
 }
 /** Can the X thread still change? Not once any of it is sending or out. post: the record's posts.X */
 export const threadOpen = (post) => !post || (['waiting', 'staged', 'failed'].includes(post.state) && !post.stage?.posted?.length);
+
+/** count slide numbers from 1 to `of`, in order, no repeats; else null. */
+function keptSlides(raw, count, of) {
+  if (!Array.isArray(raw) || raw.length !== count) return null;
+  return raw.every((k, i) => Number.isInteger(k) && k >= 1 && k <= of && (i === 0 || k > raw[i - 1])) ? raw : null;
+}
+/** The slide numbers (from 1) an Instagram cut leaves out. */
+export function droppedSlides(d) {
+  if (!d?.ig) return [];
+  const slides = d.slides || [];
+  if (d.igSlides) return slides.map((_, i) => i + 1).filter((k) => !d.igSlides.includes(k));
+  return slides.map((x, i) => (d.ig.includes(x) ? 0 : i + 1)).filter(Boolean);
+}
 
 /** The slides that go to Instagram and YouTube (10 at most): the cut, else all of them. */
 export const shortSlides = (a) => (a?.ig?.length ? a.ig : a?.slides || []);

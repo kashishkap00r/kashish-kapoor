@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   readRecord, kindOf, readCarouselDraft, shortSlides, youtubeSlides, approve, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
-  SLIDES_MIN, SLIDES_MAX, IG_MAX, readThread, defaultThread, threadFor, threadTexts, threadProblems, threadOpen, fitX,
+  SLIDES_MIN, SLIDES_MAX, IG_MAX, droppedSlides, readThread, defaultThread, threadFor, threadTexts, threadProblems, threadOpen, fitX,
 } from './video-core.mjs';
 
 const NOW = Date.parse('2026-12-13T12:00:00+05:30');
@@ -23,7 +23,7 @@ test('kind defaults to video and survives a round trip', () => {
 
 test('a carousel draft has 7 to 15 slides, a PDF, and an Instagram cut only above 10', () => {
   const d = readCarouselDraft({ slides: ids(7), pdf: id(900), caption: ' hi ' }, ok);
-  assert.deepEqual(d, { driveId: id(900), slides: ids(7), ig: null, yt: null, x: null, caption: 'hi' });
+  assert.deepEqual(d, { driveId: id(900), slides: ids(7), ig: null, igSlides: null, yt: null, x: null, caption: 'hi' });
   assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MIN - 1), pdf: id(900) }, ok), VideoError);
   assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MAX + 1), pdf: id(900) }, ok), VideoError);
   assert.throws(() => readCarouselDraft({ slides: ids(8), pdf: 'bad id!' }, ok), /PDF/);
@@ -144,4 +144,20 @@ test('the thread can change until any of it is sending or out on X', () => {
   assert.equal(threadOpen({ state: 'posted' }), false);
   assert.equal(threadOpen({ state: 'failed', stage: { posted: ['t1'] } }), false, 'half a thread is out');
   assert.equal(threadOpen({ state: 'skipped' }), false);
+});
+
+/* ─── The Instagram cut drawn as its own files ─── */
+test('the Instagram cut may be its own drawings: igSlides says which slides they are', () => {
+  const keep = [1, 2, 3, 4, 5, 6, 7, 8, 10, 11];
+  const own = ids(10, 70); // renumbered copies, not the slides themselves
+  const d = readCarouselDraft({ slides: ids(11), ig: own, igSlides: keep, pdf: id(900), caption: 'hi' }, ok);
+  assert.deepEqual(d.igSlides, keep);
+  assert.deepEqual(droppedSlides({ slides: d.slides, ig: d.ig, igSlides: d.igSlides }), [9]);
+  // Bad lists are left out (never a refusal): wrong length, out of order, past the end, repeats.
+  for (const bad of [keep.slice(1), [2, 1, 3, 4, 5, 6, 7, 8, 10, 11], [1, 2, 3, 4, 5, 6, 7, 8, 10, 12], [1, 1, 3, 4, 5, 6, 7, 8, 10, 11], 'x']) {
+    assert.equal(readCarouselDraft({ slides: ids(11), ig: own, igSlides: bad, pdf: id(900), caption: 'hi' }, ok).igSlides, null);
+  }
+  // An older draft (the cut reuses the slides): dropped is worked out from the ids, as before.
+  assert.deepEqual(droppedSlides({ slides: ids(11), ig: ids(11).filter((_, i) => i !== 8) }), [9]);
+  assert.deepEqual(droppedSlides({ slides: ids(8), ig: null }), []);
 });

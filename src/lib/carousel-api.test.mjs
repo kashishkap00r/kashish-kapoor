@@ -407,3 +407,17 @@ test('threadParts: the pictures split as the thread says; a split that does not 
   assert.deepEqual(threadParts(null, a, ids, 'cap').map((p) => p.mediaIds), [ids.slice(0, 3), ids.slice(3, 7), ids.slice(7)]);
   assert.deepEqual(threadParts(null, a, ids.slice(0, 10), 'cap').map((p) => [p.text, p.mediaIds.length]), [['cap', 4], ['2/3', 4], ['3/3', 2]]);
 });
+
+test('an Instagram cut drawn as its own files: the card still says which slide it drops', async () => {
+  const { id, slides, pdf } = await carousel();
+  const own = Array.from({ length: 10 }, (_, i) => addFile(`ig-${i + 1}.jpg`, 'image/jpeg'));
+  env.ADMIN_KV.m.set(`work:${id}`, JSON.stringify({ drafts: [{ v: 1, driveId: pdf, slides, ig: own, igSlides: [1, 2, 3, 4, 5, 6, 7, 8, 10, 11], caption: CLAUDE_CAPTION, at: 1 }] }));
+  assert.deepEqual((await api('GET', `video?id=${id}`)).body.work.drafts[0].dropped, [9]);
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  platform.igReady = true;
+  await runUntilQuiet(SLOT - PREP_MS + 60e3);
+  // Instagram fetches its own drawings, not the 4:5 slides.
+  const items = platform.igMedia.filter((b) => b.is_carousel_item).map((b) => b.image_url);
+  assert.equal(items.length, 10);
+  assert.ok(items.every((u) => own.some((o) => u.includes(o))));
+});

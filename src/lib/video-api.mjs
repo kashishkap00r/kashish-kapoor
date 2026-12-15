@@ -44,7 +44,7 @@ import {
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, OPTIONAL, shortSlides, youtubeSlides, X_PER_POST,
-  fitX, threadFor, threadTexts, threadProblems, threadOpen, readThread,
+  fitX, threadFor, threadTexts, threadProblems, threadOpen, readThread, droppedSlides,
 } from './video-core.mjs';
 import { runNudges, sendTestMail, ownSlug } from './worker-api.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -436,7 +436,7 @@ function shape(video, work) {
     posts: Object.fromEntries(Object.entries(video.posts || {}).map(([p, s]) => [p, { state: s.state, url: s.url || '', error: s.error || '' }])),
     // A carousel version: how many slides, how many in the Instagram cut, and which slides the cut drops (from 1).
     drafts: (work.drafts || []).map((d) => (kind === 'carousel'
-      ? { v: d.v, at: d.at, slides: (d.slides || []).length, ig: (d.ig || []).length, dropped: d.ig ? (d.slides || []).map((x, i) => (d.ig.includes(x) ? 0 : i + 1)).filter(Boolean) : [] }
+      ? { v: d.v, at: d.at, slides: (d.slides || []).length, ig: (d.ig || []).length, dropped: droppedSlides(d) }
       : { v: d.v, at: d.at })),
     notYet: video.notYet || [],
   };
