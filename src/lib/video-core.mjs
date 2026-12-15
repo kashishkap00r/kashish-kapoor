@@ -272,8 +272,9 @@ export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT
  *               raw: 'none' | 'in', drafts: [{ v, driveId, at }],
  *               problem: { text, final, v, at } | absent (the laptop could not make it) }
  *   A carousel's draft is { v, driveId (the PDF), slides: [driveId], ig: [driveId] | null,
- *   yt: [driveId] | null (square 1080x1080 copies for the YouTube picture post), caption, at },
- *   and its approval also keeps slides + ig + yt.
+ *   yt: [driveId] | null (square 1080x1080 copies for the YouTube picture post),
+ *   x: [{ n, text }] | null (Claude's X thread, see "X threads"), caption, at },
+ *   and its approval also keeps slides + ig + yt + x.
  * Pure functions only, so the admin, the laptop routes and the posting job agree.
  */
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -312,7 +313,8 @@ export function nextFreeDay(day, taken, now = Date.now()) {
 /**
  * A carousel draft from the laptop, checked in one place (the laptop route and Approve both use it).
  * { slides: [driveId] (7-15), ig: [driveId] (2-10, only when there are more than 10 slides), pdf: driveId,
- *   yt: [driveId] (optional, 2-10 square copies of the short cut, for YouTube), caption }
+ *   yt: [driveId] (optional, 2-10 square copies of the short cut, for YouTube),
+ *   x: [{ n, text }] (optional, Claude's X thread over every slide), caption }
  *   -> the clean draft fields, or throws VideoError with the reason.
  */
 export function readCarouselDraft(d, isDriveId) {
@@ -335,8 +337,55 @@ export function readCarouselDraft(d, isDriveId) {
     if (!yt || yt.length < 2 || yt.length > IG_MAX) throw new VideoError(`The square YouTube copies are 2 to ${IG_MAX} slides.`);
     if (!yt.every(isDriveId)) throw new VideoError('A square YouTube slide has a bad Google Drive id.');
   }
-  return { driveId: pdf, slides, ig, yt, caption: text(d?.caption, 2200) };
+  // Claude's X thread for these slides; a bad one is dropped (the split falls back to 4 a tweet), never a refusal.
+  return { driveId: pdf, slides, ig, yt, x: readThread(d?.x, slides.length), caption: text(d?.caption, 2200) };
 }
+
+/* ─── X threads (carousels) ───
+ * A carousel goes to X as a thread: every slide in order, 1 to X_PER_POST to a tweet.
+ * A thread is [{ n, text }]: n slides in that tweet, and its words (280 X characters at most).
+ * Claude writes one with the slides (the draft's x). He can change the split and the words until X
+ * posts; his version lives in its own key, xthread:<id> = { v, thread, at }, written only by the
+ * admin (so it can change after Approve without racing the posting job's writes to video:<id>),
+ * and counts only for the version it was written for.
+ */
+/** X takes 280 characters: the one caption, cut at the last full sentence (or word) that fits. */
+export function fitX(caption) {
+  const c = String(caption || '').trim();
+  if (xLength(c) <= X_LIMIT) return c;
+  const room = c.slice(0, 270);
+  const end = Math.max(room.lastIndexOf('. '), room.lastIndexOf('? '), room.lastIndexOf('! '));
+  if (end > 80) return room.slice(0, end + 1);
+  return `${room.slice(0, room.lastIndexOf(' ')).trim()}…`;
+}
+/** A clean thread that covers exactly `count` slides, or null. Over-long words are kept (threadProblems reports them). */
+export function readThread(raw, count) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > count) return null;
+  const out = raw.map((t) => ({ n: Number(t?.n), text: text(t?.text, 1000) }));
+  if (!out.every((t) => Number.isInteger(t.n) && t.n >= 1 && t.n <= X_PER_POST)) return null;
+  return out.reduce((a, t) => a + t.n, 0) === count ? out : null;
+}
+/** 4 slides a tweet; the first tweet's words empty (it then posts the caption, cut to fit). */
+export const defaultThread = (count) => Array.from({ length: Math.ceil(count / X_PER_POST) }, (_, i) => ({ n: Math.min(X_PER_POST, count - i * X_PER_POST), text: '' }));
+/**
+ * The thread for one version: his saved one (same version), else Claude's, else the default.
+ * draft: { v, slides: [..], x }. -> { thread, by: 'you' | 'claude' | 'auto' }
+ */
+export function threadFor(saved, draft) {
+  const count = (draft?.slides || []).length;
+  const mine = saved && Number(saved.v) === Number(draft?.v) ? readThread(saved.thread, count) : null;
+  if (mine) return { thread: mine, by: 'you' };
+  const claude = readThread(draft?.x, count);
+  return claude ? { thread: claude, by: 'claude' } : { thread: defaultThread(count), by: 'auto' };
+}
+/** The words each tweet posts: its own, else (first) the caption cut to fit, else "2/3". */
+export const threadTexts = (thread, first) => thread.map((t, i) => t.text || (i === 0 ? first : `${i + 1}/${thread.length}`));
+/** What stops a thread from going out: plain sentences. */
+export function threadProblems(thread, first) {
+  return threadTexts(thread, first).flatMap((t, i) => (xLength(t) > X_LIMIT ? [`Tweet ${i + 1} on X is over ${X_LIMIT} characters.`] : []));
+}
+/** Can the X thread still change? Not once any of it is sending or out. post: the record's posts.X */
+export const threadOpen = (post) => !post || (['waiting', 'staged', 'failed'].includes(post.state) && !post.stage?.posted?.length);
 
 /** The slides that go to Instagram and YouTube (10 at most): the cut, else all of them. */
 export const shortSlides = (a) => (a?.ig?.length ? a.ig : a?.slides || []);
@@ -371,7 +420,7 @@ export function approve(video, work, v, taken, now = Date.now()) {
   const day = canFill(video.day, taken, now) ? video.day : nextFreeDay(video.day, taken, now);
   if (!day) throw new VideoError('No free day in the next year.');
   const approved = { v: draft.v, driveId: draft.driveId, at: now };
-  if (kindOf(video) === 'carousel') Object.assign(approved, { slides: draft.slides || [], ig: draft.ig || null, yt: draft.yt || null });
+  if (kindOf(video) === 'carousel') Object.assign(approved, { slides: draft.slides || [], ig: draft.ig || null, yt: draft.yt || null, x: draft.x || null });
   return { ...video, day, approved, at: slotAt(day) };
 }
 

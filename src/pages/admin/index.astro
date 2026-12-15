@@ -385,6 +385,26 @@ import '../../styles/global.css';
   .vx-kind button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
   .vx-strip { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 -16px; padding: 2px 16px 8px; }
   .vx-strip img { flex: 0 0 auto; width: 216px; height: 270px; object-fit: cover; border-radius: 6px; scroll-snap-align: start; background: var(--panel); border: 1px solid var(--rule); }
+  /* A carousel's X thread: slides boxed by tweet; the bars between are taps (split / join). */
+  .vx-xt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 4px 0 8px; min-width: 0; }
+  .vx-xsplit { display: flex; align-items: stretch; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 6px; }
+  .vx-tg { position: relative; display: flex; align-items: center; flex: 0 0 auto; padding: 18px 4px 4px; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); }
+  .vx-tg > b { position: absolute; top: 2px; left: 7px; font-size: 11px; color: var(--muted); }
+  .vx-tg img { width: 54px; height: 68px; object-fit: cover; border-radius: 4px; background: var(--bg); }
+  .vx-tg img + img { margin-left: 4px; }
+  .vx-gap { flex: 0 0 auto; width: 24px; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+  .vx-gap i { display: block; width: 2px; height: 40px; border-left: 2px dashed var(--rule); }
+  .vx-gap:hover i, .vx-gap:focus-visible i { border-left-color: var(--muted); }
+  .vx-tweet { field-sizing: content; }
+  .vx-gap.on { width: 28px; }
+  .vx-gap.on i { border-left: 3px solid var(--accent); height: 56px; }
+  .vx-tw { display: grid; gap: 4px; }
+  .vx-twh { display: flex; gap: 10px; align-items: baseline; }
+  .vx-twh > span:last-child { margin-left: auto; }
+  .vx-cnt { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .vx-cnt.over { color: var(--fail); font-weight: 700; }
+  .vx-tweet { min-height: 72px; }
+  .vx-tweet-ro { margin: 0; white-space: pre-wrap; font-size: 15px; line-height: 1.45; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; }
   .vx-sl { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 10px 0 4px; }
   .vx-sl small { color: var(--muted); font-size: 12.5px; }
   .vx-problem { border-left: 3px solid var(--fail); background: var(--panel); padding: 9px 12px; border-radius: 0 6px 6px 0; font-size: 14px; margin: 8px 0; overflow-wrap: anywhere; }

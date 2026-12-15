@@ -6,7 +6,8 @@
 // Pure calendar rules come from video-core.mjs; the server decides every refusal and sends a
 // plain sentence in { error }, which is shown as it is.
 
-import { DEFAULT_TIME, MIN_LEAD_MS, todayIST, findNotes } from './video-core.mjs';
+import { DEFAULT_TIME, MIN_LEAD_MS, todayIST, findNotes, X_PER_POST } from './video-core.mjs';
+import { xLength, X_LIMIT } from './notes-core.mjs';
 
 const API = '/admin/api/';
 const $ = (s, el = document) => el.querySelector(s);
@@ -321,7 +322,7 @@ async function undoIdea() {
 
 /* ─── The watch sheet: the video large, one caption, Approve in two taps, Not yet, Take back ─── */
 async function openWatch(id) {
-  Object.assign(W, { id, d: null, ask: false, notyet: false, clear: false, move: false, err: '', msg: '', footage: null });
+  Object.assign(W, { id, d: null, x: null, ask: false, notyet: false, clear: false, move: false, err: '', msg: '', footage: null });
   S.sheet = 'watch'; S.day = ''; S.err = '';
   paintSheet();
   await reloadWatch();
@@ -329,7 +330,7 @@ async function openWatch(id) {
 
 async function reloadWatch() {
   const id = W.id;
-  try { const d = await api(`video?id=${enc(id)}`); if (id === W.id) W.d = d; }
+  try { const d = await api(`video?id=${enc(id)}`); if (id === W.id) { W.d = d; takeThread(d.x); } }
   catch (e) { if (id === W.id) W.err = e.message; }
   if (S.sheet === 'watch' && id === W.id) paintSheet();
 }
@@ -366,7 +367,7 @@ function watchHTML() {
     : '';
   const posts = postsOf(v.posts);
   const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state === 'staged' ? 'Ready, posts at the slot' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
-  const caption = `<label class="k" for="vx-cap">Caption · goes out everywhere</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
+  const caption = `<label class="k" for="vx-cap">Caption · ${car ? 'Instagram, LinkedIn, YouTube' : 'goes out everywhere'}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
   let body = '';
   if (word === 'approve') {
     // Too late for its own day (the same rule as the server's canFill): it moves to the next free day.
@@ -381,16 +382,16 @@ function watchHTML() {
     const notyet = W.notyet
       ? '<label class="k" for="vx-note">What should Claude fix?</label><textarea id="vx-note" class="vx-ta vx-note" data-field="note" rows="5" aria-label="What to fix" placeholder="Say it, or use the keyboard’s mic."></textarea><div class="vx-row"><button type="button" class="vx-ghost" data-act="notyetcancel">Cancel</button><button type="button" class="vx-btn" data-act="notyetsend" data-go="note" disabled>Send to Claude</button></div>'
       : `<button type="button" class="vx-ghost vx-wide" data-act="notyet">Not yet: tell Claude what to ${car ? 'change' : 'fix'}</button>`;
-    body = caption + ask + notyet;
+    body = caption + threadHTML() + ask + notyet;
   } else if (word === 'ready') {
     // Uploads start early (PREP_MS) but nothing is public before the slot, so it can be taken back until then.
-    body = `<p class="vx-sub">Scheduled. Goes out ${esc(whenLabel(v.day, time))}. The videos upload ahead and go public then.</p>${postList}${past ? '' : `<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Possible until it goes out</p>`}`;
+    body = `<p class="vx-sub">Scheduled. Goes out ${esc(whenLabel(v.day, time))}. The videos upload ahead and go public then.</p>${postList}${threadHTML()}${past ? '' : `<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Possible until it goes out</p>`}`;
   } else if (word === 'posted') {
     body = `<p class="vx-sub">${posts.some(([, s]) => s.state === 'skipped') ? 'Posted.' : 'Posted on all four.'}</p>${postList}`;
   } else if (word === 'retry') {
     // Nothing out yet (a failed upload, say): it can still be taken back, for a new cut or day.
     const out = Object.values(v.posts || {}).some((s) => s.state === 'posted' || s.state === 'working');
-    body = `<p class="vx-sub">A post didn’t go out. The others are fine.</p>${postList}${out || past ? '' : '<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Nothing has gone out yet, so you can take it back and approve again.</p>'}`;
+    body = `<p class="vx-sub">A post didn’t go out. The others are fine.</p>${postList}${threadHTML()}${out || past ? '' : '<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Nothing has gone out yet, so you can take it back and approve again.</p>'}`;
   } else if (word === 'shoot') {
     body = `<p class="vx-sub">Script ready. Shoot it, upload it to Google Drive’s Raw folder, then Claude takes the footage from there.</p><button type="button" class="vx-ghost vx-wide" data-act="scripts">Read the script</button><button type="button" class="vx-btn vx-wide" data-act="footage">${W.footage ? 'Look again' : 'Look in Drive for my footage'}</button>${footageHTML(v)}`;
   } else if (word === 'script') {
@@ -433,6 +434,96 @@ function slidesHTML(d, v) {
   return html;
 }
 
+/* ─── A carousel's X thread: which slides go in each tweet, and its words (until X posts) ─── */
+/** The server's thread, unless he has unsaved changes to the same version. */
+function takeThread(x) {
+  if (!x) { W.x = null; return; }
+  if (W.x?.dirty && W.x.v === x.v && x.open) { Object.assign(W.x, { first: x.first, open: x.open }); return; }
+  W.x = { ...x, thread: x.thread.map((t) => ({ ...t })), dirty: false };
+}
+const THREAD_BY = { you: 'Your version', claude: 'Written by Claude', auto: 'Split 4 a tweet' };
+const emptyTweet = (i, n) => (i === 0 ? 'Empty: posts the caption, cut to fit X' : `Empty: posts as ${i + 1}/${n}`);
+/** Tall enough to show the whole tweet on a phone (about 40 characters a line). */
+const tweetRows = (s) => Math.max(3, String(s || '').split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 40)), 0));
+function tweetCount(i) {
+  const t = W.x.thread[i];
+  const len = xLength(t.text);
+  return t.text ? `<span class="vx-cnt${len > X_LIMIT ? ' over' : ''}">${len}/${X_LIMIT}</span>` : '<span class="vx-cnt">empty</span>';
+}
+
+/** The slides boxed by tweet: tap between two slides to start a new tweet there, or join two tweets. */
+function threadHTML() {
+  const x = W.x;
+  if (!x) return '';
+  const src = (i) => `${API}video/file?id=${enc(W.id)}&amp;v=${enc(x.v)}&amp;slide=${i}`;
+  const n = x.thread.length;
+  let at = 0;
+  const groups = x.thread.map((t, k) => {
+    const from = at + 1;
+    at += t.n;
+    const thumbs = Array.from({ length: t.n }, (_, j) => {
+      const s = from + j;
+      const gap = j < t.n - 1 && x.open ? `<button type="button" class="vx-gap" data-act="xgap" data-i="${s}" aria-label="Start a new tweet at slide ${s + 1}"><i></i></button>` : '';
+      return `<img src="${src(s)}" width="54" height="68" alt="Slide ${s}" loading="lazy" decoding="async">${gap}`;
+    }).join('');
+    const join = k < n - 1 && x.open ? `<button type="button" class="vx-gap on" data-act="xgap" data-i="${at}" aria-label="Join tweets ${k + 1} and ${k + 2}"><i></i></button>` : '';
+    return `<div class="vx-tg"><b>${k + 1}</b>${thumbs}</div>${join}`;
+  }).join('');
+  at = 0;
+  const tweets = x.thread.map((t, k) => {
+    const from = at + 1;
+    at += t.n;
+    const range = t.n > 1 ? `slides ${from}–${at}` : `slide ${from}`;
+    const box = x.open
+      ? `<textarea class="vx-ta vx-tweet" data-xt="${k}" rows="${tweetRows(t.text)}" aria-label="Tweet ${k + 1}" placeholder="${esc(emptyTweet(k, n))}">${esc(t.text)}</textarea>`
+      : `<p class="vx-tweet-ro">${esc(t.text || (k === 0 ? x.first : `${k + 1}/${n}`))}</p>`;
+    return `<div class="vx-tw"><div class="vx-twh"><b>Tweet ${k + 1}</b><span class="k">${range}</span><span data-xc="${k}">${x.open ? tweetCount(k) : ''}</span></div>${box}</div>`;
+  }).join('');
+  const word = W.d?.word;
+  const note = !x.open ? 'It has started going out on X, so it stays as it is.'
+    : word === 'approve' ? `Tap between two slides to start a new tweet there, or on a bar to join two. Up to ${X_PER_POST} slides a tweet.`
+      : 'You can change these until X posts. Nothing else is sent again.';
+  const save = x.open ? `<div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="xsave" ${x.dirty ? '' : 'disabled'}>Save tweets</button></div>` : '';
+  return `<div class="vx-xt"><div class="vx-sl"><span class="k">X thread · ${n} tweet${n > 1 ? 's' : ''}</span><small>${esc(x.dirty ? 'Not saved yet' : THREAD_BY[x.by] || '')}</small></div><p class="k">${esc(note)}</p><div class="vx-xsplit">${groups}</div>${tweets}${save}</div>`;
+}
+
+/** Split after slide i (from 1), or join the two tweets that meet there. */
+function threadGap(i) {
+  const t = W.x?.thread;
+  if (!t || !W.x.open) return;
+  let at = 0;
+  for (let k = 0; k < t.length; k++) {
+    const from = at + 1;
+    const end = at + t[k].n;
+    if (end === i && k < t.length - 1) {
+      if (t[k].n + t[k + 1].n > X_PER_POST) { W.err = `X takes ${X_PER_POST} pictures a tweet. Start a new tweet inside one of these first.`; paintSheet(); return; }
+      t.splice(k, 2, { n: t[k].n + t[k + 1].n, text: [t[k].text, t[k + 1].text].filter(Boolean).join('\n\n') });
+      break;
+    }
+    if (i >= from && i < end) { t.splice(k, 1, { n: i - from + 1, text: t[k].text }, { n: end - i, text: '' }); break; }
+    at = end;
+  }
+  W.x.dirty = true; W.err = '';
+  paintSheet();
+}
+
+function threadInput(el) {
+  const k = Number(el.dataset.xt);
+  if (!W.x?.thread[k]) return;
+  W.x.thread[k].text = el.value;
+  W.x.dirty = true;
+  const c = sheetEl.querySelector(`[data-xc="${k}"]`);
+  if (c) c.innerHTML = tweetCount(k);
+  const b = sheetEl.querySelector('[data-act="xsave"]');
+  if (b) b.disabled = false;
+}
+
+const saveThreadNow = () => api('video/xthread', { id: W.id, v: W.x.v, thread: W.x.thread.map(({ n, text }) => ({ n, text })) });
+async function saveThread() {
+  if (!W.x?.dirty) return;
+  await watchAct(async () => { await saveThreadNow(); W.x.dirty = false; W.msg = 'Tweets saved.'; });
+}
+
 /* ─── Footage: what is in Drive Raw/ for this day, right now ─── */
 const mb = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
 const fileLine = (f) => `<b>${esc(f.name)}</b> · ${mb(f.size)} · uploaded ${esc(f.at ? `${dayShort(new Date(f.at + 5.5 * HOUR).toISOString().slice(0, 10))}, ${clock(f.at)}` : '')}`;
@@ -472,6 +563,7 @@ async function approveYes() {
   const typed = t && t.value !== (t.dataset.orig ?? '') ? t.value : null;
   await watchAct(async () => {
     if (typed !== null) await api('video/caption', { id: W.id, caption: typed });
+    if (W.x?.dirty) { await saveThreadNow(); W.x.dirty = false; }
     const r = await api('video/approve', { id: W.id, v: latest.v });
     W.ask = false;
     W.msg = `Scheduled. Goes out ${whenLabel(r.video?.day || W.d.video.day, r.video?.time || W.d.video.time || S.time)}.`;
@@ -606,6 +698,8 @@ function onClick(e) {
     notyetcancel: () => { W.notyet = false; paintSheet(); },
     notyetsend: sendNotYet,
     cap: saveCaption,
+    xgap: () => threadGap(Number(el.dataset.i)),
+    xsave: saveThread,
     takeback: takeBack,
     clear: () => { W.clear = true; paintSheet(); },
     clearno: () => { W.clear = false; paintSheet(); },
@@ -638,6 +732,7 @@ function ownReady() {
 function onInput(e) {
   const t = e.target;
   if (t.dataset?.find !== undefined) { S.find = t.value; drawHits(); return; }
+  if (t.dataset?.xt !== undefined) { threadInput(t); return; }
   const f = t.dataset?.field;
   if (!f) return;
   if (f === 'own' || f === 'angle') { ownReady(); return; }

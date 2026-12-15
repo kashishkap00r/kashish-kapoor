@@ -2,7 +2,7 @@
 // fake platforms. Same calendar and Approve as videos; only the output differs.
 import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { videoRoute, runTick, fileRequest, xChunks } from './video-api.mjs';
+import { videoRoute, runTick, fileRequest, xChunks, threadParts } from './video-api.mjs';
 import { addDays, todayIST, slotAt, DEFAULT_TIME, PREP_MS } from './video-core.mjs';
 
 /* ─── Fakes ─── */
@@ -102,7 +102,7 @@ function addFile(name, type, data = new Uint8Array([1, 2, 3])) {
   return id;
 }
 /** A carousel on DAY with one version from the laptop: `slides` JPEGs (+ an Instagram cut above 10) and a PDF. */
-async function carousel({ slides = 11, square = false } = {}) {
+async function carousel({ slides = 11, square = false, x = null } = {}) {
   const r = await api('POST', 'video/fill', { day: DAY, noteSlug: '', title: 'Monsoon and microloans', brief: 'https://example.com/report and my angle', kind: 'carousel' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const id = r.body.video.id;
@@ -110,7 +110,7 @@ async function carousel({ slides = 11, square = false } = {}) {
   const ig = slides > 10 ? s.filter((_, i) => i !== 8) : null; // slide 9 dropped for Instagram
   const pdf = addFile('carousel.pdf', 'application/pdf', new Uint8Array([37, 80, 68, 70]));
   const yt = square ? (ig || s).map((_, i) => addFile(`sq-${String(i + 1).padStart(2, '0')}.jpg`, 'image/jpeg', new Uint8Array([83, 81, i]))) : null;
-  env.ADMIN_KV.m.set(`work:${id}`, JSON.stringify({ drafts: [{ v: 1, driveId: pdf, slides: s, ig, yt, caption: CLAUDE_CAPTION, at: 1 }] }));
+  env.ADMIN_KV.m.set(`work:${id}`, JSON.stringify({ drafts: [{ v: 1, driveId: pdf, slides: s, ig, yt, x, caption: CLAUDE_CAPTION, at: 1 }] }));
   return { id, slides: s, ig, yt, pdf };
 }
 async function runUntilQuiet(now) {
@@ -314,4 +314,96 @@ test('Not yet with no draft is refused, unless the laptop gave up: then a v0 not
   const r = await api('POST', 'video/notyet', { id, v: 0, note: 'Use this link' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(raw(id).notYet.map((n) => [n.v, n.note]), [[0, 'Use this link']]);
+});
+
+/* ─── The X thread: his split and words, until X posts ─── */
+const CLAUDE_X = [{ n: 3, text: 'Microlenders fixed their bad loans. A weak monsoon could undo it.' }, { n: 4, text: 'Why rain decides repayment.' }, { n: 4, text: 'Which state to watch first.' }];
+const tweetsOut = () => platform.tweets.map((t) => [t.text, t.media.media_ids.length]);
+
+test('Claude\'s thread shows on the card and goes out as written: its split, its words', async () => {
+  const { id } = await carousel({ x: CLAUDE_X });
+  const r = await api('GET', `video?id=${id}`);
+  assert.deepEqual(r.body.x, { v: 1, thread: CLAUDE_X, by: 'claude', first: CLAUDE_CAPTION, open: true });
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  platform.igReady = true;
+  await runUntilQuiet(SLOT - PREP_MS + 60e3);
+  await runUntilQuiet(SLOT + 60e3);
+  assert.deepEqual(tweetsOut(), CLAUDE_X.map((t) => [t.text, t.n]));
+  assert.equal(platform.tweets[2].reply.in_reply_to_tweet_id, 't2');
+});
+
+test('his thread before Approve: a new split and words, checked, and kept for this version only', async () => {
+  const { id } = await carousel({ x: CLAUDE_X });
+  const mine = [{ n: 1, text: 'Cover alone.' }, { n: 4, text: '' }, { n: 4, text: 'Third.' }, { n: 2, text: 'Close.' }];
+  let r = await api('POST', 'video/xthread', { id, v: 1, thread: mine });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.x.by, 'you');
+  assert.deepEqual((await api('GET', `video?id=${id}`)).body.x.thread, mine);
+  // Refusals: a split that misses slides, 5 in a tweet, over 280, an old version, a video.
+  r = await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 4, text: 'a' }, { n: 4, text: 'b' }] });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /cover all 11 slides/);
+  assert.equal((await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 5, text: '' }, { n: 3, text: '' }, { n: 3, text: '' }] })).status, 400);
+  r = await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 4, text: 'x'.repeat(281) }, { n: 4, text: '' }, { n: 3, text: '' }] });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /Tweet 1 on X is over 280/);
+  assert.equal((await api('POST', 'video/xthread', { id, v: 2, thread: mine })).status, 409);
+  assert.deepEqual((await api('GET', `video?id=${id}`)).body.x.thread, mine, 'a refused save changes nothing');
+  // A new version from the laptop: his v1 split no longer counts; Claude's v2 thread shows.
+  const work = JSON.parse(env.ADMIN_KV.m.get(`work:${id}`));
+  const v2 = { ...work.drafts[0], v: 2, x: [{ n: 4, text: 'v2 one' }, { n: 4, text: 'v2 two' }, { n: 3, text: 'v2 three' }] };
+  env.ADMIN_KV.m.set(`work:${id}`, JSON.stringify({ drafts: [...work.drafts, v2] }));
+  r = await api('GET', `video?id=${id}`);
+  assert.equal(r.body.x.v, 2);
+  assert.equal(r.body.x.by, 'claude');
+});
+
+test('approve refuses a thread with a tweet over 280 characters', async () => {
+  const { id } = await carousel({ x: [{ n: 4, text: 'y'.repeat(300) }, { n: 4, text: '' }, { n: 3, text: '' }] });
+  const r = await api('POST', 'video/approve', { id, v: 1 });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /Tweet 1 on X is over 280/);
+});
+
+test('after Approve the thread can change until X posts; nothing is uploaded again', async () => {
+  const { id } = await carousel({ x: CLAUDE_X });
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  platform.igReady = true;
+  await runUntilQuiet(SLOT - PREP_MS + 60e3);
+  assert.equal(raw(id).posts.X.state, 'staged');
+  const uploads = calls.filter((c) => c === 'POST api.x.com/2/media/upload').length;
+  assert.equal(uploads, 11);
+  const mine = [{ n: 4, text: 'First four.' }, { n: 4, text: 'Next four.' }, { n: 3, text: '' }];
+  let r = await api('POST', 'video/xthread', { id, v: 1, thread: mine });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.x.open, true);
+  // The record the posting job writes is untouched: the thread lives in its own key.
+  assert.equal(raw(id).posts.X.state, 'staged');
+  await runUntilQuiet(SLOT + 60e3);
+  assert.equal(calls.filter((c) => c === 'POST api.x.com/2/media/upload').length, uploads, 'no new uploads');
+  assert.deepEqual(tweetsOut(), [['First four.', 4], ['Next four.', 4], ['3/3', 3]]);
+  // Out on X: it stays as it is.
+  r = await api('GET', `video?id=${id}`);
+  assert.equal(r.body.x.open, false);
+  r = await api('POST', 'video/xthread', { id, v: 1, thread: CLAUDE_X });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /started going out on X/);
+});
+
+test('emptying a carousel day drops his thread too; a video has no thread', async () => {
+  const { id } = await carousel({ x: CLAUDE_X });
+  assert.equal((await api('POST', 'video/xthread', { id, v: 1, thread: CLAUDE_X })).status, 200);
+  assert.ok(env.ADMIN_KV.m.has(`xthread:${id}`));
+  assert.equal((await api('POST', 'video/clear', { id })).status, 200);
+  assert.ok(!env.ADMIN_KV.m.has(`xthread:${id}`));
+  const v = await api('POST', 'video/fill', { day: addDays(DAY, 1), noteSlug: '', title: 'A video', brief: 'angle' });
+  assert.equal((await api('POST', 'video/xthread', { id: v.body.video.id, v: 1, thread: CLAUDE_X })).status, 409);
+  assert.equal((await api('GET', `video?id=${v.body.video.id}`)).body.x, undefined);
+});
+
+test('threadParts: the pictures split as the thread says; a split that does not fit falls back to 4 a post', () => {
+  const ids = Array.from({ length: 11 }, (_, i) => `m${i + 1}`);
+  const a = { v: 1, slides: ids, x: CLAUDE_X };
+  assert.deepEqual(threadParts(null, a, ids, 'cap').map((p) => p.mediaIds), [ids.slice(0, 3), ids.slice(3, 7), ids.slice(7)]);
+  assert.deepEqual(threadParts(null, a, ids.slice(0, 10), 'cap').map((p) => [p.text, p.mediaIds.length]), [['cap', 4], ['2/3', 4], ['3/3', 2]]);
 });

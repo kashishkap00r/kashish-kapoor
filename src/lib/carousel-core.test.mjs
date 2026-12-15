@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   readRecord, kindOf, readCarouselDraft, shortSlides, youtubeSlides, approve, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
-  SLIDES_MIN, SLIDES_MAX, IG_MAX,
+  SLIDES_MIN, SLIDES_MAX, IG_MAX, readThread, defaultThread, threadFor, threadTexts, threadProblems, threadOpen, fitX,
 } from './video-core.mjs';
 
 const NOW = Date.parse('2026-12-13T12:00:00+05:30');
@@ -23,7 +23,7 @@ test('kind defaults to video and survives a round trip', () => {
 
 test('a carousel draft has 7 to 15 slides, a PDF, and an Instagram cut only above 10', () => {
   const d = readCarouselDraft({ slides: ids(7), pdf: id(900), caption: ' hi ' }, ok);
-  assert.deepEqual(d, { driveId: id(900), slides: ids(7), ig: null, yt: null, caption: 'hi' });
+  assert.deepEqual(d, { driveId: id(900), slides: ids(7), ig: null, yt: null, x: null, caption: 'hi' });
   assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MIN - 1), pdf: id(900) }, ok), VideoError);
   assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MAX + 1), pdf: id(900) }, ok), VideoError);
   assert.throws(() => readCarouselDraft({ slides: ids(8), pdf: 'bad id!' }, ok), /PDF/);
@@ -86,4 +86,62 @@ test('a carousel needs no YouTube title', () => {
   const c = cleanCaptions({ youtubeTitle: '', youtube: 'text', instagram: 'a', linkedin: 'a', x: 'a' });
   assert.deepEqual(captionProblems(c, ['YouTube', 'Instagram', 'LinkedIn', 'X'], 'carousel'), []);
   assert.ok(captionProblems(c, ['YouTube'], 'video').includes('YouTube needs a title.'));
+});
+
+/* ─── X threads ─── */
+const tw = (...ns) => ns.map((n, i) => ({ n, text: `tweet ${i + 1}` }));
+
+test('a thread covers every slide in order, 1 to 4 slides a tweet; anything else is no thread', () => {
+  assert.deepEqual(readThread(tw(3, 4, 4), 11), tw(3, 4, 4));
+  assert.deepEqual(readThread([{ n: 1, text: '  hi\r\n ' }, ...tw(4, 3, 3)], 11)[0], { n: 1, text: 'hi' });
+  assert.equal(readThread(tw(4, 4, 4), 11), null, 'more slides than there are');
+  assert.equal(readThread(tw(4, 4, 2), 11), null, 'fewer slides than there are');
+  assert.equal(readThread(tw(5, 3, 3), 11), null, 'X takes 4 pictures a tweet');
+  assert.equal(readThread(tw(0, 4, 4, 3), 11), null);
+  assert.deepEqual(readThread([{ n: '4', text: 'a' }, ...tw(4, 3)], 11)[0], { n: 4, text: 'a' }, 'a number sent as text still counts');
+  assert.equal(readThread([{ n: 2.5, text: 'a' }, ...tw(4, 4.5)], 11), null);
+  assert.equal(readThread('nope', 11), null);
+  assert.equal(readThread([], 11), null);
+  assert.deepEqual(defaultThread(11), [{ n: 4, text: '' }, { n: 4, text: '' }, { n: 3, text: '' }]);
+  assert.deepEqual(defaultThread(8).map((t) => t.n), [4, 4]);
+});
+
+test('the laptop\'s thread rides on the draft; a bad one is dropped, never a refusal', () => {
+  const base = { slides: ids(11), ig: ids(10), pdf: id(900), caption: 'hi' };
+  assert.deepEqual(readCarouselDraft({ ...base, x: tw(4, 4, 3) }, ok).x, tw(4, 4, 3));
+  assert.equal(readCarouselDraft({ ...base, x: tw(4, 4, 4) }, ok).x, null);
+  assert.equal(readCarouselDraft(base, ok).x, null);
+  const work = { drafts: [{ v: 1, driveId: id(900), slides: ids(11), ig: ids(10), x: tw(3, 4, 4), at: 1 }] };
+  assert.deepEqual(approve(readRecord({ id: 'c1', kind: 'carousel', day: '2026-12-15' }), work, 1, new Set(), NOW).approved.x, tw(3, 4, 4));
+});
+
+test('whose thread: his saved one for this version, else Claude\'s, else 4 a tweet', () => {
+  const draft = { v: 2, slides: ids(11), x: tw(3, 4, 4) };
+  const mine = { v: 2, thread: tw(2, 4, 4, 1) };
+  assert.deepEqual(threadFor(mine, draft), { thread: tw(2, 4, 4, 1), by: 'you' });
+  assert.deepEqual(threadFor({ ...mine, v: 1 }, draft), { thread: tw(3, 4, 4), by: 'claude' }, 'his v1 thread is not for v2');
+  assert.deepEqual(threadFor({ v: 2, thread: tw(4, 4) }, draft).by, 'claude', 'a saved split that no longer fits is ignored');
+  assert.deepEqual(threadFor(null, { ...draft, x: null }), { thread: defaultThread(11), by: 'auto' });
+  assert.deepEqual(threadFor(null, null).thread, []);
+});
+
+test('an empty tweet posts the caption (first) or its number; over 280 is a problem', () => {
+  const t = [{ n: 4, text: '' }, { n: 4, text: 'Second' }, { n: 3, text: '' }];
+  assert.deepEqual(threadTexts(t, 'Caption'), ['Caption', 'Second', '3/3']);
+  assert.deepEqual(threadProblems(t, 'Caption'), []);
+  assert.deepEqual(threadProblems([{ n: 4, text: 'x'.repeat(281) }, { n: 4, text: '' }, { n: 3, text: 'y'.repeat(300) }], 'c'), ['Tweet 1 on X is over 280 characters.', 'Tweet 3 on X is over 280 characters.']);
+  // X counts a link as 23 characters, whatever its length.
+  assert.deepEqual(threadProblems([{ n: 11, text: `${'a'.repeat(250)} https://example.com/${'p'.repeat(80)}` }], 'c'), []);
+  assert.equal(fitX('Short.'), 'Short.');
+});
+
+test('the thread can change until any of it is sending or out on X', () => {
+  assert.equal(threadOpen(undefined), true);
+  assert.equal(threadOpen({ state: 'waiting' }), true);
+  assert.equal(threadOpen({ state: 'staged', stage: { mediaIds: ['m1'], ready: true } }), true);
+  assert.equal(threadOpen({ state: 'failed', error: 'upload broke' }), true);
+  assert.equal(threadOpen({ state: 'working' }), false);
+  assert.equal(threadOpen({ state: 'posted' }), false);
+  assert.equal(threadOpen({ state: 'failed', stage: { posted: ['t1'] } }), false, 'half a thread is out');
+  assert.equal(threadOpen({ state: 'skipped' }), false);
 });

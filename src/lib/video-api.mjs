@@ -17,6 +17,7 @@
 //   POST video/takeback       takes the yes back, while nothing has gone out
 //   POST video/notyet         sends a fix note to the laptop
 //   POST video/caption        the one caption used everywhere
+//   POST video/xthread        a carousel's X thread: which slides go in each tweet, and its words (until X posts)
 //   POST video/script         your edits to the script (until a draft exists)
 //   POST video/footage        looks in his Drive Raw folder for this day's footage now, and wakes the laptop
 //   POST video/footage/use    this Raw/ file is the day's footage (when its name doesn't say the day)
@@ -30,18 +31,19 @@
 //   /api/worker/*             the laptop (worker-api.mjs), with its own secret
 //
 // Env (Cloudflare Pages → Settings):
-//   ADMIN_KV      video:<id>, work:<id>, video:index, ideas, ideas:dismissed, laptop:seen
+//   ADMIN_KV      video:<id>, work:<id>, xthread:<id>, video:index, ideas, ideas:dismissed, laptop:seen
 //   VIDEO_SECRET  a long random string; the same value as the GitHub secret the job workflow uses
 //   The files live in your Google Drive (Drafts folder, written by the laptop); see drive.mjs.
 //   YouTube and Instagram: see youtube.mjs and instagram.mjs
 import { HttpError } from './http-error.mjs';
-import { ADMIN_ORIGIN, xLength } from './notes-core.mjs';
+import { ADMIN_ORIGIN } from './notes-core.mjs';
 import {
   VIDEO_PLATFORMS, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, footageMatches, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, OPTIONAL, shortSlides, youtubeSlides, X_PER_POST,
+  fitX, threadFor, threadTexts, threadProblems, threadOpen, readThread,
 } from './video-core.mjs';
 import { runNudges, sendTestMail, ownSlug } from './worker-api.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -56,6 +58,7 @@ const TICK_DAYS = 14;
 const CALENDAR_DAYS = 35;
 const recKey = (id) => `video:${id}`;
 const workKey = (id) => `work:${id}`;
+const threadKey = (id) => `xthread:${id}`; // his X thread for a carousel, written only here (video-core: X threads)
 const IDEAS_KEY = 'ideas';
 const DISMISSED_KEY = 'ideas:dismissed';
 const SEEN_KEY = 'laptop:seen';
@@ -86,6 +89,7 @@ async function putRecord(env, id, rec) {
 async function dropRecord(env, id) {
   await kv(env).delete(recKey(id));
   await kv(env).delete(workKey(id));
+  await kv(env).delete(threadKey(id));
   const index = await readIndex(env);
   if (index[id]) { delete index[id]; await kv(env).put(INDEX_KEY, JSON.stringify(index)); }
 }
@@ -218,6 +222,20 @@ async function signedLink(env, key, now) {
   return `${ADMIN_ORIGIN}/api/video-file?${new URLSearchParams({ k: key, e: String(exp), s: await signFile(env.VIDEO_SECRET, key, exp) })}`;
 }
 /** Slides in X posts of 4: [[a,b,c,d],[e,f,g,h],...]. */
+/**
+ * The tweets of a carousel's X thread: the uploaded pictures (in slide order) split as the thread
+ * says, each with its words. If the split doesn't cover the pictures (it always should), 4 a post.
+ */
+export function threadParts(saved, approved, mediaIds, first) {
+  const { thread } = threadFor(saved, approved);
+  const texts = threadTexts(thread, first);
+  if (thread.reduce((n, t) => n + t.n, 0) !== mediaIds.length) {
+    const groups = xChunks(mediaIds);
+    return groups.map((ids, i) => ({ text: i === 0 ? first : `${i + 1}/${groups.length}`, mediaIds: ids }));
+  }
+  let at = 0;
+  return thread.map((t, i) => ({ text: texts[i], mediaIds: mediaIds.slice(at, (at += t.n)) }));
+}
 export const xChunks = (list) => Array.from({ length: Math.ceil(list.length / X_PER_POST) }, (_, i) => list.slice(i * X_PER_POST, (i + 1) * X_PER_POST));
 
 /**
@@ -225,7 +243,7 @@ export const xChunks = (list) => Array.from({ length: Math.ceil(list.length / X_
  * slot ('check'), so no single run needs more than Cloudflare's 50 outside calls.
  *   Instagram  the short cut (10 at most) as a carousel
  *   LinkedIn   the PDF as a swipeable document
- *   X          every slide, 4 to a post, as a thread
+ *   X          every slide as a thread: his split and words (xthread:<id>), else Claude's, else 4 a post
  *   YouTube    the square copies (else the short cut) as a picture post (posted at the slot; refused = skipped)
  */
 async function carouselStep(env, rec, p, kind, post, st, now, posting) {
@@ -281,8 +299,7 @@ async function carouselStep(env, rec, p, kind, post, st, now, posting) {
       return { state: 'staged', stage: { mediaIds, ready: true, checked: now } };
     }
     if (now < rec.at) return { ...post, stage: { ...st, checked: now } };
-    const groups = xChunks(st.mediaIds || []);
-    const parts = groups.map((mediaIds, i) => ({ text: i === 0 ? c.x : `${i + 1}/${groups.length}`, mediaIds }));
+    const parts = threadParts(await readJsonKey(env, threadKey(rec.id), null), a, st.mediaIds || [], c.x);
     posting();
     try {
       const ids = await xapi.postPictureThread(env, login, parts, { progress: st.posted || [] });
@@ -399,15 +416,6 @@ const longText = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
-/** X takes 280 characters: the one caption, cut at the last full sentence (or word) that fits. */
-export function fitX(caption) {
-  const c = String(caption || '').trim();
-  if (xLength(c) <= 280) return c;
-  const room = c.slice(0, 270);
-  const end = Math.max(room.lastIndexOf('. '), room.lastIndexOf('? '), room.lastIndexOf('! '));
-  if (end > 80) return room.slice(0, end + 1);
-  return `${room.slice(0, room.lastIndexOf(' ')).trim()}…`;
-}
 /** The posting job's per-platform captions, all from the one caption (PRD: one caption everywhere). */
 export const captionsFor = (video) => cleanCaptions({
   youtubeTitle: oneLine(video.title, LIMITS.youtubeTitle).replace(/[<>]/g, ''),
@@ -434,6 +442,17 @@ function shape(video, work) {
   // Why the laptop could not make it (shown on the day; final = it gave up).
   if (work.problem?.text) out.problem = { text: work.problem.text, final: !!work.problem.final, at: work.problem.at || 0 };
   return out;
+}
+/** The draft a carousel's X thread is for: the approved one, else the newest. { v, slides, x } or null */
+const threadDraft = (video, work) => (video.approved ? video.approved : latestDraft(work));
+/** What the admin shows of a carousel's X thread: { v, thread, by, first, open } or null. */
+async function threadView(env, video, work) {
+  const draft = threadDraft(video, work);
+  if (!draft?.slides?.length) return null;
+  const { thread, by } = threadFor(await readJsonKey(env, threadKey(video.id), null), draft);
+  // first: what an empty first tweet posts (the caption, cut to fit X).
+  const first = video.approved ? video.captions.x : fitX(video.caption || draft.caption || '');
+  return { v: draft.v, thread, by, first, open: !video.approved || threadOpen(video.posts.X) };
 }
 const scriptOf = (video, work) => (video.scriptEdit ? { ...(work.script || {}), text: video.scriptEdit } : work.script || null);
 const refuse = (e) => { if (e instanceof VideoError) throw new HttpError(409, e.message); throw e; };
@@ -475,7 +494,9 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const video = await requireVideo(env, id);
       const work = await getWork(env, id);
       const s = shape(video, work);
-      return json({ video: s, work: { script: kindOf(video) === 'carousel' ? null : scriptOf(video, work), drafts: s.drafts }, word: s.word });
+      const out = { video: s, work: { script: kindOf(video) === 'carousel' ? null : scriptOf(video, work), drafts: s.drafts }, word: s.word };
+      if (kindOf(video) === 'carousel') out.x = await threadView(env, video, work);
+      return json(out);
     }
     case 'GET video/file': {
       const id = q.get('id') || '';
@@ -537,6 +558,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       if (!next.caption && kind === 'carousel') next.caption = longText((work.drafts || []).find((d) => d.v === next.approved.v)?.caption, 3000);
       next.captions = captionsFor(next);
       const problems = captionProblems(next.captions, PLATFORMS[kind], kind);
+      if (kind === 'carousel') problems.push(...threadProblems(threadFor(await readJsonKey(env, threadKey(id), null), next.approved).thread, next.captions.x));
       if (!next.caption) problems.unshift('Write the caption first.');
       if (problems.length) throw new HttpError(400, problems.join(' '));
       const conn = await connections(env);
@@ -597,6 +619,24 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       video.caption = longText(body.caption, 3000);
       await putRecord(env, body.id, video);
       return json({ video: shape(video, await getWork(env, body.id)) });
+    }
+    case 'POST video/xthread': {
+      // { id, v, thread: [{ n, text }] }: kept apart from video:<id>, so it can change after Approve
+      // while the posting job writes the record. Only the X words and split change; nothing re-uploads.
+      const body = await readJson(request);
+      const video = await requireVideo(env, body.id);
+      if (kindOf(video) !== 'carousel') throw new HttpError(409, 'Only a carousel goes to X as a thread.');
+      const work = await getWork(env, body.id);
+      const draft = threadDraft(video, work);
+      if (!draft?.slides?.length) throw new HttpError(409, 'There are no slides yet.');
+      if (Number(body.v) !== draft.v) throw new HttpError(409, `This is for v${draft.v} now. Reload to see it.`);
+      if (video.approved && !threadOpen(video.posts.X)) throw new HttpError(409, 'The thread has started going out on X, so it can no longer change.');
+      const thread = readThread(body.thread, draft.slides.length);
+      if (!thread) throw new HttpError(400, `The tweets must cover all ${draft.slides.length} slides in order, 1 to ${X_PER_POST} slides each.`);
+      const problems = threadProblems(thread, video.approved ? video.captions.x : fitX(video.caption || draft.caption || ''));
+      if (problems.length) throw new HttpError(400, problems.join(' '));
+      await kv(env).put(threadKey(video.id), JSON.stringify({ v: draft.v, thread, at: now }));
+      return json({ x: await threadView(env, video, work) });
     }
     case 'POST video/script': {
       const body = await readJson(request);
