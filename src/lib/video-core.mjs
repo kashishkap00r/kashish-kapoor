@@ -116,7 +116,7 @@ export function captionProblems(c, platforms, kind = 'video') {
 /** Cloudflare sends at most 100 MB in one request: a bigger file can't reach YouTube, Instagram, LinkedIn or X. */
 export const POST_MAX_BYTES = 95_000_000;
 export const BRIEF_MAX = 6000; // the owner's angle for a video: links + how he is thinking about it
-export const emptyRecord = () => ({ id: '', kind: 'video', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
+export const emptyRecord = () => ({ id: '', kind: 'video', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], rawPick: null, created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
 export function readRecord(raw) {
   if (!raw) return emptyRecord();
   try {
@@ -134,6 +134,8 @@ export function readRecord(raw) {
       scriptFinal: r.scriptFinal === true,
       approved: r.approved && typeof r.approved === 'object' ? r.approved : null,
       notYet: Array.isArray(r.notYet) ? r.notYet : [],
+      // A Drive Raw/ file he picked as this day's footage (its name did not say the day).
+      rawPick: cleanPick(r.rawPick),
       created: Number(r.created) || 0,
       // The posting job's fields.
       file: r.file && typeof r.file === 'object' ? r.file : null,
@@ -144,6 +146,24 @@ export function readRecord(raw) {
       posts: r.posts && typeof r.posts === 'object' ? r.posts : {},
     };
   } catch { return emptyRecord(); }
+}
+
+function cleanPick(p) {
+  if (!p || typeof p !== 'object' || !/^[A-Za-z0-9_-]{10,200}$/.test(String(p.driveId || ''))) return null;
+  return { driveId: String(p.driveId), name: oneLine(p.name, 200), at: Number(p.at) || 0 };
+}
+
+/**
+ * Does a footage file belong to this day? The same rule as the laptop (worker.py matches_video):
+ * the name has the note slug, or the day year-first (2026-12-17, 20261217) or day-first the way
+ * he saves files (17-12-2026, 17_12_2026, 17.12.2026, 17122026).
+ */
+export function footageMatches(name, day, slug) {
+  const n = String(name || '');
+  const [y, m, d] = String(day || '').split('-');
+  if (!y || !m || !d) return false;
+  const days = [`${y}-${m}-${d}`, `${y}${m}${d}`, `${d}-${m}-${y}`, `${d}_${m}_${y}`, `${d}.${m}.${y}`, `${d}${m}${y}`];
+  return (!!slug && n.toLowerCase().includes(String(slug).toLowerCase())) || days.some((x) => n.includes(x));
 }
 
 /** A short form of a record for the calendar (no captions). */

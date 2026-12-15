@@ -71,7 +71,7 @@ let undoTimer = 0;
 const S = { today: '', time: DEFAULT_TIME, videos: [], ideas: [], laptopSeen: 0, loaded: false, view: null, screen: 'cal', sheet: '', day: '', err: '', undo: null, find: '', kind: 'video' };
 let allNotes = null; // the site's /notes/list.json notes, fetched once when an empty day first opens
 /** The open watch sheet: one video, its detail from GET video?id=, and what is being asked. */
-const W = { id: '', d: null, ask: false, notyet: false, clear: false, move: false, busy: false, err: '', msg: '' };
+const W = { id: '', d: null, ask: false, notyet: false, clear: false, move: false, busy: false, err: '', msg: '', footage: null };
 
 const say = (text, bad = false) => { msgEl.textContent = text; msgEl.className = `vx-msg${bad ? ' bad' : ''}`; };
 const isOn = () => document.body.classList.contains('videos-on');
@@ -321,7 +321,7 @@ async function undoIdea() {
 
 /* ─── The watch sheet: the video large, one caption, Approve in two taps, Not yet, Take back ─── */
 async function openWatch(id) {
-  Object.assign(W, { id, d: null, ask: false, notyet: false, clear: false, move: false, err: '', msg: '' });
+  Object.assign(W, { id, d: null, ask: false, notyet: false, clear: false, move: false, err: '', msg: '', footage: null });
   S.sheet = 'watch'; S.day = ''; S.err = '';
   paintSheet();
   await reloadWatch();
@@ -392,7 +392,7 @@ function watchHTML() {
     const out = Object.values(v.posts || {}).some((s) => s.state === 'posted' || s.state === 'working');
     body = `<p class="vx-sub">A post didn’t go out. The others are fine.</p>${postList}${out || past ? '' : '<button type="button" class="vx-ghost vx-wide" data-act="takeback">Take back</button><p class="k">Nothing has gone out yet, so you can take it back and approve again.</p>'}`;
   } else if (word === 'shoot') {
-    body = '<p class="vx-sub">Script ready. Shoot it, then Claude takes the footage from there.</p><button type="button" class="vx-ghost vx-wide" data-act="scripts">Read the script</button>';
+    body = `<p class="vx-sub">Script ready. Shoot it, upload it to Google Drive’s Raw folder, then Claude takes the footage from there.</p><button type="button" class="vx-ghost vx-wide" data-act="scripts">Read the script</button><button type="button" class="vx-btn vx-wide" data-act="footage">${W.footage ? 'Look again' : 'Look in Drive for my footage'}</button>${footageHTML(v)}`;
   } else if (word === 'script') {
     body = '<p class="vx-sub">Claude is writing the script. It shows under Scripts when it’s ready.</p>';
   } else if (word === 'editing') {
@@ -431,6 +431,38 @@ function slidesHTML(d, v) {
     html += `<div class="vx-sl"><span class="k">Instagram + YouTube cut · ${draft.ig}</span><small>${esc(drop)}</small></div>${strip('ig', draft.ig)}`;
   }
   return html;
+}
+
+/* ─── Footage: what is in Drive Raw/ for this day, right now ─── */
+const mb = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+const fileLine = (f) => `<b>${esc(f.name)}</b> · ${mb(f.size)} · uploaded ${esc(f.at ? `${dayShort(new Date(f.at + 5.5 * HOUR).toISOString().slice(0, 10))}, ${clock(f.at)}` : '')}`;
+const dayFirst = (ymd) => ymd.split('-').reverse().join('-'); // 2026-12-17 → 17-12-2026, the way he names files
+
+function footageHTML(v) {
+  const f = W.footage;
+  if (!f) return '';
+  const away = !f.laptopSeen || Date.now() - f.laptopSeen > 45 * 60e3;
+  const laptop = away
+    ? `<p class="k">Your laptop was last seen ${f.laptopSeen ? `at ${esc(clock(f.laptopSeen))}` : 'a while ago'}. It copies the footage in when it’s back on.</p>`
+    : '<p class="k">Your laptop has been told to look now. The day turns to “editing” once it has the file (a big file takes a few minutes to copy).</p>';
+  if (f.raw) return '<p class="vx-ok" role="status">The laptop already has the footage. Claude is editing.</p>';
+  if (!f.folder) return '<p class="vx-err" role="alert">There is no folder called Raw on the Google Drive connected under Accounts, or shared with it. Make one with that name, upload the video into it, then look again.</p>';
+  const name = `${dayFirst(v.day)}.mp4`;
+  const found = f.files.filter((x) => x.match);
+  if (found.length) return `<div class="vx-foot" role="status"><p class="vx-ok">Found it: ${found.map(fileLine).join('<br>')}</p>${laptop}</div>`;
+  const picked = f.picked && f.files.find((x) => x.id === f.picked.driveId);
+  if (picked) return `<div class="vx-foot" role="status"><p class="vx-ok">Using ${fileLine(picked)}</p>${laptop}</div>`;
+  if (!f.files.length) {
+    return `<div class="vx-foot" role="status"><p class="vx-sub">Raw is empty. A file shows here only once its upload has finished, so if it’s still uploading, wait and look again.</p><p class="k">Check it went into a folder called Raw on the Google account connected under Accounts, or one shared with it (not Drafts, not another folder).</p></div>`;
+  }
+  const rows = f.files.map((x) => `<li><span>${fileLine(x)}</span><button type="button" class="vx-ghost" data-act="usefootage" data-file="${esc(x.id)}">Use this</button></li>`).join('');
+  return `<div class="vx-foot" role="status"><p class="vx-sub">Nothing in Raw is named for ${esc(dayShort(v.day))}. Is it one of these? (Or rename it ${esc(name)} in Drive.)</p><ul class="vx-files">${rows}</ul></div>`;
+}
+
+async function lookForFootage(fileId) {
+  await watchAct(async () => {
+    W.footage = await api(fileId ? 'video/footage/use' : 'video/footage', fileId ? { id: W.id, fileId } : { id: W.id });
+  });
 }
 
 async function approveYes() {
@@ -581,6 +613,8 @@ function onClick(e) {
     move: () => { W.move = true; paintSheet(); },
     moveno: () => { W.move = false; paintSheet(); },
     moveyes: moveDay,
+    footage: () => lookForFootage(),
+    usefootage: () => lookForFootage(el.dataset.file),
     retry: retryPost,
     testmail: () => testMail(el),
     script: () => saveScript(el.dataset.id),

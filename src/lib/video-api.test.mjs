@@ -17,7 +17,7 @@ async function bytesOf(body) {
 }
 // Google Drive, as far as the site sees it: the files the laptop uploads as drafts. The site only reads.
 function fakeDrive() {
-  return { files: new Map(), n: 0 };
+  return { files: new Map(), n: 0, raw: [] };
 }
 async function driveFetch(d, u, method, init) {
   const res = (x, st = 200, h = {}) => new Response(JSON.stringify(x), { status: st, headers: { 'Content-Type': 'application/json', ...h } });
@@ -25,6 +25,13 @@ async function driveFetch(d, u, method, init) {
   if (auth !== 'Bearer dt') return res({ error: { message: 'bad token' } }, 401);
   if (method !== 'GET') return res({ error: { message: 'read-only: the site must not change Drive' } }, 403);
   const meta = (id, f) => ({ id, name: f.name, size: String(f.size ?? f.data.length), mimeType: f.type, trashed: !!f.trashed, parents: [], modifiedTime: new Date(f.modified).toISOString() });
+  if (u.pathname === '/drive/v3/files') {
+    // A search: the Raw folder at the top of My Drive, or the files in it (d.raw: null = no folder).
+    const q = u.searchParams.get('q') || '';
+    if (/^name = 'Raw' and mimeType/.test(q)) return res({ files: d.raw ? [{ id: 'RawFolder0001' }] : [] });
+    if (/^'RawFolder0001' in parents/.test(q)) return res({ files: (d.raw || []).map((f) => ({ mimeType: 'video/mp4', size: '5000000', createdTime: new Date().toISOString(), ...f })) });
+    return res({ files: [] });
+  }
   const m = /^\/drive\/v3\/files\/([\w-]+)$/.exec(u.pathname);
   if (!m) return null;
   const f = d.files.get(m[1]);
@@ -801,4 +808,78 @@ test('test email route: says which settings are missing instead of failing quiet
   const r = await api('POST', 'video/testmail', {});
   assert.equal(r.status, 503);
   assert.match(r.body.error, /EMAIL_TOKEN/);
+});
+
+/* ─── Look in Drive for my footage ─── */
+test('footage: finds a Raw file named for the day (day-first, the way he saves it) and wakes the laptop', async () => {
+  const id = await filled();
+  setWork(id, [], { raw: 'none' });
+  const [y, m, d] = DAY.split('-');
+  drive.raw = [{ id: 'RawFileMatch01', name: `${d}-${m}-${y}.mp4` }, { id: 'RawFileOther01', name: 'holiday.mov' }];
+  const r = await api('POST', 'video/footage', { id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.folder, true);
+  assert.deepEqual(r.body.files.map((f) => [f.name, f.match]), [[`${d}-${m}-${y}.mp4`, true], ['holiday.mov', false]]);
+  assert.ok(Number(env.ADMIN_KV.m.get('laptop:wake')) > 0, 'the laptop is told to look now');
+  assert.equal(raw(id).rawPick ?? null, null, 'looking alone picks nothing');
+});
+
+test('footage: the note slug in the name also matches; no Raw folder and an empty one say so', async () => {
+  const id = await filled();
+  setWork(id, [], { raw: 'none' });
+  drive.raw = [{ id: 'RawFileSlug001', name: 'Foxconn take 2.MOV' }, { id: 'RawFileNotes01', name: 'notes.txt', mimeType: 'text/plain' }];
+  let r = await api('POST', 'video/footage', { id });
+  assert.deepEqual(r.body.files.map((f) => [f.name, f.match]), [['Foxconn take 2.MOV', true]], 'not-video files are left out');
+  drive.raw = [];
+  r = await api('POST', 'video/footage', { id });
+  assert.deepEqual([r.body.folder, r.body.files], [true, []]);
+  drive.raw = null;
+  r = await api('POST', 'video/footage', { id });
+  assert.equal(r.body.folder, false);
+});
+
+test('footage/use: picks a misnamed Raw file for the day; the laptop gets it in the queue', async () => {
+  const id = await filled();
+  setWork(id, [], { raw: 'none' });
+  drive.raw = [{ id: 'RawFileIEA0001', name: 'IEA final.mp4' }];
+  const bad = await api('POST', 'video/footage/use', { id, fileId: 'NotInRaw00001' });
+  assert.equal(bad.status, 404);
+  const r = await api('POST', 'video/footage/use', { id, fileId: 'RawFileIEA0001' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.picked.driveId, r.body.picked.name], ['RawFileIEA0001', 'IEA final.mp4']);
+  assert.equal(raw(id).rawPick.driveId, 'RawFileIEA0001');
+  const { workerRequest } = await import('./worker-api.mjs');
+  env.WORKER_SECRET = SECRET;
+  const q = await (await workerRequest(new Request(`${ORIGIN}/api/worker/queue`, { headers: { Authorization: `Bearer ${SECRET}` } }), env, 'queue')).json();
+  assert.deepEqual(q.rawPicks.map((x) => [x.id, x.day, x.driveId, x.name]), [[id, DAY, 'RawFileIEA0001', 'IEA final.mp4']]);
+  const w = await (await workerRequest(new Request(`${ORIGIN}/api/worker/wake`, { headers: { Authorization: `Bearer ${SECRET}` } }), env, 'wake')).json();
+  assert.ok(w.at > 0);
+  // Once the footage is in, the pick drops out of the queue.
+  setWork(id, [], { raw: 'in' });
+  const q2 = await (await workerRequest(new Request(`${ORIGIN}/api/worker/queue`, { headers: { Authorization: `Bearer ${SECRET}` } }), env, 'queue')).json();
+  assert.deepEqual(q2.rawPicks, []);
+});
+
+test('footage: refused for a carousel and for an approved video', async () => {
+  const c = await api('POST', 'video/fill', { day: DAY2, noteSlug: 'gold', title: 'Gold', kind: 'carousel' });
+  assert.equal((await api('POST', 'video/footage', { id: c.body.video.id })).status, 409);
+  const id = await readyVideo();
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  assert.equal((await api('POST', 'video/footage', { id })).status, 409);
+});
+
+test('queue: a dated file in any Raw folder goes to the laptop by its Drive id, with no button press', async () => {
+  const id = await filled();
+  setWork(id, [], { raw: 'none' });
+  const [y, m, d] = DAY.split('-');
+  drive.raw = [{ id: 'RawFileAuto001', name: `${d}-${m}-${y}.mp4` }, { id: 'RawFileOther01', name: 'holiday.mov' }];
+  const { workerRequest } = await import('./worker-api.mjs');
+  env.WORKER_SECRET = SECRET;
+  const ask = async () => (await (await workerRequest(new Request(`${ORIGIN}/api/worker/queue`, { headers: { Authorization: `Bearer ${SECRET}` } }), env, 'queue')).json()).rawPicks;
+  assert.deepEqual((await ask()).map((x) => [x.id, x.driveId]), [[id, 'RawFileAuto001']]);
+  setWork(id, [], { raw: 'in' });
+  assert.deepEqual(await ask(), [], 'footage in: nothing more to copy');
+  setWork(id, [], { raw: 'none' });
+  env.ADMIN_KV.m.delete('drive:login');
+  assert.deepEqual(await ask(), [], 'Drive not connected: the queue still answers');
 });

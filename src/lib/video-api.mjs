@@ -18,6 +18,8 @@
 //   POST video/notyet         sends a fix note to the laptop
 //   POST video/caption        the one caption used everywhere
 //   POST video/script         your edits to the script (until a draft exists)
+//   POST video/footage        looks in Drive Raw/ for this day's footage now, and wakes the laptop
+//   POST video/footage/use    this Raw/ file is the day's footage (when its name doesn't say the day)
 //   POST video/clear          empties a day (not once approved)
 //   POST video/retry          puts failed posts back in line
 //   POST ideas/dismiss, ideas/undo
@@ -38,10 +40,10 @@ import {
   VIDEO_PLATFORMS, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
-  todayIST, canFill, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
+  todayIST, canFill, footageMatches, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, OPTIONAL, shortSlides, youtubeSlides, X_PER_POST,
 } from './video-core.mjs';
-import { runNudges, sendTestMail } from './worker-api.mjs';
+import { runNudges, sendTestMail, ownSlug } from './worker-api.mjs';
 import * as linkedin from './linkedin.mjs';
 import * as xapi from './x.mjs';
 import * as youtube from './youtube.mjs';
@@ -57,6 +59,8 @@ const workKey = (id) => `work:${id}`;
 const IDEAS_KEY = 'ideas';
 const DISMISSED_KEY = 'ideas:dismissed';
 const SEEN_KEY = 'laptop:seen';
+const WAKE_KEY = 'laptop:wake'; // when he last asked the laptop to look now (it checks every 30 s while idle)
+const RAW_FOLDER = 'Raw'; // any folder named Raw the Drive login sees: its own (kkdrive:Raw) or shared with it
 const FILE_LINK_MS = 6 * 3600 * 1000;
 const YT_PRIVATE_GRACE_MS = 30 * 60 * 1000;
 
@@ -618,6 +622,29 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const next = { ...video, day };
       await putRecord(env, video.id, next);
       return json({ video: shape(next, await getWork(env, video.id)) });
+    }
+    case 'POST video/footage':
+    case 'POST video/footage/use': {
+      const body = await readJson(request);
+      const video = await requireVideo(env, body.id);
+      if (kindOf(video) === 'carousel') throw new HttpError(409, 'This day is a carousel: it needs no footage.');
+      if (video.approved) throw new HttpError(409, 'It is approved already.');
+      const work = await getWork(env, video.id);
+      const files = await drive.listVideos(env, await drive.requireLogin(env), RAW_FOLDER);
+      let next = video;
+      if (key === 'POST video/footage/use' && work.raw !== 'in') {
+        const file = (files || []).find((f) => f.id === String(body.fileId || ''));
+        if (!file) throw new HttpError(404, 'That file is not in Drive Raw/ any more. Look again.');
+        next = { ...video, rawPick: { driveId: file.id, name: file.name, at: now } };
+        await putRecord(env, video.id, next);
+      }
+      // The laptop is told to look now, not at its next 5-minute round.
+      if (work.raw !== 'in') await kv(env).put(WAKE_KEY, String(now));
+      return json({
+        folder: files !== null,
+        files: (files || []).slice(0, 20).map((f) => ({ ...f, match: footageMatches(f.name, video.day, video.noteSlug || ownSlug(video.title, video.id)) })),
+        picked: next.rawPick, raw: work.raw === 'in', laptopSeen: Number(await kv(env).get(SEEN_KEY)) || 0,
+      });
     }
     case 'POST video/clear': {
       const { id } = await readJson(request);

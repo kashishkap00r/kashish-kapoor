@@ -11,6 +11,7 @@
 //   POST carousel         a new carousel version: slide, Instagram-cut and PDF Drive ids + caption
 //   POST problem          the laptop could not make something: a plain reason (final = gave up)
 //   POST heartbeat        the laptop is alive (written at most once per 30 minutes)
+//   GET  wake             when he last pressed "Look in Drive now" (the laptop looks between rounds)
 // Tick hook (called from the posting job): runNudges(env, now) emails the owner once per event.
 // Calendar feed: icsRequest(request, env) → GET calendar.ics?k=<ICS_SECRET>.
 //
@@ -22,15 +23,17 @@
 // binding, so mail goes through the Email Sending REST API.
 
 import { HttpError } from './http-error.mjs';
+import * as drive from './drive.mjs';
 import {
   isId, isDay, slotAt, addDays, todayIST, recentIds, latestDraft, scriptReady, dayWord, sameSecret, ist, DEFAULT_TIME,
-  kindOf, readCarouselDraft, VideoError,
+  kindOf, readCarouselDraft, VideoError, footageMatches,
 } from './video-core.mjs';
 
 const INDEX_KEY = 'video:index';
 const IDEAS_KEY = 'ideas';
 const DISMISSED_KEY = 'ideas:dismissed';
 const SEEN_KEY = 'laptop:seen';
+const WAKE_KEY = 'laptop:wake';
 const MAX_IDEAS = 10;
 const SEEN_GAP_MS = 30 * 60 * 1000;
 const LIVE_DAYS = 14; // videos further back than this are finished: no queue work, no nudges
@@ -122,6 +125,7 @@ function queueOf(items) {
   const feedback = [];
   const toCarousel = [];
   const carouselFixes = [];
+  const rawPicks = [];
   for (const { id, rec, work } of items) {
     const kind = kindOf(rec);
     const base = { id, day: rec.day, noteSlug: rec.noteSlug || ownSlug(rec.title, id), title: rec.title };
@@ -151,6 +155,8 @@ function queueOf(items) {
       else if (!newest) toCarousel.push({ ...base, ...retry });
       continue;
     }
+    // A Drive Raw/ file he picked for this day: the laptop copies it in by its file id.
+    if (rec.rawPick?.driveId && work.raw !== 'in' && !rec.approved) rawPicks.push({ ...base, driveId: line(rec.rawPick.driveId, 200), name: line(rec.rawPick.name, 200) });
     const script = rec.scriptEdit || work.script?.text || '';
     if (!paused && !rec.scriptEdit && !scriptReady(work.script)) toScript.push({ ...base, ...retry });
     // A cut with "Not yet" notes is listed under fixes only (never toEdit), so the next cut is
@@ -167,20 +173,41 @@ function queueOf(items) {
   toCarousel.sort(byDay);
   carouselFixes.sort(byDay);
   feedback.sort((a, b) => a.at - b.at);
-  return { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes };
+  return { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks };
 }
 
 /* ─── Worker routes ─── */
 
+/**
+ * Footage in any Drive folder called Raw (his own or one shared with the Drive login) whose name
+ * has the day: added to rawPicks, so the laptop copies it in by its file id wherever it lives.
+ * Only looks when a video from today on still needs footage. Drive not connected or down: none.
+ */
+async function rawInDrive(env, items, rawPicks, now) {
+  const today = todayIST(now);
+  const waiting = items.filter(({ rec, work }) => kindOf(rec) !== 'carousel' && !rec.approved && work.raw !== 'in' && String(rec.day) >= today);
+  if (!waiting.length || !drive.isSetUp(env)) return;
+  let files;
+  try { files = await drive.listVideos(env, await drive.requireLogin(env), 'Raw'); } catch { return; }
+  for (const { id, rec } of waiting) {
+    const slug = rec.noteSlug || ownSlug(rec.title, id);
+    for (const f of files || []) {
+      if (!footageMatches(f.name, rec.day, slug) || rawPicks.some((p) => p.driveId === f.id)) continue;
+      rawPicks.push({ id, day: rec.day, noteSlug: slug, title: rec.title, ...(rec.noteSlug ? {} : { ownIdea: true }), driveId: f.id, name: line(f.name, 200) });
+    }
+  }
+}
+
 async function queue(request, env, now) {
   const items = await loadAll(env, now);
-  const { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes } = queueOf(items);
+  const { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks } = queueOf(items);
+  await rawInDrive(env, items, rawPicks, now);
   const dismissed = await readJSON(env, DISMISSED_KEY, []);
   const dismissedList = Array.isArray(dismissed) ? dismissed.map((k) => line(k, 200)) : [];
   const ideas = await readJSON(env, IDEAS_KEY, []);
   const shown = (Array.isArray(ideas) ? ideas : []).filter((i) => !dismissedList.includes(i?.key));
   return {
-    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes,
+    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks,
     ideasWanted: Math.max(0, MAX_IDEAS - shown.length),
     dismissed: dismissedList,
   };
@@ -299,6 +326,10 @@ async function heartbeat(request, env, now) {
   return { ok: true };
 }
 
+async function wake(request, env) {
+  return { at: Number(await kv(env).get(WAKE_KEY)) || 0 };
+}
+
 const ROUTES = {
   queue: { method: 'GET', run: queue },
   ideas: { method: 'PUT', run: putIdeas },
@@ -308,6 +339,7 @@ const ROUTES = {
   carousel: { method: 'POST', run: addCarousel },
   problem: { method: 'POST', run: reportProblem },
   heartbeat: { method: 'POST', run: heartbeat },
+  wake: { method: 'GET', run: wake },
 };
 
 /** The worker routes. route is the path after /api/worker/ (e.g. 'queue'). */
