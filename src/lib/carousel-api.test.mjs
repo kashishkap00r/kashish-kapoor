@@ -102,15 +102,16 @@ function addFile(name, type, data = new Uint8Array([1, 2, 3])) {
   return id;
 }
 /** A carousel on DAY with one version from the laptop: `slides` JPEGs (+ an Instagram cut above 10) and a PDF. */
-async function carousel({ slides = 11 } = {}) {
+async function carousel({ slides = 11, square = false } = {}) {
   const r = await api('POST', 'video/fill', { day: DAY, noteSlug: '', title: 'Monsoon and microloans', brief: 'https://example.com/report and my angle', kind: 'carousel' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const id = r.body.video.id;
   const s = Array.from({ length: slides }, (_, i) => addFile(`${String(i + 1).padStart(2, '0')}.jpg`, 'image/jpeg'));
   const ig = slides > 10 ? s.filter((_, i) => i !== 8) : null; // slide 9 dropped for Instagram
   const pdf = addFile('carousel.pdf', 'application/pdf', new Uint8Array([37, 80, 68, 70]));
-  env.ADMIN_KV.m.set(`work:${id}`, JSON.stringify({ drafts: [{ v: 1, driveId: pdf, slides: s, ig, caption: CLAUDE_CAPTION, at: 1 }] }));
-  return { id, slides: s, ig, pdf };
+  const yt = square ? (ig || s).map((_, i) => addFile(`sq-${String(i + 1).padStart(2, '0')}.jpg`, 'image/jpeg', new Uint8Array([83, 81, i]))) : null;
+  env.ADMIN_KV.m.set(`work:${id}`, JSON.stringify({ drafts: [{ v: 1, driveId: pdf, slides: s, ig, yt, caption: CLAUDE_CAPTION, at: 1 }] }));
+  return { id, slides: s, ig, yt, pdf };
 }
 async function runUntilQuiet(now) {
   const did = [];
@@ -235,6 +236,32 @@ test('the job: uploads before the slot, posts everywhere at the slot, once each'
   assert.equal(raw(id).posts.YouTube.url, 'https://www.youtube.com/post/post1');
   assert.equal((await api('GET', `video?id=${id}`)).body.word, 'posted');
   assert.deepEqual(await runUntilQuiet(SLOT + 3600e3), []);
+});
+
+test('the job: YouTube gets the square copies, everyone else the 4:5 slides', async () => {
+  const { id, yt } = await carousel({ square: true });
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  assert.deepEqual(raw(id).approved.yt, yt);
+  platform.igReady = true;
+  await runUntilQuiet(SLOT - PREP_MS + 60e3);
+  calls = [];
+  const did = await runUntilQuiet(SLOT + 60e3);
+  assert.ok(did.includes('YouTube:check:posted'));
+  assert.equal(platform.ytPost.attachments.imageAttachments.length, 10);
+  // The YouTube step read exactly the square files from Drive, never a 4:5 slide.
+  const read = calls.filter((c) => c.startsWith('GET www.googleapis.com/drive/v3/files/')).map((c) => c.split('/').pop());
+  for (const sq of yt) assert.ok(read.includes(sq), `square ${sq} read`);
+  // Instagram still got the 4:5 cut.
+  assert.equal(platform.igMedia.filter((b) => b.is_carousel_item).length, 10);
+  assert.ok(!platform.igMedia.some((b) => yt.some((q) => String(b.image_url || '').includes(q))));
+});
+
+test('approve refuses when a square YouTube slide was deleted from Drive', async () => {
+  const { id, yt } = await carousel({ square: true });
+  files.get(yt[2]).trashed = true;
+  const r = await api('POST', 'video/approve', { id, v: 1 });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /slide was deleted/);
 });
 
 test('the job: YouTube refusing picture posts is skipped, never failed, and the day still reads posted', async () => {

@@ -251,8 +251,9 @@ export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT
  *   work:<id>   written by the laptop: { script: { text, visuals: [{ claim, source, kind }] },
  *               raw: 'none' | 'in', drafts: [{ v, driveId, at }],
  *               problem: { text, final, v, at } | absent (the laptop could not make it) }
- *   A carousel's draft is { v, driveId (the PDF), slides: [driveId], ig: [driveId] | null, caption, at },
- *   and its approval also keeps slides + ig.
+ *   A carousel's draft is { v, driveId (the PDF), slides: [driveId], ig: [driveId] | null,
+ *   yt: [driveId] | null (square 1080x1080 copies for the YouTube picture post), caption, at },
+ *   and its approval also keeps slides + ig + yt.
  * Pure functions only, so the admin, the laptop routes and the posting job agree.
  */
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -291,7 +292,8 @@ export function nextFreeDay(day, taken, now = Date.now()) {
 /**
  * A carousel draft from the laptop, checked in one place (the laptop route and Approve both use it).
  * { slides: [driveId] (7-15), ig: [driveId] (2-10, only when there are more than 10 slides), pdf: driveId,
- *   caption } -> the clean draft fields, or throws VideoError with the reason.
+ *   yt: [driveId] (optional, 2-10 square copies of the short cut, for YouTube), caption }
+ *   -> the clean draft fields, or throws VideoError with the reason.
  */
 export function readCarouselDraft(d, isDriveId) {
   const ids = (a) => (Array.isArray(a) ? a.map(String) : null);
@@ -306,11 +308,20 @@ export function readCarouselDraft(d, isDriveId) {
   } else if (d?.ig != null && !(Array.isArray(d.ig) && d.ig.length === 0)) throw new VideoError(`An Instagram cut is only for more than ${IG_MAX} slides.`);
   const pdf = String(d?.pdf || '');
   if (!isDriveId(pdf)) throw new VideoError('The PDF needs a Google Drive id.');
-  return { driveId: pdf, slides, ig, caption: text(d?.caption, 2200) };
+  // YouTube shows picture posts square, so the laptop may send square copies of the short cut.
+  let yt = null;
+  if (d?.yt != null && !(Array.isArray(d.yt) && d.yt.length === 0)) {
+    yt = ids(d.yt);
+    if (!yt || yt.length < 2 || yt.length > IG_MAX) throw new VideoError(`The square YouTube copies are 2 to ${IG_MAX} slides.`);
+    if (!yt.every(isDriveId)) throw new VideoError('A square YouTube slide has a bad Google Drive id.');
+  }
+  return { driveId: pdf, slides, ig, yt, caption: text(d?.caption, 2200) };
 }
 
 /** The slides that go to Instagram and YouTube (10 at most): the cut, else all of them. */
 export const shortSlides = (a) => (a?.ig?.length ? a.ig : a?.slides || []);
+/** What the YouTube picture post uses: the square copies when the laptop made them, else the short cut. */
+export const youtubeSlides = (a) => (a?.yt?.length ? a.yt : shortSlides(a));
 
 /** The newest draft the laptop has made, or null. */
 export const latestDraft = (work) => (work?.drafts || []).reduce((a, d) => (!a || d.v > a.v ? d : a), null);
@@ -340,7 +351,7 @@ export function approve(video, work, v, taken, now = Date.now()) {
   const day = canFill(video.day, taken, now) ? video.day : nextFreeDay(video.day, taken, now);
   if (!day) throw new VideoError('No free day in the next year.');
   const approved = { v: draft.v, driveId: draft.driveId, at: now };
-  if (kindOf(video) === 'carousel') Object.assign(approved, { slides: draft.slides || [], ig: draft.ig || null });
+  if (kindOf(video) === 'carousel') Object.assign(approved, { slides: draft.slides || [], ig: draft.ig || null, yt: draft.yt || null });
   return { ...video, day, approved, at: slotAt(day) };
 }
 

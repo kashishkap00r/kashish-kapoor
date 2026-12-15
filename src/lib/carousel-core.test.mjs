@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  readRecord, kindOf, readCarouselDraft, shortSlides, approve, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
+  readRecord, kindOf, readCarouselDraft, shortSlides, youtubeSlides, approve, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
   SLIDES_MIN, SLIDES_MAX, IG_MAX,
 } from './video-core.mjs';
 
@@ -23,7 +23,7 @@ test('kind defaults to video and survives a round trip', () => {
 
 test('a carousel draft has 7 to 15 slides, a PDF, and an Instagram cut only above 10', () => {
   const d = readCarouselDraft({ slides: ids(7), pdf: id(900), caption: ' hi ' }, ok);
-  assert.deepEqual(d, { driveId: id(900), slides: ids(7), ig: null, caption: 'hi' });
+  assert.deepEqual(d, { driveId: id(900), slides: ids(7), ig: null, yt: null, caption: 'hi' });
   assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MIN - 1), pdf: id(900) }, ok), VideoError);
   assert.throws(() => readCarouselDraft({ slides: ids(SLIDES_MAX + 1), pdf: id(900) }, ok), VideoError);
   assert.throws(() => readCarouselDraft({ slides: ids(8), pdf: 'bad id!' }, ok), /PDF/);
@@ -36,6 +36,20 @@ test('a carousel draft has 7 to 15 slides, a PDF, and an Instagram cut only abov
   assert.equal(readCarouselDraft({ slides: ids(10), ig: [], pdf: id(900) }, ok).ig, null);
 });
 
+test('a carousel draft may carry 2 to 10 square copies for YouTube', () => {
+  assert.deepEqual(readCarouselDraft({ slides: ids(11), ig: ids(10), yt: ids(10, 50), pdf: id(900) }, ok).yt, ids(10, 50));
+  assert.equal(readCarouselDraft({ slides: ids(8), yt: [], pdf: id(900) }, ok).yt, null);
+  assert.throws(() => readCarouselDraft({ slides: ids(8), yt: ids(11, 50), pdf: id(900) }, ok), /square YouTube copies/);
+  assert.throws(() => readCarouselDraft({ slides: ids(8), yt: [id(50)], pdf: id(900) }, ok), /square YouTube copies/);
+  assert.throws(() => readCarouselDraft({ slides: ids(8), yt: [id(50), 'bad id!'], pdf: id(900) }, ok), /square YouTube slide/);
+});
+
+test('YouTube posts the square copies when there are some, else the short cut', () => {
+  assert.deepEqual(youtubeSlides({ slides: ids(11), ig: ids(10), yt: ids(10, 50) }), ids(10, 50));
+  assert.deepEqual(youtubeSlides({ slides: ids(11), ig: ids(10), yt: null }), ids(10));
+  assert.deepEqual(youtubeSlides({ slides: ids(8), ig: null }), ids(8));
+});
+
 test('approving a carousel keeps its slides and Instagram cut', () => {
   const video = readRecord({ id: 'c1', kind: 'carousel', day: '2026-12-15' });
   const work = { drafts: [{ v: 1, driveId: id(900), slides: ids(11), ig: ids(10), at: 1 }] };
@@ -43,6 +57,9 @@ test('approving a carousel keeps its slides and Instagram cut', () => {
   assert.deepEqual(next.approved.slides, ids(11));
   assert.deepEqual(shortSlides(next.approved), ids(10));
   assert.deepEqual(shortSlides({ slides: ids(8), ig: null }), ids(8));
+  assert.equal(next.approved.yt, null);
+  const sq = approve(video, { drafts: [{ v: 1, driveId: id(900), slides: ids(11), ig: ids(10), yt: ids(10, 50), at: 1 }] }, 1, new Set(), NOW);
+  assert.deepEqual(sq.approved.yt, ids(10, 50));
   // A video's approval stays exactly as before (no slide fields).
   const v = approve(readRecord({ id: 'v1', day: '2026-12-15' }), { drafts: [{ v: 1, driveId: id(900) }] }, 1, new Set(), NOW);
   assert.deepEqual(Object.keys(v.approved).sort(), ['at', 'driveId', 'v']);

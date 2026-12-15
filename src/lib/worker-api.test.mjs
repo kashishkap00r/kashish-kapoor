@@ -527,7 +527,7 @@ test('carousel: v must follow, slides 7-15, Instagram cut above 10, PDF id; clea
   assert.equal(r.status, 200);
   const work = JSON.parse(kv.m.get('work:car11111'));
   assert.equal(work.problem, undefined, 'a new version clears the note');
-  assert.deepEqual(work.drafts[0], { v: 1, driveId: did(99), slides: dids(11), ig: dids(10), caption: 'Swipe', at: NOW });
+  assert.deepEqual(work.drafts[0], { v: 1, driveId: did(99), slides: dids(11), ig: dids(10), yt: null, caption: 'Swipe', at: NOW });
   const q = await (await call(env, 'queue', { method: 'GET' })).json();
   assert.deepEqual(q.toCarousel, [], 'made, so nothing to do until a note');
 });

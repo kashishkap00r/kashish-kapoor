@@ -39,7 +39,7 @@ import {
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
-  kindOf, PLATFORMS, OPTIONAL, shortSlides, X_PER_POST,
+  kindOf, PLATFORMS, OPTIONAL, shortSlides, youtubeSlides, X_PER_POST,
 } from './video-core.mjs';
 import { runNudges, sendTestMail } from './worker-api.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -223,7 +223,7 @@ export const xChunks = (list) => Array.from({ length: Math.ceil(list.length / X_
  *   Instagram  the short cut (10 at most) as a carousel
  *   LinkedIn   the PDF as a swipeable document
  *   X          every slide, 4 to a post, as a thread
- *   YouTube    the short cut as a picture post (posted at the slot; refused = skipped)
+ *   YouTube    the square copies (else the short cut) as a picture post (posted at the slot; refused = skipped)
  */
 async function carouselStep(env, rec, p, kind, post, st, now, posting) {
   const c = rec.captions;
@@ -235,7 +235,7 @@ async function carouselStep(env, rec, p, kind, post, st, now, posting) {
     if (now > rec.at + LATE_MS && !(post.retry && now - post.retry < LATE_MS)) return { ...post, state: 'failed', error: `It was not out by ${ist(rec.at + LATE_MS)} (6 hours after its slot), so it was stopped. Retry sends it now.` };
     const login = await youtube.requireLogin(env);
     const images = [];
-    for (const id of short) images.push(await slideBytes(env, id));
+    for (const id of youtubeSlides(a)) images.push(await slideBytes(env, id));
     try {
       return { state: 'posted', url: await youtube.postPictures(env, login, { text: c.youtube, images }), at: now };
     } catch (e) {
@@ -544,7 +544,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const info = await drive.fileInfo(env, login, next.approved.driveId);
       if (info.trashed) throw new HttpError(409, `That ${kind === 'carousel' ? 'PDF' : 'cut'} was deleted from Google Drive. Ask Claude for a new one with Not yet.`);
       if (kind === 'carousel') {
-        for (const s of new Set([...(next.approved.slides || []), ...(next.approved.ig || [])])) {
+        for (const s of new Set([...(next.approved.slides || []), ...(next.approved.ig || []), ...(next.approved.yt || [])])) {
           if ((await drive.fileInfo(env, login, s)).trashed) throw new HttpError(409, 'A slide was deleted from Google Drive. Ask Claude for a new version with Not yet.');
         }
       } else if (Number(info.size) > POST_MAX_BYTES) {
