@@ -57,6 +57,12 @@ const description = topic
       </div>
 
       <section class="cell n-stream span-8" aria-label="Notes">
+        <form class="n-search" role="search" action="/notes/" data-notes-search>
+          <label class="k" for="n-q">Search</label>
+          <input id="n-q" name="q" type="search" placeholder={`Search all ${all.length} notes`} autocomplete="off" spellcheck="false" />
+        </form>
+        <div class="n-results" data-notes-results hidden aria-live="polite"></div>
+        <div data-notes-page>
         {notes.length
           ? notes.map((n) => <NoteItem note={n} />)
           : <p class="n-empty">No notes here yet. The first ones are on their way.</p>}
@@ -67,6 +73,7 @@ const description = topic
             {page < pages ? <a href={pageUrl(page + 1)} rel="next">Older →</a> : <span />}
           </nav>
         )}
+        </div>
       </section>
       <aside class="cell panel n-side span-4">
         <div class="n-sticky">
@@ -95,3 +102,71 @@ const description = topic
     </div>
   </div>
 </Base>
+
+<script>
+  // Search every note as you type. The words come from /notes/search.json, fetched the first
+  // time the box is used; ?q= in the address keeps a search across reloads and the back button.
+  type Hit = { u: string; t: string; d: string; k: string; p: string; x: string };
+  const form = document.querySelector<HTMLFormElement>('[data-notes-search]');
+  const box = form?.querySelector<HTMLInputElement>('input');
+  const out = document.querySelector<HTMLElement>('[data-notes-results]');
+  const page = document.querySelector<HTMLElement>('[data-notes-page]');
+  let notes: (Hit & { lt: string; lx: string; lp: string })[] | null = null;
+  let loading: Promise<void> | null = null;
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+  const fold = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+
+  function load() {
+    loading ??= fetch('/notes/search.json').then((r) => r.json()).then((list: Hit[]) => {
+      notes = list.map((n) => ({ ...n, lt: fold(n.t), lx: fold(n.x), lp: fold(n.p) }));
+    }).catch(() => { loading = null; });
+    return loading;
+  }
+
+  /** The note's words around the first match, with every query word marked. */
+  function snippet(n: Hit & { lx: string }, words: string[]) {
+    const at = Math.min(...words.map((w) => n.lx.indexOf(w)).filter((i) => i >= 0), Infinity);
+    if (!Number.isFinite(at)) return '';
+    const from = Math.max(0, n.x.lastIndexOf(' ', Math.max(0, at - 70)));
+    const to = n.x.indexOf(' ', Math.min(n.x.length, at + 160));
+    const text = (from > 0 ? '…' : '') + n.x.slice(from, to < 0 ? undefined : to).trim() + (to > 0 ? '…' : '');
+    return mark(text, words);
+  }
+  function mark(text: string, words: string[]) {
+    const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    return text.split(re).map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
+  }
+
+  async function run() {
+    if (!box || !out || !page) return;
+    const q = box.value.trim();
+    const url = new URL(location.href);
+    if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
+    history.replaceState(null, '', url);
+    if (q.length < 2) { out.hidden = true; page.hidden = false; return; }
+    if (!notes) { out.hidden = false; page.hidden = true; out.innerHTML = '<p class="n-empty">Loading the notes…</p>'; await load(); }
+    if (!notes) { out.innerHTML = '<p class="n-empty">Search could not load. Check your connection and try again.</p>'; return; }
+    if (box.value.trim() !== q) return; // a newer search is on its way
+    const words = [...new Set(fold(q).split(/\s+/).filter(Boolean))];
+    // Every word must appear somewhere; title matches count most, then topics, then the text.
+    const hits = notes
+      .map((n) => ({ n, s: words.every((w) => n.lt.includes(w) || n.lp.includes(w) || n.lx.includes(w)) ? words.reduce((s, w) => s + (n.lt.includes(w) ? 10 : 0) + (n.lp.includes(w) ? 4 : 0) + (n.lx.includes(w) ? 1 : 0), 0) : 0 }))
+      .filter((h) => h.s > 0)
+      .sort((a, b) => b.s - a.s);
+    const shown = hits.slice(0, 40);
+    out.innerHTML = `<p class="n-count">${hits.length ? `${hits.length === 1 ? '1 note matches' : `${hits.length} notes match`} “${esc(q)}”${hits.length > shown.length ? `, best ${shown.length} shown` : ''}` : `No notes match “${esc(q)}”. Try fewer or different words.`}</p>`
+      + shown.map(({ n }) => `<article class="n-hit"><div class="k">${esc(n.d)} · ${esc(n.k)}${n.p ? ` · ${esc(n.p)}` : ''}</div><h3><a class="link" href="${esc(n.u)}">${mark(n.t, words)}</a></h3>${n.x ? `<p>${snippet(n, words)}</p>` : ''}</article>`).join('');
+    out.hidden = false;
+    page.hidden = true;
+  }
+
+  if (form && box) {
+    let timer = 0;
+    box.addEventListener('focus', () => { load(); }, { once: true });
+    box.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(run, 120); });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.value) { box.value = ''; run(); } });
+    form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+    const q = new URLSearchParams(location.search).get('q');
+    if (q) { box.value = q; run(); }
+  }
+</script>

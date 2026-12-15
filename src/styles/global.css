@@ -639,6 +639,17 @@ main {
 .n-head h1 { font-family: var(--font-serif); font-weight: 350; font-size: 76px; line-height: 1; letter-spacing: -.035em; margin-top: 14px; }
 .n-head h1 em { color: var(--accent-display); }
 .n-head p { margin-top: 18px; font-size: 19px; color: var(--text-2); max-width: 620px; }
+.n-search { display: flex; flex-direction: column; gap: 8px; padding-bottom: 22px; border-bottom: 1px solid var(--rule); }
+.n-search input { width: 100%; font: inherit; font-size: 17px; color: var(--text); background: transparent; border: 1.5px solid var(--text); border-radius: 8px; padding: 12px 14px; min-height: 48px; }
+.n-search input::placeholder { color: var(--muted); }
+.n-search input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.n-results { padding-bottom: 8px; }
+.n-results .n-count { padding: 18px 0 6px; font-size: 14px; color: var(--muted); }
+.n-hit { padding: 20px 0; border-bottom: 1px solid var(--rule); }
+.n-hit .k { color: var(--muted); }
+.n-hit h3 { font-family: var(--font-serif); font-weight: 400; font-size: 24px; line-height: 1.2; margin-top: 6px; }
+.n-hit p { margin-top: 8px; font-size: 15.5px; color: var(--text-2); }
+.n-hit mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
 .n-filter { display: flex; flex-direction: column; justify-content: flex-end; padding: 34px 30px; }
 .n-filter nav { margin-top: 10px; border-top: 1px solid var(--rule); }
 .n-filter a { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 15.5px; }
