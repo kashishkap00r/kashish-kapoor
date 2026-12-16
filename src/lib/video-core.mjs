@@ -132,6 +132,8 @@ export function readRecord(raw) {
       caption: text(r.caption, 3000),
       scriptEdit: text(r.scriptEdit, 20000),
       scriptFinal: r.scriptFinal === true,
+      // His notes to Claude on the script (Scripts page): each one asks for a rewrite (see pendingAsk).
+      scriptAsks: cleanAsks(r.scriptAsks),
       approved: r.approved && typeof r.approved === 'object' ? r.approved : null,
       notYet: Array.isArray(r.notYet) ? r.notYet : [],
       // A Drive Raw/ file he picked as this day's footage (its name did not say the day).
@@ -148,6 +150,24 @@ export function readRecord(raw) {
       posts: r.posts && typeof r.posts === 'object' ? r.posts : {},
     };
   } catch { return emptyRecord(); }
+}
+
+export const SCRIPT_ASKS_MAX = 10;
+export const SCRIPT_NOTE_MAX = 2000;
+function cleanAsks(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((n) => n && typeof n === 'object' && String(n.note || '').trim() && Number(n.at) > 0)
+    .map((n) => ({ note: text(n.note, SCRIPT_NOTE_MAX), at: Number(n.at), base: text(n.base, 20000) }))
+    .slice(-SCRIPT_ASKS_MAX);
+}
+
+/**
+ * His script notes Claude has not answered yet, oldest first: every note newer than the askAt
+ * the laptop's newest script carries (worker PUT script). Empty when there is nothing to rewrite.
+ */
+export function pendingAsks(video, work) {
+  const answered = Number(work?.script?.askAt) || 0;
+  return (video?.scriptAsks || []).filter((n) => n.at > answered).sort((a, b) => a.at - b.at);
 }
 
 function cleanPick(p) {
@@ -467,8 +487,13 @@ export function dayWord(video, work) {
   const asked = (video.notYet || []).some((n) => newest && n.v === newest.v);
   if (newest && !asked) return 'approve';
   // The laptop gave up (it says why on the card); a Not yet note or a new draft starts it again.
-  if (work?.problem?.final && !retriedSince(video, work)) return 'stuck';
+  // A script note sent after it gave up starts it again, like a Not yet note.
+  const asks = kindOf(video) === 'carousel' ? [] : pendingAsks(video, work);
+  const askedSince = asks.some((n) => n.at > (Number(work?.problem?.at) || 0));
+  if (work?.problem?.final && !retriedSince(video, work) && !askedSince) return 'stuck';
   if (kindOf(video) === 'carousel') return 'making';
+  // Claude is rewriting the script with his note (the edit waits for the new script).
+  if (!newest && asks.length) return 'script';
   if (newest || work?.raw === 'in') return 'editing';
   const script = video.scriptEdit ? { ...work?.script, text: video.scriptEdit } : work?.script;
   return scriptReady(script) ? 'shoot' : 'script';

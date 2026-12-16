@@ -597,3 +597,54 @@ test('queue: a video the laptop gave up on is paused until a newer note, which r
   assert.equal(q.toEdit.length, 1);
   assert.equal(q.toEdit[0].note, 'Try the second clip');
 });
+
+/* ─── Script notes (Scripts page): Claude rewrites the script with his note ─── */
+test('queue: a script note is a script fix with his text and every unanswered note, and holds the edit', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'sfix1111', {
+    day: '2026-12-20',
+    scriptAsks: [{ note: 'Open on the number.', at: NOW - 2000, base: 'My hook.' }, { note: 'Shorter.', at: NOW - 1000, base: 'My hook.' }],
+  });
+  await seed(kv, 'work:sfix1111', { script: { text: 'Claude hook.', visuals: [] }, raw: 'in', drafts: [] });
+  const body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.equal(body.scriptFixes.length, 1);
+  const f = body.scriptFixes[0];
+  assert.equal(f.note, 'Open on the number. / Shorter.');
+  assert.equal(f.script, 'My hook.');
+  assert.equal(f.original, 'Claude hook.');
+  assert.equal(f.askAt, NOW - 1000);
+  assert.deepEqual(body.toEdit, [], 'footage waits for the new script');
+  assert.deepEqual(body.toScript, []);
+  assert.deepEqual(body.scriptFeedback.map((n) => n.note), ['Open on the number.', 'Shorter.']);
+});
+
+test('script: askAt marks the notes answered; a later script without it keeps the mark; then the edit goes on', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'sfix2222', { day: '2026-12-20', scriptAsks: [{ note: 'Shorter.', at: NOW - 1000, base: 'Old.' }] });
+  await seed(kv, 'work:sfix2222', { script: { text: 'Old.', visuals: [] }, raw: 'in', drafts: [], problem: { text: 'gave up', final: true, at: NOW - 5000 } });
+  let body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.equal(body.scriptFixes.length, 1, 'a note after it gave up starts it again');
+  const put = await call(env, 'script', { method: 'PUT', body: { id: 'sfix2222', askAt: NOW - 1000, script: { text: 'New and shorter.', visuals: [] } } });
+  assert.equal(put.status, 200);
+  const work = JSON.parse(kv.m.get('work:sfix2222'));
+  assert.equal(work.script.askAt, NOW - 1000);
+  assert.equal(work.problem, undefined);
+  body = await (await call(env, 'queue', { method: 'GET', now: NOW })).json();
+  assert.deepEqual(body.scriptFixes, []);
+  assert.deepEqual(body.toEdit.map((e) => [e.id, e.script]), [['sfix2222', 'New and shorter.']]);
+  assert.equal(body.scriptFeedback.length, 1, 'the lesson stays offered; the laptop keeps count');
+  await call(env, 'script', { method: 'PUT', body: { id: 'sfix2222', script: { text: 'Again.', visuals: [] } } });
+  assert.equal(JSON.parse(kv.m.get('work:sfix2222')).script.askAt, NOW - 1000);
+});
+
+test('nudges: a rewritten script sends one "Script rewritten" email', async () => {
+  const kv = fakeKV();
+  const { env, sent } = fakeEnv(kv);
+  await seedVideo(kv, 'sfix3333', { day: '2026-12-20', scriptAsks: [{ note: 'Shorter.', at: NOW - 1000, base: 'Old.' }] });
+  await seed(kv, 'work:sfix3333', { script: { text: 'New.', visuals: [], askAt: NOW - 1000 }, raw: 'none', drafts: [] });
+  await runNudges(env, NOW);
+  await runNudges(env, NOW + 1000);
+  assert.equal(sent.filter((m) => /Script rewritten/.test(m.subject)).length, 1);
+});

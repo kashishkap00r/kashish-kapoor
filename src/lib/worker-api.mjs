@@ -5,7 +5,7 @@
 // Worker routes (public path, no Google login; "Authorization: Bearer <WORKER_SECRET>"):
 //   GET  queue            what the laptop should do next
 //   PUT  ideas            the newest ideas from the site's notes (at most 10)
-//   PUT  script           the script for one video
+//   PUT  script           the script for one video (askAt: the newest script note it answers)
 //   POST raw              the raw footage is in
 //   POST draft            a new cut, with its Google Drive file id
 //   POST carousel         a new carousel version: slide, Instagram-cut and PDF Drive ids + caption
@@ -26,7 +26,7 @@ import { HttpError } from './http-error.mjs';
 import * as drive from './drive.mjs';
 import {
   isId, isDay, slotAt, addDays, todayIST, recentIds, latestDraft, scriptReady, dayWord, sameSecret, ist, DEFAULT_TIME,
-  kindOf, readCarouselDraft, VideoError, footageMatches,
+  kindOf, readCarouselDraft, VideoError, footageMatches, pendingAsks, readRecord,
 } from './video-core.mjs';
 
 const INDEX_KEY = 'video:index';
@@ -126,6 +126,8 @@ function queueOf(items) {
   const toCarousel = [];
   const carouselFixes = [];
   const rawPicks = [];
+  const scriptFixes = [];
+  const scriptFeedback = [];
   for (const { id, rec, work } of items) {
     const kind = kindOf(rec);
     const base = { id, day: rec.day, noteSlug: rec.noteSlug || ownSlug(rec.title, id), title: rec.title };
@@ -146,7 +148,9 @@ function queueOf(items) {
     const fresh = notes.filter((n) => (Number(n.at) || 0) > gaveUpAt);
     // Retry now in /admin after it gave up starts it again too, with no note.
     const retried = (Number(rec.retryEdit) || 0) > gaveUpAt;
-    const paused = gaveUpAt >= 0 && !fresh.length && !retried;
+    // His notes on the script (Scripts page) that Claude has not answered with a new script yet.
+    const asks = kind === 'carousel' ? [] : pendingAsks({ scriptAsks: readRecord(rec).scriptAsks }, work);
+    const paused = gaveUpAt >= 0 && !fresh.length && !retried && !asks.some((n) => n.at > gaveUpAt);
     const retry = gaveUpAt >= 0 && fresh.length ? { note: line(fresh.map((n) => n.note).join(' / '), NOTE_MAX) } : {};
     const lastV = notes.reduce((m, n) => Math.max(m, n.v), 0);
     // The notes on the newest version, oldest first (a fix carries all of them).
@@ -161,12 +165,20 @@ function queueOf(items) {
     // A Drive Raw/ file he picked for this day: the laptop copies it in by its file id.
     if (rec.rawPick?.driveId && work.raw !== 'in' && !rec.approved) rawPicks.push({ ...base, driveId: line(rec.rawPick.driveId, 200), name: line(rec.rawPick.name, 200) });
     const script = rec.scriptEdit || work.script?.text || '';
-    if (!paused && !rec.scriptEdit && !scriptReady(work.script)) toScript.push({ ...base, ...retry });
+    // Every script note becomes a rule in the video-script skill (once per note, the laptop keeps count).
+    for (const n of readRecord(rec).scriptAsks) scriptFeedback.push({ ...base, note: line(n.note, NOTE_MAX), at: n.at });
+    // A script note: Claude rewrites from the text he was looking at, with every note not yet answered.
+    // Nothing is cut from the old script meanwhile (toEdit waits), and no fresh script is written.
+    const rewrite = !rec.approved && !newest && asks.length > 0;
+    if (rewrite && !paused) {
+      scriptFixes.push({ ...base, note: line(asks.map((n) => n.note).join(' / '), NOTE_MAX), askAt: asks.at(-1).at, script: asks.at(-1).base || work.script?.text || '', original: work.script?.text || '' });
+    }
+    if (!paused && !rewrite && !rec.scriptEdit && !scriptReady(work.script)) toScript.push({ ...base, ...retry });
     // A cut with "Not yet" notes is listed under fixes only (never toEdit), so the next cut is
     // made WITH the notes; every note on that cut goes, oldest first. toEdit = footage with no cut.
     if (paused) { /* waiting for his note */ } else if (lastV && newest && lastV >= newest.v) {
       fixes.push({ ...base, v: lastV, note: onNewest() });
-    } else if (work.raw === 'in' && !newest) toEdit.push({ ...base, script, ...retry });
+    } else if (work.raw === 'in' && !newest && !rewrite) toEdit.push({ ...base, script, ...retry });
     // Saved as final and different from Claude's: the laptop writes the lesson (once per version).
     const claude = work.script?.text || '';
     if (rec.scriptFinal && rec.scriptEdit && claude && rec.scriptEdit.trim() !== claude.trim()) learn.push({ ...base, original: claude, edited: rec.scriptEdit });
@@ -176,7 +188,9 @@ function queueOf(items) {
   toCarousel.sort(byDay);
   carouselFixes.sort(byDay);
   feedback.sort((a, b) => a.at - b.at);
-  return { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks };
+  scriptFixes.sort(byDay);
+  scriptFeedback.sort((a, b) => a.at - b.at);
+  return { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks, scriptFixes, scriptFeedback };
 }
 
 /* ─── Worker routes ─── */
@@ -203,14 +217,14 @@ async function rawInDrive(env, items, rawPicks, now) {
 
 async function queue(request, env, now) {
   const items = await loadAll(env, now);
-  const { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks } = queueOf(items);
+  const { toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks, scriptFixes, scriptFeedback } = queueOf(items);
   await rawInDrive(env, items, rawPicks, now);
   const dismissed = await readJSON(env, DISMISSED_KEY, []);
   const dismissedList = Array.isArray(dismissed) ? dismissed.map((k) => line(k, 200)) : [];
   const ideas = await readJSON(env, IDEAS_KEY, []);
   const shown = (Array.isArray(ideas) ? ideas : []).filter((i) => !dismissedList.includes(i?.key));
   return {
-    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks,
+    now, time: DEFAULT_TIME, toScript, toEdit, fixes, learn, feedback, toCarousel, carouselFixes, rawPicks, scriptFixes, scriptFeedback,
     ideasWanted: Math.max(0, MAX_IDEAS - shown.length),
     dismissed: dismissedList,
   };
@@ -265,8 +279,10 @@ async function putScript(request, env) {
     .slice(0, MAX_VISUALS)
     .map((v) => ({ claim: line(v?.claim, 500), source: line(v?.source, 500), kind: line(v?.kind, 40) }))
     .filter((v) => v.claim || v.source);
-  const script = { text: scriptText, visuals };
   const { problem, ...work } = await readWork(env, id); // a script arriving means it worked
+  // Which of his script notes this answers; a script without it (a first script) keeps the old mark.
+  const askAt = Math.max(Number(body.askAt) || 0, Number(work.script?.askAt) || 0);
+  const script = { text: scriptText, visuals, ...(askAt > 0 ? { askAt } : {}) };
   await kv(env).put(`work:${id}`, JSON.stringify({ ...work, script }));
   return { ok: true, ready: scriptReady(script) };
 }
@@ -373,7 +389,7 @@ export async function workerRequest(request, env, route, now = Date.now()) {
 export async function runNudges(env, now = Date.now()) {
   if (!env.EMAIL_TOKEN || !env.CF_ACCOUNT_ID || !env.NUDGE_FROM || !env.OWNER_EMAIL) return { sent: [] };
   const items = await loadAll(env, now);
-  const { toScript, toEdit, fixes, toCarousel, carouselFixes } = queueOf(items);
+  const { toScript, toEdit, fixes, toCarousel, carouselFixes, scriptFixes } = queueOf(items);
   const events = [];
 
   for (const { id, rec, work } of items) {
@@ -392,6 +408,10 @@ export async function runNudges(env, now = Date.now()) {
     if (scriptReady({ text: rec.scriptEdit || work.script?.text, visuals: work.script?.visuals })) {
       events.push({ key: `script:${id}`, subject: `Script ready: ${title}`, text: `The script for ${rec.day} is ready. Look in /admin before you shoot.` });
     }
+    const answered = Number(work.script?.askAt) || 0;
+    if (answered && !pendingAsks({ scriptAsks: readRecord(rec).scriptAsks }, work).length && !latestDraft(work) && !rec.approved) {
+      events.push({ key: `script:${id}:${answered}`, subject: `Script rewritten: ${title}`, text: `Claude rewrote the script for ${rec.day} with your note. Read it under Scripts in /admin.` });
+    }
     const newest = latestDraft(work);
     if (newest && !rec.approved) {
       events.push({ key: `draft:${id}:${newest.v}`, subject: `Cut v${newest.v} ready: ${title}`, text: `Cut v${newest.v} of ${rec.day} is in Drive. Watch it in /admin and approve or ask for changes.` });
@@ -404,7 +424,7 @@ export async function runNudges(env, now = Date.now()) {
   }
 
   const seen = Number(await kv(env).get(SEEN_KEY)) || 0;
-  if (seen && now - seen > SILENT_MS && (toScript.length || toEdit.length || fixes.length || toCarousel.length || carouselFixes.length)) {
+  if (seen && now - seen > SILENT_MS && (toScript.length || toEdit.length || fixes.length || toCarousel.length || carouselFixes.length || scriptFixes.length)) {
     events.push({ key: `laptop:${seen}`, subject: 'The laptop worker has gone quiet', text: `Last seen ${ist(seen)} IST, and work is waiting for it.` });
   }
 

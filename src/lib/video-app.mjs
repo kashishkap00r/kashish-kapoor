@@ -395,7 +395,9 @@ function watchHTML() {
   } else if (word === 'shoot') {
     body = `<p class="vx-sub">Script ready. Shoot it, upload it to Google Drive’s Raw folder, then Claude takes the footage from there.</p><button type="button" class="vx-ghost vx-wide" data-act="scripts">Read the script</button><button type="button" class="vx-btn vx-wide" data-act="footage">${W.footage ? 'Look again' : 'Look in Drive for my footage'}</button>${footageHTML(v)}`;
   } else if (word === 'script') {
-    body = '<p class="vx-sub">Claude is writing the script. It shows under Scripts when it’s ready.</p>';
+    body = v.scriptAsk
+      ? `<p class="vx-sub">Claude is rewriting the script with your note: “${esc(v.scriptAsk)}”. It shows under Scripts when it’s ready.</p><button type="button" class="vx-ghost vx-wide" data-act="scripts">Scripts</button>`
+      : '<p class="vx-sub">Claude is writing the script. It shows under Scripts when it’s ready.</p>';
   } else if (word === 'editing') {
     const retried = v.retryAt ? `<p class="vx-ok" role="status">You pressed Retry now at ${esc(clock(v.retryAt))}. Your laptop does one thing at a time, so it starts this as soon as it’s free.</p>` : '';
     body = `${retried}${lastAsk ? `<p class="vx-sub">Claude is making v${latest.v + 1} · your note: “${esc(lastAsk.note)}”</p>` : `<p class="vx-sub">Footage is in. Claude is editing the ${latest ? `next cut (v${latest.v + 1})` : 'first cut'}.</p>`}`;
@@ -627,8 +629,13 @@ async function openScripts() {
   closeSheet();
   S.screen = 'scripts';
   root.classList.add('vx-scr');
-  scrEl.innerHTML = '<div class="vx-sh"><button type="button" class="vx-ghost" data-act="back">← Calendar</button><p class="k" id="vx-scrn"></p></div><h3 class="vx-title">Scripts</h3><p class="vx-sub">Every script that is ready, in day order. Edit it before you shoot. Once a draft is made from a script, it stays as written.</p><div id="vx-scrlist"><p class="vx-sub">Loading…</p></div>';
+  scrEl.innerHTML = '<div class="vx-sh"><button type="button" class="vx-ghost" data-act="back">← Calendar</button><p class="k" id="vx-scrn"></p></div><h3 class="vx-title">Scripts</h3><p class="vx-sub">Every script that is ready, in day order. Edit it yourself, or tell Claude what to change and it rewrites it. Once a draft is made from a script, it stays as written.</p><div id="vx-scrlist"><p class="vx-sub">Loading…</p></div>';
   window.scrollTo(0, 0);
+  await drawScripts();
+}
+
+/** Fetches the scripts and draws the list (keeps the scroll, so a sent note doesn't jump the page). */
+async function drawScripts() {
   try {
     const r = await api('video/scripts');
     const list = r.scripts || [];
@@ -643,9 +650,35 @@ async function openScripts() {
 function scriptHTML(s) {
   const id = esc(s.id);
   const locked = !!s.hasDraft;
-  const who = s.final ? 'Final · your version' : s.edited ? 'Edited by you' : 'Written by Claude';
-  const buttons = `<div class="vx-row"><button type="button" class="vx-ghost" data-act="script" data-id="${id}" data-go="script-${id}" disabled>Save</button><button type="button" class="vx-btn" data-act="scriptfinal" data-id="${id}" data-final="script-${id}" data-isfinal="${s.final ? 1 : 0}" ${s.final ? 'disabled' : ''}>${s.final ? 'Final ✓' : 'Save as final'}</button></div>`;
-  return `<article class="vx-script"><h4>${esc(dayShort(s.day))} · ${esc(s.title)}</h4><p class="k" data-who="script-${id}">${who}${locked ? ' · a draft is made from this script, so it is read only' : ''}</p><textarea class="vx-body" aria-label="Script: ${esc(s.title)}" data-field="script-${id}" data-orig="${esc(s.text)}" rows="10" ${locked ? 'readonly' : ''}>${esc(s.text)}</textarea>${locked ? '' : buttons}</article>`;
+  const busy = !locked && !!s.rewriting;
+  const asks = s.asks || [];
+  const who = busy ? 'Claude is rewriting this with your note' : s.final ? 'Final · your version' : s.edited ? 'Edited by you' : asks.some((n) => n.done) ? 'Rewritten by Claude' : 'Written by Claude';
+  const buttons = busy ? '' : `<div class="vx-row"><button type="button" class="vx-ghost" data-act="script" data-id="${id}" data-go="script-${id}" disabled>Save</button><button type="button" class="vx-btn" data-act="scriptfinal" data-id="${id}" data-final="script-${id}" data-isfinal="${s.final ? 1 : 0}" ${s.final ? 'disabled' : ''}>${s.final ? 'Final ✓' : 'Save as final'}</button></div>`;
+  // The talk with Claude about this script: his notes, each marked rewritten or in progress.
+  const chat = asks.length
+    ? `<ol class="vx-chat" aria-label="Your notes to Claude">${asks.map((n) => `<li><p>${esc(n.note)}</p><small>${esc(clock(n.at))} · ${n.done ? 'Claude rewrote it' : 'Claude is on it'}</small></li>`).join('')}</ol>`
+    : '';
+  const problem = busy && s.problem ? `<div class="vx-problem" role="status"><b>${esc(s.problem.text)}</b>${s.problem.final ? ' Claude gave up. Send another note and it starts again.' : ''}</div>` : '';
+  const ask = locked ? '' : `<label class="k" for="vx-sn-${id}">${busy ? 'Add to your note' : 'Tell Claude what to change'}</label><textarea id="vx-sn-${id}" class="vx-ta vx-note" data-field="snote-${id}" rows="3" placeholder="Say it, or use the keyboard’s mic. Claude rewrites the script with your note${busy ? '' : ', starting from the text above (your unsaved edits too)'}."></textarea><div class="vx-row"><span></span><button type="button" class="vx-btn" data-act="scriptnote" data-id="${id}" data-go="snote-${id}" disabled>Send to Claude</button></div>`;
+  return `<article class="vx-script" data-script="${id}"><h4>${esc(dayShort(s.day))} · ${esc(s.title)}</h4><p class="k" data-who="script-${id}">${who}${locked ? ' · a draft is made from this script, so it is read only' : ''}</p><textarea class="vx-body" aria-label="Script: ${esc(s.title)}" data-field="script-${id}" data-orig="${esc(s.text)}" rows="10" ${locked || busy ? 'readonly' : ''}>${esc(s.text)}</textarea>${buttons}${chat}${problem}${ask}</article>`;
+}
+
+/** A note to Claude on one script: the laptop rewrites it (from the text in the box) and learns from the note. */
+async function sendScriptNote(id) {
+  const n = scrEl.querySelector(`[data-field="snote-${id}"]`);
+  const t = scrEl.querySelector(`[data-field="script-${id}"]`);
+  const note = (n?.value || '').trim();
+  if (!note) return;
+  const b = scrEl.querySelector(`[data-act="scriptnote"][data-id="${id}"]`);
+  if (b) b.disabled = true;
+  try {
+    await api('video/scriptnote', { id, note, text: t?.value || '' });
+    say('Sent. Claude is rewriting the script with your note. You get an email when it’s done.');
+    // Redraw only this card: the others may hold edits he has not saved yet.
+    const fresh = ((await api('video/scripts')).scripts || []).find((x) => x.id === id);
+    const card = scrEl.querySelector(`[data-script="${id}"]`);
+    if (fresh && card) card.outerHTML = scriptHTML(fresh);
+  } catch (e) { say(e.message, true); if (b) b.disabled = false; }
 }
 
 /** Save keeps it a work in progress; Save as final marks the script to shoot, and Claude then
@@ -715,6 +748,7 @@ function onClick(e) {
     testmail: () => testMail(el),
     script: () => saveScript(el.dataset.id),
     scriptfinal: () => saveScript(el.dataset.id, true),
+    scriptnote: () => sendScriptNote(el.dataset.id),
   };
   actions[el.dataset.act]?.();
 }
@@ -739,7 +773,7 @@ function onInput(e) {
   if (!f) return;
   if (f === 'own' || f === 'angle') { ownReady(); return; }
   const b = [...root.querySelectorAll('[data-go]')].find((x) => x.dataset.go === f);
-  if (b) b.disabled = f === 'note' ? !t.value.trim() : t.value === (t.dataset.orig ?? '');
+  if (b) b.disabled = f === 'note' || f.startsWith('snote-') ? !t.value.trim() : t.value === (t.dataset.orig ?? '');
   const fin = root.querySelector(`[data-final="${f}"]`);
   if (fin) {
     const changed = t.value !== (t.dataset.orig ?? '');

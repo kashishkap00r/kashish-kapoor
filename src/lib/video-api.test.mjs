@@ -492,6 +492,46 @@ test('the script can be edited until a cut exists, and not after', async () => {
   assert.equal(raw(id).scriptEdit, 'Edited hook.');
 });
 
+test('a script note: Claude rewrites from the text in his box, his edit is folded in, edits wait meanwhile', async () => {
+  const id = await filled();
+  setWork(id, [], { script: { text: 'Claude hook.', visuals: [] }, raw: 'none' });
+  await api('POST', 'video/script', { id, text: 'My edited hook.', final: true });
+  const r = await api('POST', 'video/scriptnote', { id, note: 'Open on the number, not the history.', text: 'My edited hook, unsaved tweak.' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.video.word, 'script', 'the day says Claude is on the script');
+  assert.equal(r.body.video.scriptAsk, 'Open on the number, not the history.');
+  const rec = raw(id);
+  assert.equal(rec.scriptEdit, '', 'his edit goes into the note, so the new script replaces it');
+  assert.equal(rec.scriptFinal, false);
+  assert.equal(rec.scriptAsks.length, 1);
+  assert.equal(rec.scriptAsks[0].base, 'My edited hook, unsaved tweak.');
+  assert.ok(env.ADMIN_KV.m.get('laptop:wake'), 'the laptop is woken');
+  const list = (await api('GET', 'video/scripts')).body.scripts;
+  assert.equal(list[0].text, 'My edited hook, unsaved tweak.', 'the card shows what he asked about');
+  assert.equal(list[0].rewriting, true);
+  assert.deepEqual(list[0].asks.map((n) => [n.note, n.done]), [['Open on the number, not the history.', false]]);
+  const edit = await api('POST', 'video/script', { id, text: 'Racing Claude' });
+  assert.equal(edit.status, 409);
+  assert.match(edit.body.error, /rewriting/);
+  // A second note while Claude is busy keeps the first note's text as the base.
+  await api('POST', 'video/scriptnote', { id, note: 'And shorter.', text: 'ignored' });
+  assert.equal(raw(id).scriptAsks[1].base, 'My edited hook, unsaved tweak.');
+  assert.ok(raw(id).scriptAsks[1].at > raw(id).scriptAsks[0].at);
+});
+
+test('a script note needs words and a script, and is refused for a carousel, a cut or an approval', async () => {
+  const id = await filled();
+  assert.equal((await api('POST', 'video/scriptnote', { id, note: '  ' })).status, 400);
+  setWork(id, [{ v: 1, driveId: addDraft(), at: Date.now() }]);
+  const late = await api('POST', 'video/scriptnote', { id, note: 'Change it' });
+  assert.equal(late.status, 409);
+  assert.match(late.body.error, /can no longer change/);
+  const car = await api('POST', 'video/fill', { day: DAY2, noteSlug: '', title: 'A carousel', brief: 'my angle', kind: 'carousel' });
+  const refused = await api('POST', 'video/scriptnote', { id: car.body.video.id, note: 'Change it' });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /no script/);
+});
+
 test('clear empties a day, leaves the Drive file alone, and is refused once approved', async () => {
   const id = await readyVideo();
   assert.equal(driveFiles().length, 1);
@@ -564,7 +604,7 @@ test('the scripts list holds only ready scripts that are not approved, with the 
   let r = await api('GET', 'video/scripts');
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.scripts.map((s) => s.id), [ready]);
-  assert.deepEqual(r.body.scripts[0], { id: ready, day: DAY, title: 'Plain script', text: 'A hook with no numbers.', edited: false, final: false, hasDraft: false });
+  assert.deepEqual(r.body.scripts[0], { id: ready, day: DAY, title: 'Plain script', text: 'A hook with no numbers.', edited: false, final: false, hasDraft: false, asks: [], rewriting: false });
   const edit = await api('POST', 'video/script', { id: ready, text: 'My hook.' });
   assert.equal(edit.status, 200);
   r = await api('GET', 'video/scripts');

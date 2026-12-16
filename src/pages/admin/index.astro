@@ -417,6 +417,12 @@ import '../../styles/global.css';
   .vx-script { border-top: 1px solid var(--rule); padding: 14px 0; }
   .vx-script h4 { font: 400 20px/1.2 var(--font-serif); margin: 0 0 2px; }
   .vx-body { font: 18px/1.55 var(--font-sans); min-height: 200px; }
+  .vx-body[readonly] { color: var(--text-2); }
+  .vx-chat { list-style: none; margin: 10px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .vx-chat li { align-self: flex-end; max-width: 88%; background: var(--panel); border-radius: 12px 12px 2px 12px; padding: 7px 11px; }
+  .vx-chat p { margin: 0; font-size: 15px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .vx-chat small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+  .vx-script .vx-note { min-height: 84px; }
   @media (min-width: 900px) {
     .vx-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); grid-template-areas: "quiet quiet" "cal next" "cal side"; }
     .vx-c { min-height: 84px; }

@@ -12,6 +12,7 @@
 //   GET  video/file?id=&v=    a draft from Drive, to watch (byte ranges)
 //   GET  video/scripts        every ready script, for the Scripts page
 //   POST video/script         saves your script; final: true also has the laptop learn from your edit
+//   POST video/scriptnote     a note to Claude on the script: the laptop rewrites it with the note (and learns from it)
 //   POST video/fill           puts an idea on a free day
 //   POST video/approve        your yes for one exact draft: it goes out at 6 pm on its day
 //   POST video/takeback       takes the yes back, while nothing has gone out
@@ -42,7 +43,7 @@ import {
   VIDEO_PLATFORMS, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
-  todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, approve, takeBack, dayWord, VideoError,
+  todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, pendingAsks, SCRIPT_NOTE_MAX, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, OPTIONAL, shortSlides, youtubeSlides, X_PER_POST,
   fitX, threadFor, threadTexts, threadProblems, threadOpen, readThread, droppedSlides,
 } from './video-core.mjs';
@@ -440,6 +441,9 @@ function shape(video, work) {
       : { v: d.v, at: d.at })),
     notYet: video.notYet || [],
   };
+  // His newest script note that Claude is still rewriting with (the day says "Script" meanwhile).
+  const asks = kind === 'carousel' ? [] : pendingAsks(video, work);
+  if (asks.length) out.scriptAsk = asks.at(-1).note;
   // Why the laptop could not make it (shown on the day; final = it gave up).
   // Retry now pressed since the laptop's last report: /admin says it is waiting for the laptop.
   if (work.problem?.text && retriedSince(video, work)) out.retryAt = video.retryEdit;
@@ -525,8 +529,16 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
         if (video.approved || video.day < todayIST(now)) continue;
         const work = await getWork(env, id);
         const script = scriptOf(video, work);
-        if (!scriptReady(script)) continue;
-        scripts.push({ id, day: video.day, title: video.title, text: script.text, edited: !!video.scriptEdit, final: !!video.scriptFinal, hasDraft: !!latestDraft(work) });
+        const waiting = pendingAsks(video, work);
+        if (!scriptReady(script) && !waiting.length) continue;
+        // While Claude rewrites, the card shows the text he asked about, read only.
+        const row = { id, day: video.day, title: video.title, text: waiting.length ? waiting.at(-1).base || script?.text || '' : script.text, edited: !!video.scriptEdit, final: !!video.scriptFinal, hasDraft: !!latestDraft(work) };
+        const answered = Number(work.script?.askAt) || 0;
+        row.asks = video.scriptAsks.map((n) => ({ note: n.note, at: n.at, done: n.at <= answered }));
+        row.rewriting = waiting.length > 0;
+        // The laptop could not rewrite it (shown on the card, with a note restarting it).
+        if (waiting.length && work.problem?.text && Number(work.problem.at) > waiting.at(-1).at) row.problem = { text: work.problem.text, final: !!work.problem.final };
+        scripts.push(row);
       }
       scripts.sort((a, b) => (a.day < b.day ? -1 : 1));
       return json({ scripts });
@@ -646,11 +658,35 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const video = await requireVideo(env, body.id);
       const work = await getWork(env, body.id);
       if (video.approved || latestDraft(work)) throw new HttpError(409, 'A cut has already been made from this script, so it can no longer change.');
+      if (pendingAsks(video, work).length) throw new HttpError(409, 'Claude is rewriting this script with your note. Edit it once the new one is in.');
       video.scriptEdit = longText(body.text, 20000);
       // "Save as final": this is the script to shoot, and the laptop learns from how it differs
       // from Claude's. A plain Save after that makes it a work in progress again.
       video.scriptFinal = body.final === true;
       await putRecord(env, body.id, video);
+      return json({ video: shape(video, work) });
+    }
+    case 'POST video/scriptnote': {
+      // { id, note, text }: text = the script as it is in his box (his unsaved edits count too).
+      // Claude rewrites from that text with the note; his edit is folded into the note's base, so
+      // the new script replaces it. Notes sent while Claude is busy go along with the first.
+      const body = await readJson(request);
+      const video = await requireVideo(env, body.id);
+      if (kindOf(video) === 'carousel') throw new HttpError(409, 'A carousel has no script. Use Not yet on its slides.');
+      const work = await getWork(env, body.id);
+      if (video.approved || latestDraft(work)) throw new HttpError(409, 'A cut has already been made from this script, so it can no longer change.');
+      const note = longText(body.note, SCRIPT_NOTE_MAX);
+      if (!note) throw new HttpError(400, 'Say what Claude should change.');
+      const waiting = pendingAsks(video, work);
+      const current = scriptOf(video, work)?.text || '';
+      if (!current && !waiting.length) throw new HttpError(409, 'There is no script yet.');
+      const base = waiting.length ? waiting.at(-1).base : longText(body.text, 20000) || current;
+      const at = Math.max(now, ...video.scriptAsks.map((n) => n.at + 1));
+      video.scriptAsks = [...video.scriptAsks, { note, at, base }].slice(-10);
+      video.scriptEdit = '';
+      video.scriptFinal = false;
+      await putRecord(env, body.id, video);
+      await kv(env).put(WAKE_KEY, String(now));
       return json({ video: shape(video, work) });
     }
     case 'POST video/move': {
