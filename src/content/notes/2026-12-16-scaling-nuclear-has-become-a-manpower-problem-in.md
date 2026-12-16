@@ -4,6 +4,7 @@ date: "2026-12-16T13:01:46+05:30"
 topics: ["Energy","Business"]
 link: {"url":"https://the-ken.com/shared-story/?sharecode=N1dmdmY5VnJPeHNFdHVTbkt1bWVadE0yUmVBaVNsaHJURjNacHJCc29CRT0=","title":"This founder is building a nuclear startup. Even Adani and Reliance can’t get what he needs","site":"The Ken","image":"/notes/media/scaling-nuclear-has-become-a-manpower-problem-in/card.webp","w":640,"h":360}
 images: [{"src":"/notes/media/scaling-nuclear-has-become-a-manpower-problem-in/1.webp","alt":"Ken's quote on nuclear bottlenecks","w":748,"h":319}]
+syndication: {"linkedin":"https://www.linkedin.com/feed/update/urn:li:share:7538868796543950848/"}
 ---
 
 India’s nuclear industry faces a manpower bottleneck. 
