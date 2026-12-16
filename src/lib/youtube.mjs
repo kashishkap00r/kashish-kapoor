@@ -122,32 +122,6 @@ async function call(env, login, method, url, { body, headers = {}, raw } = {}) {
   throw new HttpError(502, `YouTube error ${r.status}: ${msg}`);
 }
 
-/* ─── Picture posts (carousels) ───
- * posts.imageUpload + posts.insert. Google keeps this API to launch partners (pilot; general
- * availability planned for 2027), so a refusal is expected: notAvailable() spots it and the
- * job marks the post skipped. A picture post goes out at once (no scheduling): the job calls it at the slot.
- */
-const POSTS = 'https://youtube.googleapis.com/youtube/v3/posts';
-const POST_IMAGE = 'https://youtube.googleapis.com/upload/youtube/v3/posts/image';
-export const MAX_POST_IMAGES = 10;
-/** True for Google's "this project can't use picture posts" answers (nothing went out). */
-export const notAvailable = (e) => /YouTube error (400|403|404)\b/.test(String(e?.message || ''));
-/** Posts text + up to 10 JPEGs (ArrayBuffers) on the channel. Returns the post's address. */
-export async function postPictures(env, login, { text, images }) {
-  const tokens = [];
-  for (const bytes of images.slice(0, MAX_POST_IMAGES)) {
-    const r = await call(env, login, 'POST', `${POST_IMAGE}?channelId=${encodeURIComponent(login.channelId || '')}`, { raw: bytes, headers: { 'Content-Type': 'image/jpeg' } });
-    const j = await r.json().catch(() => ({}));
-    if (!j?.imageUploadToken) throw new HttpError(502, 'YouTube took a picture but gave no upload token.');
-    tokens.push(j.imageUploadToken);
-  }
-  const r = await call(env, login, 'POST', `${POSTS}?part=snippet,attachments`, {
-    body: { snippet: { channelId: login.channelId, textDisplay: String(text || '').slice(0, 10000) }, attachments: { imageAttachments: tokens.map((t) => ({ uploadToken: t })) } },
-  });
-  const j = await r.json().catch(() => ({}));
-  return j?.id ? `https://www.youtube.com/post/${j.id}` : `https://www.youtube.com/channel/${login.channelId}/posts`;
-}
-
 /**
  * Uploads the video. With a publish time more than 15 minutes ahead it goes up private and
  * YouTube makes it public then; otherwise it goes up public now.

@@ -17,7 +17,7 @@ const HOUR = 3600e3;
 const pad = (n) => String(n).padStart(2, '0');
 const PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
 const WORDS = { script: 'Script', shoot: 'Shoot', editing: 'Editing', making: 'Making', approve: 'Approve', ready: 'Ready', posted: 'Posted', retry: '! Retry', stuck: '! Stuck' };
-// A carousel's YouTube post can't be uploaded ahead (it goes out when made), so its staged label differs (watchHTML).
+// Carousels approved before 16 Dec 2026 still list YouTube: until the job lets it go, it says he posts it himself (watchHTML).
 const STATE = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed', skipped: 'Left out' };
 /** A day holds a video or a carousel (swipe post): same calendar and Approve, a different output. */
 const isCar = (v) => v?.kind === 'carousel';
@@ -366,13 +366,13 @@ function watchHTML() {
     ? `<div class="vx-problem" role="status"><b>${esc(v.problem.text)}</b>${v.problem.final ? ` Claude gave up after 2 tries. ${v.kind === 'carousel' ? '' : 'Press Retry now, or '}send a note below with another link or more of your angle, and it starts again.` : /trying again|tries again/i.test(v.problem.text) ? '' : ' Trying again in a few minutes.'}${v.kind !== 'carousel' && word !== 'script' ? '<button type="button" class="vx-ghost vx-wide" data-act="retryedit">Retry now</button>' : ''}</div>`
     : '';
   const posts = postsOf(v.posts);
-  const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state === 'staged' ? 'Ready, posts at the slot' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
-  const caption = `<label class="k" for="vx-cap">Caption · ${car ? 'Instagram, LinkedIn, YouTube' : 'goes out everywhere'}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
+  const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state !== 'skipped' ? 'You post this one yourself' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
+  const caption = `<label class="k" for="vx-cap">Caption · ${car ? 'Instagram, LinkedIn (copy it for your YouTube post)' : 'goes out everywhere'}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
   let body = '';
   if (word === 'approve') {
     // Too late for its own day (the same rule as the server's canFill): it moves to the next free day.
     const late = Date.now() > slotMs(v.day, time) - MIN_LEAD_MS;
-    const where = car ? 'Instagram, LinkedIn, X, and YouTube if it takes picture posts' : 'YouTube, Instagram, LinkedIn, X';
+    const where = car ? 'Instagram, LinkedIn, X (YouTube is yours to post)' : 'YouTube, Instagram, LinkedIn, X';
     const q = late
       ? `Too late for ${esc(dayShort(v.day))}. Post it on the next free day at ${esc(timeLabel(time))}, on ${where}?`
       : `Post ${esc(dayShort(v.day))} · ${esc(timeLabel(time))} on ${where}?`;
@@ -422,18 +422,21 @@ function watchHTML() {
   return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '').replace('</p>', `${tag}</p>`)}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${problem}${media}${body}${angle}${move}${clear}</fieldset>`;
 }
 
-/** A carousel version as swipeable strips: every slide (LinkedIn + X), then the Instagram cut when there is one.
+/** A carousel version as swipeable strips: every slide (LinkedIn + X), the Instagram cut when there is one, then
+ * the square copies he posts on YouTube himself (tap one to open it full size and save it).
  * Sized images (no layout jump), the first three load at once and the rest as you swipe. */
 function slidesHTML(d, v) {
   const draft = (d.work?.drafts || []).find((x) => x.v === v) || {};
   const src = (q, i) => `${API}video/file?id=${enc(W.id)}&amp;v=${enc(v)}&amp;${q}=${i}`;
   const strip = (q, count) => `<div class="vx-strip">${Array.from({ length: count }, (_, i) => `<img src="${src(q, i + 1)}" width="216" height="270" alt="Slide ${i + 1}" decoding="async"${i > 2 ? ' loading="lazy"' : ''}>`).join('')}</div>`;
+  const squares = (count) => `<div class="vx-strip sq">${Array.from({ length: count }, (_, i) => `<a href="${src('yt', i + 1)}" target="_blank" rel="noopener"><img src="${src('yt', i + 1)}" width="216" height="216" alt="Square ${i + 1}" decoding="async"${i > 2 ? ' loading="lazy"' : ''}></a>`).join('')}</div>`;
   const pdf = `<a href="${API}video/file?id=${enc(W.id)}&amp;v=${enc(v)}" target="_blank" rel="noopener">PDF ↗</a>`;
   let html = `<div class="vx-sl"><span class="k">${draft.slides || 0} slides · LinkedIn + X</span><small>${pdf} · swipe →</small></div>${strip('slide', draft.slides || 0)}`;
   if (draft.ig) {
     const drop = (draft.dropped || []).length ? `slide${draft.dropped.length > 1 ? 's' : ''} ${draft.dropped.join(', ')} dropped` : '';
-    html += `<div class="vx-sl"><span class="k">Instagram + YouTube cut · ${draft.ig}</span><small>${esc(drop)}</small></div>${strip('ig', draft.ig)}`;
+    html += `<div class="vx-sl"><span class="k">Instagram cut · ${draft.ig}</span><small>${esc(drop)}</small></div>${strip('ig', draft.ig)}`;
   }
+  if (draft.yt) html += `<div class="vx-sl"><span class="k">YouTube squares · ${draft.yt} · you post these</span><small>tap one to save it</small></div>${squares(draft.yt)}`;
   return html;
 }
 

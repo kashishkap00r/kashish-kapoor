@@ -45,12 +45,6 @@ async function fakeFetch(url, init = {}) {
     if (u.searchParams.get('alt') === 'media') return new Response(f.data);
     return res({ id: d[1], name: f.name, size: String(f.data.length), mimeType: f.type, trashed: !!f.trashed, parents: [] });
   }
-  // YouTube picture posts
-  if (line === 'POST youtube.googleapis.com/upload/youtube/v3/posts/image') {
-    if (platform.ytRefuse) return res({ error: { message: 'The caller does not have permission', errors: [{ reason: 'forbidden' }] } }, 403);
-    return res({ imageUploadToken: `tok${++n}` });
-  }
-  if (line === 'POST youtube.googleapis.com/youtube/v3/posts') { platform.ytPost = JSON.parse(init.body); return res({ id: 'post1' }); }
   // Instagram
   if (line === 'POST graph.facebook.com/v23.0/1789/media') { const b = JSON.parse(init.body); platform.igMedia.push(b); return res({ id: b.media_type === 'CAROUSEL' ? 'car1' : `child${platform.igMedia.length}` }); }
   if (line === 'GET graph.facebook.com/v23.0/car1') return res({ status_code: platform.igReady ? 'FINISHED' : 'IN_PROGRESS' });
@@ -131,7 +125,7 @@ test('fill makes a carousel day; the card shows Claude\'s caption, the slide cou
   assert.equal(r.body.video.kind, 'carousel');
   assert.equal(r.body.video.caption, CLAUDE_CAPTION);
   assert.equal(r.body.word, 'approve');
-  assert.deepEqual(r.body.work.drafts, [{ v: 1, at: 1, slides: 11, ig: 10, dropped: [9] }]);
+  assert.deepEqual(r.body.work.drafts, [{ v: 1, at: 1, slides: 11, ig: 10, yt: 0, dropped: [9] }]);
   assert.equal(r.body.work.script, null);
   // A plain fill (no kind) is still a video.
   const v = await api('POST', 'video/fill', { day: addDays(DAY, 1), noteSlug: 'foxconn', title: 'Foxconn' });
@@ -172,15 +166,17 @@ test('approve takes Claude\'s caption when he wrote none, needs no YouTube title
   assert.deepEqual(v.approved.ig, ig);
   assert.equal(v.file.drive, pdf);
   assert.equal(v.file.type, 'application/pdf');
-  assert.deepEqual(Object.values(v.posts).map((p) => p.state), ['waiting', 'waiting', 'waiting', 'waiting']);
+  // YouTube is his to post by hand: a carousel only ever waits on Instagram, LinkedIn and X.
+  assert.deepEqual(Object.keys(v.posts), ['Instagram', 'LinkedIn', 'X']);
+  assert.deepEqual(Object.values(v.posts).map((p) => p.state), ['waiting', 'waiting', 'waiting']);
 });
 
-test('approve: YouTube not connected is left out; Instagram, LinkedIn or X not connected refuses', async () => {
+test('approve: YouTube not connected does not matter; Instagram, LinkedIn or X not connected refuses', async () => {
   env.ADMIN_KV.m.delete('youtube:login');
   const { id } = await carousel();
   const r = await api('POST', 'video/approve', { id, v: 1 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(raw(id).posts.YouTube.state, 'skipped');
+  assert.equal(raw(id).posts.YouTube, undefined);
   await api('POST', 'video/takeback', { id });
   env.ADMIN_KV.m.delete('x:login');
   const r2 = await api('POST', 'video/approve', { id, v: 1 });
@@ -200,10 +196,9 @@ test('approve refuses when a slide was deleted from Drive', async () => {
 test('the job: uploads before the slot, posts everywhere at the slot, once each', async () => {
   const { id } = await carousel();
   assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
-  // Before the upload window: YouTube only marks itself ready (a picture post goes out the moment it is made).
+  // Before the upload window: nothing to do.
   let did = await runUntilQuiet(SLOT - PREP_MS - 3600e3);
-  assert.deepEqual(did, ['YouTube:start:staged']);
-  assert.ok(!calls.some((c) => c.includes('youtube')), 'nothing sent to YouTube yet');
+  assert.deepEqual(did, []);
   // Inside the upload window (PREP_MS before): Instagram gets the 10-slide cut, LinkedIn the PDF, X all 11 slides.
   did = await runUntilQuiet(SLOT - PREP_MS + 60e3);
   assert.deepEqual(did, ['Instagram:start:staged', 'LinkedIn:start:staged', 'X:start:staged']);
@@ -223,57 +218,58 @@ test('the job: uploads before the slot, posts everywhere at the slot, once each'
   assert.ok(!calls.some((c) => /media_publish|rest\/posts|2\/tweets|youtube/.test(c)));
   // At the slot: each posts once.
   did = await runUntilQuiet(SLOT + 60e3);
-  assert.deepEqual(did.sort(), ['Instagram:check:posted', 'LinkedIn:check:posted', 'X:check:posted', 'YouTube:check:posted'].sort());
+  assert.deepEqual(did.sort(), ['Instagram:check:posted', 'LinkedIn:check:posted', 'X:check:posted']);
   // X: a thread of 4 + 4 + 3, the caption on the first post, each a reply to the one before.
   assert.deepEqual(platform.tweets.map((t) => t.media.media_ids.length), [4, 4, 3]);
   assert.equal(platform.tweets[0].text, CLAUDE_CAPTION);
   assert.equal(platform.tweets[1].reply.in_reply_to_tweet_id, 't1');
   assert.equal(platform.tweets[2].text, '3/3');
-  // LinkedIn: the PDF as a document post; YouTube: 10 pictures with the caption.
+  // LinkedIn: the PDF as a document post. YouTube: nothing, ever.
   assert.equal(platform.liPost.content.media.id, 'urn:li:document:3');
-  assert.equal(platform.ytPost.attachments.imageAttachments.length, 10);
-  assert.equal(platform.ytPost.snippet.textDisplay, CLAUDE_CAPTION);
-  assert.equal(raw(id).posts.YouTube.url, 'https://www.youtube.com/post/post1');
+  assert.ok(!calls.some((c) => c.includes('youtube')), 'nothing sent to YouTube');
   assert.equal((await api('GET', `video?id=${id}`)).body.word, 'posted');
   assert.deepEqual(await runUntilQuiet(SLOT + 3600e3), []);
 });
 
-test('the job: YouTube gets the square copies, everyone else the 4:5 slides', async () => {
+test('the square copies are kept for his own YouTube post: shown and served, never posted', async () => {
   const { id, yt } = await carousel({ square: true });
+  assert.deepEqual((await api('GET', `video?id=${id}`)).body.work.drafts[0].yt, 10);
+  let r = await api('GET', `video/file?id=${id}&v=1&yt=1`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('Content-Type'), 'image/jpeg');
+  for (const q of ['yt=11', 'yt=0']) assert.equal((await api('GET', `video/file?id=${id}&v=1&${q}`)).status, 404, q);
   assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
   assert.deepEqual(raw(id).approved.yt, yt);
   platform.igReady = true;
   await runUntilQuiet(SLOT - PREP_MS + 60e3);
-  calls = [];
-  const did = await runUntilQuiet(SLOT + 60e3);
-  assert.ok(did.includes('YouTube:check:posted'));
-  assert.equal(platform.ytPost.attachments.imageAttachments.length, 10);
-  // The YouTube step read exactly the square files from Drive, never a 4:5 slide.
-  const read = calls.filter((c) => c.startsWith('GET www.googleapis.com/drive/v3/files/')).map((c) => c.split('/').pop());
-  for (const sq of yt) assert.ok(read.includes(sq), `square ${sq} read`);
-  // Instagram still got the 4:5 cut.
+  await runUntilQuiet(SLOT + 60e3);
+  assert.ok(!calls.some((c) => c.includes('youtube')), 'nothing sent to YouTube');
+  // Instagram still got the 4:5 cut, never a square.
   assert.equal(platform.igMedia.filter((b) => b.is_carousel_item).length, 10);
   assert.ok(!platform.igMedia.some((b) => yt.some((q) => String(b.image_url || '').includes(q))));
+  assert.equal((await api('GET', `video?id=${id}`)).body.word, 'posted');
 });
 
-test('approve refuses when a square YouTube slide was deleted from Drive', async () => {
+test('a square deleted from Drive does not stop Approve (nothing posts it)', async () => {
   const { id, yt } = await carousel({ square: true });
   files.get(yt[2]).trashed = true;
   const r = await api('POST', 'video/approve', { id, v: 1 });
-  assert.equal(r.status, 409);
-  assert.match(r.body.error, /slide was deleted/);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
 });
 
-test('the job: YouTube refusing picture posts is skipped, never failed, and the day still reads posted', async () => {
+test('the job: a carousel approved before the change, still waiting on YouTube, lets it go without sending anything', async () => {
   const { id } = await carousel({ slides: 8 });
   assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
-  platform.ytRefuse = true;
+  const old = raw(id);
+  old.posts = { YouTube: { state: 'waiting' }, ...old.posts };
+  env.ADMIN_KV.m.set(`video:${id}`, JSON.stringify(old));
   platform.igReady = true;
   await runUntilQuiet(SLOT - PREP_MS + 60e3);
   await runUntilQuiet(SLOT + 60e3);
   const v = raw(id);
   assert.equal(v.posts.YouTube.state, 'skipped');
-  assert.match(v.posts.YouTube.error, /did not take the picture post/);
+  assert.match(v.posts.YouTube.error, /yourself/);
+  assert.ok(!calls.some((c) => c.includes('youtube')), 'nothing sent to YouTube');
   assert.equal(platform.igMedia.filter((b) => b.is_carousel_item).length, 8, '10 or fewer slides: all of them go to Instagram');
   assert.deepEqual(platform.tweets.map((t) => t.media.media_ids.length), [4, 4]);
   assert.equal((await api('GET', `video?id=${id}`)).body.word, 'posted');

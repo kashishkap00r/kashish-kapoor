@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  readRecord, kindOf, readCarouselDraft, shortSlides, youtubeSlides, approve, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
+  readRecord, kindOf, readCarouselDraft, shortSlides, approve, PLATFORMS, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
   SLIDES_MIN, SLIDES_MAX, IG_MAX, droppedSlides, readThread, defaultThread, threadFor, threadTexts, threadProblems, threadOpen, fitX,
 } from './video-core.mjs';
 
@@ -44,10 +44,9 @@ test('a carousel draft may carry 2 to 10 square copies for YouTube', () => {
   assert.throws(() => readCarouselDraft({ slides: ids(8), yt: [id(50), 'bad id!'], pdf: id(900) }, ok), /square YouTube slide/);
 });
 
-test('YouTube posts the square copies when there are some, else the short cut', () => {
-  assert.deepEqual(youtubeSlides({ slides: ids(11), ig: ids(10), yt: ids(10, 50) }), ids(10, 50));
-  assert.deepEqual(youtubeSlides({ slides: ids(11), ig: ids(10), yt: null }), ids(10));
-  assert.deepEqual(youtubeSlides({ slides: ids(8), ig: null }), ids(8));
+test('a carousel posts to Instagram, LinkedIn and X only (he posts the squares on YouTube by hand)', () => {
+  assert.deepEqual(PLATFORMS.carousel, ['Instagram', 'LinkedIn', 'X']);
+  assert.deepEqual(PLATFORMS.video, ['YouTube', 'Instagram', 'LinkedIn', 'X']);
 });
 
 test('approving a carousel keeps its slides and Instagram cut', () => {
@@ -82,10 +81,10 @@ test('a carousel day reads making -> approve -> ready -> posted, and stuck when 
   assert.equal(dayWord(readRecord({ id: 'v' }), {}), 'script');
 });
 
-test('a carousel needs no YouTube title', () => {
+test('a carousel needs no YouTube title; a video does', () => {
   const c = cleanCaptions({ youtubeTitle: '', youtube: 'text', instagram: 'a', linkedin: 'a', x: 'a' });
-  assert.deepEqual(captionProblems(c, ['YouTube', 'Instagram', 'LinkedIn', 'X'], 'carousel'), []);
-  assert.ok(captionProblems(c, ['YouTube'], 'video').includes('YouTube needs a title.'));
+  assert.deepEqual(captionProblems(c, PLATFORMS.carousel), []);
+  assert.ok(captionProblems(c, PLATFORMS.video).includes('YouTube needs a title.'));
 });
 
 /* ─── X threads ─── */

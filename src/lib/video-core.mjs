@@ -15,22 +15,21 @@
 //            publish time; others: uploaded or processing, posted at the slot)
 //   posted   public, with its link
 //   failed   stopped, with the reason; Retry puts it back to waiting
-//   skipped  a carousel's optional platform (YouTube) was not connected or refused it; counts as done
+//   skipped  left out (not connected, or an old carousel's YouTube post); counts as done
 
 import { xLength, X_LIMIT } from './notes-core.mjs';
 
 export const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
 /**
  * What a day holds: a video, or a carousel (swipe post). Same calendar, same Approve; only the
- * output differs. Carousels go to Instagram (10 slides at most), LinkedIn (a swipeable PDF), X (a
- * thread, 4 slides a post) and YouTube (a picture post; Google keeps that API to launch partners,
- * so a refusal marks it skipped and never stops the others).
+ * output differs. Carousels go to Instagram (10 slides at most), LinkedIn (a swipeable PDF) and X
+ * (a thread, 4 slides a post). YouTube is not posted: Google keeps picture posts to launch partners
+ * (404 "Method not found", 16 Dec 2026), so the laptop makes square copies and he posts them by hand.
  */
 export const KINDS = ['video', 'carousel'];
 export const kindOf = (rec) => (rec?.kind === 'carousel' ? 'carousel' : 'video');
-export const PLATFORMS = { video: VIDEO_PLATFORMS, carousel: VIDEO_PLATFORMS };
-/** Platforms a carousel can do without: when not connected (or refused) it is skipped, not failed. */
-export const OPTIONAL = { video: [], carousel: ['YouTube'] };
+export const CAROUSEL_PLATFORMS = ['Instagram', 'LinkedIn', 'X'];
+export const PLATFORMS = { video: VIDEO_PLATFORMS, carousel: CAROUSEL_PLATFORMS };
 export const SLIDES_MIN = 7;
 export const SLIDES_MAX = 15;
 export const IG_MAX = 10; // Instagram's API takes at most 10 pictures in one carousel
@@ -91,15 +90,10 @@ export function cleanCaptions(raw = {}) {
 export const captionLength = (key, s) => (key === 'x' ? xLength(s) : [...String(s || '')].length);
 
 /** What stops these captions from going out on these platforms: a list of plain sentences. */
-export function captionProblems(c, platforms, kind = 'video') {
+export function captionProblems(c, platforms) {
   const out = [];
   for (const p of platforms) {
     const k = captionKey(p);
-    if (p === 'YouTube' && kind === 'carousel') {
-      // A YouTube picture post has text only, no title.
-      if (captionLength(k, c[k]) > LIMITS[k]) out.push(`The YouTube text is over ${LIMITS[k]} characters.`);
-      continue;
-    }
     if (p === 'YouTube') {
       if (!c.youtubeTitle) out.push('YouTube needs a title.');
       else if (captionLength('youtubeTitle', c.youtubeTitle) > LIMITS.youtubeTitle) out.push(`The YouTube title is over ${LIMITS.youtubeTitle} characters.`);
@@ -294,7 +288,7 @@ export const typeOf = (name, given) => (VIDEO_TYPES[given] ? given : TYPE_OF_EXT
  *               raw: 'none' | 'in', drafts: [{ v, driveId, at }],
  *               problem: { text, final, v, at } | absent (the laptop could not make it) }
  *   A carousel's draft is { v, driveId (the PDF), slides: [driveId], ig: [driveId] | null,
- *   yt: [driveId] | null (square 1080x1080 copies for the YouTube picture post),
+ *   yt: [driveId] | null (square 1080x1080 copies he posts on YouTube by hand),
  *   x: [{ n, text }] | null (Claude's X thread, see "X threads"), caption, at },
  *   and its approval also keeps slides + ig + yt + x.
  * Pure functions only, so the admin, the laptop routes and the posting job agree.
@@ -335,7 +329,7 @@ export function nextFreeDay(day, taken, now = Date.now()) {
 /**
  * A carousel draft from the laptop, checked in one place (the laptop route and Approve both use it).
  * { slides: [driveId] (7-15), ig: [driveId] (2-10, only when there are more than 10 slides), pdf: driveId,
- *   yt: [driveId] (optional, 2-10 square copies of the short cut, for YouTube),
+ *   yt: [driveId] (optional, 2-10 square copies of the short cut, for his YouTube post),
  *   igSlides: [n] (optional, which slides the cut keeps, from 1, when ig is its own drawings),
  *   x: [{ n, text }] (optional, Claude's X thread over every slide), caption }
  *   -> the clean draft fields, or throws VideoError with the reason.
@@ -353,7 +347,7 @@ export function readCarouselDraft(d, isDriveId) {
   } else if (d?.ig != null && !(Array.isArray(d.ig) && d.ig.length === 0)) throw new VideoError(`An Instagram cut is only for more than ${IG_MAX} slides.`);
   const pdf = String(d?.pdf || '');
   if (!isDriveId(pdf)) throw new VideoError('The PDF needs a Google Drive id.');
-  // YouTube shows picture posts square, so the laptop may send square copies of the short cut.
+  // YouTube shows picture posts square, so the laptop sends square copies of the short cut for him to post.
   let yt = null;
   if (d?.yt != null && !(Array.isArray(d.yt) && d.yt.length === 0)) {
     yt = ids(d.yt);
@@ -428,8 +422,6 @@ export function droppedSlides(d) {
 
 /** The slides that go to Instagram and YouTube (10 at most): the cut, else all of them. */
 export const shortSlides = (a) => (a?.ig?.length ? a.ig : a?.slides || []);
-/** What the YouTube picture post uses: the square copies when the laptop made them, else the short cut. */
-export const youtubeSlides = (a) => (a?.yt?.length ? a.yt : shortSlides(a));
 
 /** The newest draft the laptop has made, or null. */
 export const latestDraft = (work) => (work?.drafts || []).reduce((a, d) => (!a || d.v > a.v ? d : a), null);
