@@ -367,7 +367,7 @@ function watchHTML() {
     : '';
   const posts = postsOf(v.posts);
   const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state !== 'skipped' ? 'You post this one yourself' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
-  const caption = `<label class="k" for="vx-cap">Caption · ${car ? 'Instagram, LinkedIn (copy it for your YouTube post)' : 'goes out everywhere'}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="4" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
+  const caption = `<label class="k" for="vx-cap">Caption · ${car ? 'Instagram, one line (copy it for your YouTube post)' : 'goes out everywhere'}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="${car ? 2 : 4}" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
   let body = '';
   if (word === 'approve') {
     // Too late for its own day (the same rule as the server's canFill): it moves to the next free day.
@@ -464,12 +464,12 @@ function threadHTML() {
   const t = x.thread[0];
   const thumbs = Array.from({ length: t.n }, (_, j) => `<img src="${src(j + 1)}" width="54" height="68" alt="Slide ${j + 1}" loading="lazy" decoding="async">`).join('');
   const box = x.open
-    ? `<textarea class="vx-ta vx-tweet" data-xt="0" rows="${tweetRows(t.text)}" aria-label="The X post" placeholder="Empty: posts the caption, cut to fit X">${esc(t.text)}</textarea>`
+    ? `<textarea class="vx-ta vx-tweet" data-xt="0" rows="${tweetRows(t.text)}" aria-label="The X and LinkedIn post" placeholder="Empty: posts the caption, cut to fit X">${esc(t.text)}</textarea>`
     : `<p class="vx-tweet-ro">${esc(t.text || x.first)}</p>`;
-  const note = !x.open ? 'It has started going out on X, so it stays as it is.'
-    : `All ${t.n} slides go in one post (X takes up to ${X_PER_POST}). You can change the words until X posts. Nothing else is sent again.`;
-  const save = x.open ? `<div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="xsave" ${x.dirty ? '' : 'disabled'}>Save X post</button></div>` : '';
-  return `<div class="vx-xt"><div class="vx-sl"><span class="k">X post · ${t.n} slides</span><small>${esc(x.dirty ? 'Not saved yet' : THREAD_BY[x.by] || '')}</small></div><p class="k">${esc(note)}</p><div class="vx-xsplit"><div class="vx-tg">${thumbs}</div></div><div class="vx-tw"><div class="vx-twh"><b>Words</b><span class="k"></span><span data-xc="0">${x.open ? tweetCount(0) : ''}</span></div>${box}</div>${save}</div>`;
+  const note = !x.open ? 'It has started going out on X or LinkedIn, so it stays as it is.'
+    : `All ${t.n} slides go in one post (X takes up to ${X_PER_POST}). LinkedIn posts the same words. You can change them until X or LinkedIn posts. Nothing else is sent again.`;
+  const save = x.open ? `<div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="xsave" ${x.dirty ? '' : 'disabled'}>Save post</button></div>` : '';
+  return `<div class="vx-xt"><div class="vx-sl"><span class="k">X and LinkedIn post · ${t.n} slides</span><small>${esc(x.dirty ? 'Not saved yet' : THREAD_BY[x.by] || '')}</small></div><p class="k">${esc(note)}</p><div class="vx-xsplit"><div class="vx-tg">${thumbs}</div></div><div class="vx-tw"><div class="vx-twh"><b>Words</b><span class="k"></span><span data-xc="0">${x.open ? tweetCount(0) : ''}</span></div>${box}</div>${save}</div>`;
 }
 
 function threadInput(el) {
@@ -486,7 +486,7 @@ function threadInput(el) {
 const saveThreadNow = () => api('video/xthread', { id: W.id, v: W.x.v, thread: W.x.thread.map(({ n, text }) => ({ n, text })) });
 async function saveThread() {
   if (!W.x?.dirty) return;
-  await watchAct(async () => { await saveThreadNow(); W.x.dirty = false; W.msg = 'X post saved.'; });
+  await watchAct(async () => { await saveThreadNow(); W.x.dirty = false; W.msg = 'X and LinkedIn post saved.'; });
 }
 
 /* ─── Footage: what is in Drive Raw/ for this day, right now ─── */

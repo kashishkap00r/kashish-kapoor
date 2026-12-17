@@ -225,8 +225,9 @@ test('the job: uploads before the slot, posts everywhere at the slot, once each'
   assert.deepEqual(platform.tweets.map((t) => t.media.media_ids.length), [11]);
   assert.equal(platform.tweets[0].text, CLAUDE_CAPTION);
   assert.equal(platform.tweets[0].reply, undefined);
-  // LinkedIn: the PDF as a document post. YouTube: nothing, ever.
+  // LinkedIn: the PDF as a document post, with the X post's words. YouTube: nothing, ever.
   assert.equal(platform.liPost.content.media.id, 'urn:li:document:3');
+  assert.equal(platform.liPost.commentary, platform.tweets[0].text);
   assert.ok(!calls.some((c) => c.includes('youtube')), 'nothing sent to YouTube');
   assert.equal((await api('GET', `video?id=${id}`)).body.word, 'posted');
   assert.deepEqual(await runUntilQuiet(SLOT + 3600e3), []);
@@ -421,12 +422,25 @@ test('after Approve the words can change until X posts; nothing is uploaded agai
   await runUntilQuiet(SLOT + 60e3);
   assert.equal(calls.filter((c) => c === 'POST api.x.com/2/media/upload').length, uploads, 'no new uploads');
   assert.deepEqual(tweetsOut(), [['Changed after Approve.', 11]]);
+  assert.equal(platform.liPost.commentary, 'Changed after Approve.', 'LinkedIn posts the same words as X');
   // Out on X: it stays as it is.
   r = await api('GET', `video?id=${id}`);
   assert.equal(r.body.x.open, false);
   r = await api('POST', 'video/xthread', { id, v: 1, thread: CLAUDE_X });
   assert.equal(r.status, 409);
   assert.match(r.body.error, /started going out on X/);
+});
+
+test('the X words go to LinkedIn too, so they stop changing once LinkedIn has posted', async () => {
+  const { id } = await carousel({ x: CLAUDE_X });
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  const rec = raw(id);
+  rec.posts.LinkedIn = { state: 'posted', url: 'https://linkedin.example/p', at: SLOT };
+  env.ADMIN_KV.m.set(`video:${id}`, JSON.stringify(rec));
+  assert.equal((await api('GET', `video?id=${id}`)).body.x.open, false);
+  const r = await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 11, text: 'Too late.' }] });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /X or LinkedIn/);
 });
 
 test('emptying a carousel day drops his X words too; a video has none', async () => {

@@ -17,8 +17,8 @@
 //   POST video/approve        your yes for one exact draft: it goes out at 6 pm on its day
 //   POST video/takeback       takes the yes back, while nothing has gone out
 //   POST video/notyet         sends a fix note to the laptop
-//   POST video/caption        the one caption used everywhere
-//   POST video/xthread        a carousel's X post: its words (every slide goes in the one post; until X posts)
+//   POST video/caption        the one caption used everywhere (a carousel's: Instagram only, one line)
+//   POST video/xthread        a carousel's X post: its words, which LinkedIn posts too (until either posts)
 //   POST video/script         your edits to the script (until a draft exists)
 //   POST video/footage        looks in his Drive Raw folder for this day's footage now, and wakes the laptop
 //   POST video/footage/use    this Raw/ file is the day's footage (when its name doesn't say the day)
@@ -45,7 +45,7 @@ import {
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, pendingAsks, SCRIPT_NOTE_MAX, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, shortSlides, X_OLD_PER_POST,
-  fitX, threadFor, threadTexts, threadProblems, threadOpen, readThread, droppedSlides,
+  fitX, threadFor, threadTexts, threadProblems, xWordsOpen, readThread, droppedSlides,
 } from './video-core.mjs';
 import { runNudges, sendTestMail, ownSlug } from './worker-api.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -241,7 +241,7 @@ export function oldThread({ text, mediaIds }) {
  * One step of a carousel post. Uploading happens at 'start' (before the slot) and posting at the
  * slot ('check'), so no single run needs more than Cloudflare's 50 outside calls.
  *   Instagram  the short cut (10 at most) as a carousel
- *   LinkedIn   the PDF as a swipeable document
+ *   LinkedIn   the PDF as a swipeable document, with the X post's words (his call, 17 Dec 2026)
  *   X          every slide in one post: his words (xthread:<id>), else Claude's, else the caption.
  *              If X refuses that many pictures in one post, it goes as the old thread of 4s instead.
  *   YouTube    not posted (he posts the square copies by hand); an old record's waiting post is skipped
@@ -274,7 +274,8 @@ async function carouselStep(env, rec, p, kind, post, st, now, posting) {
     }
     if (now < rec.at) return { ...post, stage: { ...st, checked: now } };
     posting();
-    return { state: 'posted', url: await linkedin.postPdf(env, login, { text: c.linkedin, document: st.document, title: rec.title }), at: now };
+    const { text } = xPost(await readJsonKey(env, threadKey(rec.id), null), a, [], c.x);
+    return { state: 'posted', url: await linkedin.postPdf(env, login, { text, document: st.document, title: rec.title }), at: now };
   }
   if (p === 'X') {
     const login = await xapi.requireLogin(env);
@@ -456,7 +457,7 @@ async function threadView(env, video, work) {
   const { thread, by } = threadFor(await readJsonKey(env, threadKey(video.id), null), draft);
   // first: what an empty first tweet posts (the caption, cut to fit X).
   const first = video.approved ? video.captions.x : fitX(video.caption || draft.caption || '');
-  return { v: draft.v, thread, by, first, open: !video.approved || threadOpen(video.posts.X) };
+  return { v: draft.v, thread, by, first, open: !video.approved || xWordsOpen(video.posts) };
 }
 const scriptOf = (video, work) => (video.scriptEdit ? { ...(work.script || {}), text: video.scriptEdit } : work.script || null);
 const refuse = (e) => { if (e instanceof VideoError) throw new HttpError(409, e.message); throw e; };
@@ -643,7 +644,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const draft = threadDraft(video, work);
       if (!draft?.slides?.length) throw new HttpError(409, 'There are no slides yet.');
       if (Number(body.v) !== draft.v) throw new HttpError(409, `This is for v${draft.v} now. Reload to see it.`);
-      if (video.approved && !threadOpen(video.posts.X)) throw new HttpError(409, 'It has started going out on X, so it can no longer change.');
+      if (video.approved && !xWordsOpen(video.posts)) throw new HttpError(409, 'It has started going out on X or LinkedIn, so it can no longer change.');
       const thread = readThread(body.thread, draft.slides.length);
       if (!thread || thread.length !== 1) throw new HttpError(400, `The X post must carry all ${draft.slides.length} slides.`);
       const problems = threadProblems(thread, video.approved ? video.captions.x : fitX(video.caption || draft.caption || ''));

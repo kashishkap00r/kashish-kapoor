@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   readRecord, kindOf, readCarouselDraft, shortSlides, approve, PLATFORMS, dayWord, allDone, captionProblems, cleanCaptions, VideoError,
-  SLIDES_MIN, SLIDES_MAX, IG_MAX, droppedSlides, readThread, defaultThread, threadFor, threadTexts, threadProblems, threadOpen, fitX,
+  SLIDES_MIN, SLIDES_MAX, IG_MAX, droppedSlides, readThread, defaultThread, threadFor, threadTexts, threadProblems, threadOpen, xWordsOpen, fitX,
 } from './video-core.mjs';
 
 const NOW = Date.parse('2026-12-13T12:00:00+05:30');
@@ -147,6 +147,11 @@ test('the thread can change until any of it is sending or out on X', () => {
   assert.equal(threadOpen({ state: 'posted' }), false);
   assert.equal(threadOpen({ state: 'failed', stage: { posted: ['t1'] } }), false, 'half a thread is out');
   assert.equal(threadOpen({ state: 'skipped' }), false);
+  // The words go to LinkedIn too: open only while neither X nor LinkedIn has gone out.
+  assert.equal(xWordsOpen({ X: { state: 'staged' }, LinkedIn: { state: 'staged' } }), true);
+  assert.equal(xWordsOpen({}), true);
+  assert.equal(xWordsOpen({ X: { state: 'staged' }, LinkedIn: { state: 'posted' } }), false);
+  assert.equal(xWordsOpen({ X: { state: 'posted' }, LinkedIn: { state: 'staged' } }), false);
 });
 
 /* ─── The Instagram cut drawn as its own files ─── */

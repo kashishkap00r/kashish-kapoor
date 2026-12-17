@@ -410,6 +410,8 @@ export function threadProblems(thread, first) {
 }
 /** Can the X thread still change? Not once any of it is sending or out. post: the record's posts.X */
 export const threadOpen = (post) => !post || (['waiting', 'staged', 'failed'].includes(post.state) && !post.stage?.posted?.length);
+/** Can a carousel's X words still change? They go to LinkedIn too, so not once either has started going out. */
+export const xWordsOpen = (posts) => threadOpen(posts?.X) && threadOpen(posts?.LinkedIn);
 
 /** count slide numbers from 1 to `of`, in order, no repeats; else null. */
 function keptSlides(raw, count, of) {
