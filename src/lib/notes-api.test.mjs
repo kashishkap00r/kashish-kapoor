@@ -622,11 +622,11 @@ test('X thread: pictures on the first post, replies chained, link saved on the n
   const env = XE();
   await xConnected(env);
   await call('publish', { method: 'POST', env, body: note({ frontmatter: { title: 'Chart', images: [1, 2, 3, 4, 5].map((n) => ({ src: `/notes/media/quick-commerce/${n}.webp`, alt: `P${n}`, w: 2, h: 1 })) }, files: [1, 2, 3, 4, 5].map((n) => ({ name: `${n}.webp`, base64: WEBP_B64 })) }) });
-  const r = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['One.', 'Two.', 'Three.'], pictures: [JPEG_B64, JPEG_B64, JPEG_B64, JPEG_B64] } });
+  const r = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['One.', 'Two.', 'Three.'], pictures: [JPEG_B64, JPEG_B64, JPEG_B64, JPEG_B64, JPEG_B64] } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.url, 'https://x.com/kashishkap00r/status/101');
   assert.equal(r.data.posts, 3);
-  assert.deepEqual(xf.tweets[0], { text: 'One.', media: { media_ids: ['m1', 'm2', 'm3', 'm4'] } });
+  assert.deepEqual(xf.tweets[0], { text: 'One.', media: { media_ids: ['m1', 'm2', 'm3', 'm4', 'm5'] } }, 'X takes 20 a post: all 5 on the first');
   assert.deepEqual(xf.tweets[1], { text: 'Two.', reply: { in_reply_to_tweet_id: '101' } });
   assert.deepEqual(xf.tweets[2], { text: 'Three.', reply: { in_reply_to_tweet_id: '102' } });
   const saved = [...gh.files.entries()].find(([k]) => k.endsWith('-quick-commerce.md'))[1].text;

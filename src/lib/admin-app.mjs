@@ -627,7 +627,7 @@ async function postX() {
   renderX();
   try {
     const pictures = [];
-    for (const img of pickPictures(P.fm, pick.x).pictures.slice(0, 4)) pictures.push(await jpegBase64(img.src));
+    for (const img of pickPictures(P.fm, pick.x).pictures.slice(0, 20)) pictures.push(await jpegBase64(img.src));
     const res = await api('x/post', { slug: P.slug, parts, pictures, show: pick.x });
     lastPublished = { ...P, fm: { ...P.fm, syndication: { ...(P.fm.syndication || {}), x: res.url } }, sha: res.sha ?? P.sha };
     $('#s-x').value = res.url;

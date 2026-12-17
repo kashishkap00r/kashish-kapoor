@@ -23,7 +23,7 @@ export const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
 /**
  * What a day holds: a video, or a carousel (swipe post). Same calendar, same Approve; only the
  * output differs. Carousels go to Instagram (10 slides at most), LinkedIn (a swipeable PDF) and X
- * (a thread, 4 slides a post). YouTube is not posted: Google keeps picture posts to launch partners
+ * (one post with every slide: X takes 20 pictures a post since 12 Nov 2026). YouTube is not posted: Google keeps picture posts to launch partners
  * (404 "Method not found", 16 Dec 2026), so the laptop makes square copies and he posts them by hand.
  */
 export const KINDS = ['video', 'carousel'];
@@ -33,7 +33,8 @@ export const PLATFORMS = { video: VIDEO_PLATFORMS, carousel: CAROUSEL_PLATFORMS 
 export const SLIDES_MIN = 7;
 export const SLIDES_MAX = 15;
 export const IG_MAX = 10; // Instagram's API takes at most 10 pictures in one carousel
-export const X_PER_POST = 4; // X allows 4 pictures a post
+export const X_PER_POST = 20; // X takes 20 pictures a post since 12 Nov 2026 (it was 4)
+export const X_OLD_PER_POST = 4; // the old limit: if X ever refuses a big post, the carousel goes as a thread of 4s
 /** Every day is a slot: one video a day, out at 6 pm India time (content machine PRD, 2026-12-13). */
 export const DEFAULT_TIME = '18:00';
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // Instagram takes Reels up to 300 MB through its API
@@ -357,17 +358,18 @@ export function readCarouselDraft(d, isDriveId) {
   // Which slides the Instagram cut keeps (from 1), now that the laptop draws the cut as its own
   // files (renumbered, signposts re-chained) rather than reusing the slides. Optional.
   const igSlides = ig && keptSlides(d?.igSlides, ig.length, slides.length);
-  // Claude's X thread for these slides; a bad one is dropped (the split falls back to 4 a tweet), never a refusal.
+  // Claude's X post for these slides; a bad one is dropped (the caption goes instead), never a refusal.
   return { driveId: pdf, slides, ig, igSlides: igSlides || null, yt, x: readThread(d?.x, slides.length), caption: text(d?.caption, 2200) };
 }
 
-/* ─── X threads (carousels) ───
- * A carousel goes to X as a thread: every slide in order, 1 to X_PER_POST to a tweet.
- * A thread is [{ n, text }]: n slides in that tweet, and its words (280 X characters at most).
- * Claude writes one with the slides (the draft's x). He can change the split and the words until X
- * posts; his version lives in its own key, xthread:<id> = { v, thread, at }, written only by the
- * admin (so it can change after Approve without racing the posting job's writes to video:<id>),
- * and counts only for the version it was written for.
+/* ─── X (carousels) ───
+ * A carousel goes to X as ONE post carrying every slide (X takes 20 pictures a post since 12 Nov 2026;
+ * Kashish, 17 Dec 2026: no more threads). It is still stored as a thread of one, [{ n, text }]
+ * (n = every slide, text = the post's words, 280 X characters at most), so older records read the same.
+ * Claude writes the words with the slides (the draft's x). He can change them until X posts; his
+ * version lives in its own key, xthread:<id> = { v, thread, at }, written only by the admin (so it can
+ * change after Approve without racing the posting job's writes to video:<id>), and counts only for
+ * the version it was written for. An older thread of several tweets keeps its first tweet's words.
  */
 /** X takes 280 characters: the one caption, cut at the last full sentence (or word) that fits. */
 export function fitX(caption) {
@@ -385,8 +387,10 @@ export function readThread(raw, count) {
   if (!out.every((t) => Number.isInteger(t.n) && t.n >= 1 && t.n <= X_PER_POST)) return null;
   return out.reduce((a, t) => a + t.n, 0) === count ? out : null;
 }
-/** 4 slides a tweet; the first tweet's words empty (it then posts the caption, cut to fit). */
-export const defaultThread = (count) => Array.from({ length: Math.ceil(count / X_PER_POST) }, (_, i) => ({ n: Math.min(X_PER_POST, count - i * X_PER_POST), text: '' }));
+/** Every slide in one post, its words empty (it then posts the caption, cut to fit). */
+export const defaultThread = (count) => (count ? [{ n: count, text: '' }] : []);
+/** Any thread as the one post: every slide, with its first tweet's words. */
+const onePost = (thread, count) => [{ n: count, text: thread[0]?.text || '' }];
 /**
  * The thread for one version: his saved one (same version), else Claude's, else the default.
  * draft: { v, slides: [..], x }. -> { thread, by: 'you' | 'claude' | 'auto' }
@@ -394,15 +398,15 @@ export const defaultThread = (count) => Array.from({ length: Math.ceil(count / X
 export function threadFor(saved, draft) {
   const count = (draft?.slides || []).length;
   const mine = saved && Number(saved.v) === Number(draft?.v) ? readThread(saved.thread, count) : null;
-  if (mine) return { thread: mine, by: 'you' };
+  if (mine) return { thread: onePost(mine, count), by: 'you' };
   const claude = readThread(draft?.x, count);
-  return claude ? { thread: claude, by: 'claude' } : { thread: defaultThread(count), by: 'auto' };
+  return claude ? { thread: onePost(claude, count), by: 'claude' } : { thread: defaultThread(count), by: 'auto' };
 }
 /** The words each tweet posts: its own, else (first) the caption cut to fit, else "2/3". */
 export const threadTexts = (thread, first) => thread.map((t, i) => t.text || (i === 0 ? first : `${i + 1}/${thread.length}`));
 /** What stops a thread from going out: plain sentences. */
 export function threadProblems(thread, first) {
-  return threadTexts(thread, first).flatMap((t, i) => (xLength(t) > X_LIMIT ? [`Tweet ${i + 1} on X is over ${X_LIMIT} characters.`] : []));
+  return threadTexts(thread, first).flatMap((t, i) => (xLength(t) > X_LIMIT ? [thread.length > 1 ? `Tweet ${i + 1} on X is over ${X_LIMIT} characters.` : `The X post is over ${X_LIMIT} characters.`] : []));
 }
 /** Can the X thread still change? Not once any of it is sending or out. post: the record's posts.X */
 export const threadOpen = (post) => !post || (['waiting', 'staged', 'failed'].includes(post.state) && !post.stage?.posted?.length);

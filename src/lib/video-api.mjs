@@ -18,7 +18,7 @@
 //   POST video/takeback       takes the yes back, while nothing has gone out
 //   POST video/notyet         sends a fix note to the laptop
 //   POST video/caption        the one caption used everywhere
-//   POST video/xthread        a carousel's X thread: which slides go in each tweet, and its words (until X posts)
+//   POST video/xthread        a carousel's X post: its words (every slide goes in the one post; until X posts)
 //   POST video/script         your edits to the script (until a draft exists)
 //   POST video/footage        looks in his Drive Raw folder for this day's footage now, and wakes the laptop
 //   POST video/footage/use    this Raw/ file is the day's footage (when its name doesn't say the day)
@@ -44,7 +44,7 @@ import {
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, pendingAsks, SCRIPT_NOTE_MAX, approve, takeBack, dayWord, VideoError,
-  kindOf, PLATFORMS, shortSlides, X_PER_POST,
+  kindOf, PLATFORMS, shortSlides, X_OLD_PER_POST,
   fitX, threadFor, threadTexts, threadProblems, threadOpen, readThread, droppedSlides,
 } from './video-core.mjs';
 import { runNudges, sendTestMail, ownSlug } from './worker-api.mjs';
@@ -223,29 +223,27 @@ async function signedLink(env, key, now) {
   const exp = now + FILE_LINK_MS;
   return `${ADMIN_ORIGIN}/api/video-file?${new URLSearchParams({ k: key, e: String(exp), s: await signFile(env.VIDEO_SECRET, key, exp) })}`;
 }
-/** Slides in X posts of 4: [[a,b,c,d],[e,f,g,h],...]. */
 /**
- * The tweets of a carousel's X thread: the uploaded pictures (in slide order) split as the thread
- * says, each with its words. If the split doesn't cover the pictures (it always should), 4 a post.
+ * A carousel's X post: every uploaded picture (in slide order) with its words: his, else Claude's,
+ * else the caption cut to fit. -> { text, mediaIds }
  */
-export function threadParts(saved, approved, mediaIds, first) {
+export function xPost(saved, approved, mediaIds, first) {
   const { thread } = threadFor(saved, approved);
-  const texts = threadTexts(thread, first);
-  if (thread.reduce((n, t) => n + t.n, 0) !== mediaIds.length) {
-    const groups = xChunks(mediaIds);
-    return groups.map((ids, i) => ({ text: i === 0 ? first : `${i + 1}/${groups.length}`, mediaIds: ids }));
-  }
-  let at = 0;
-  return thread.map((t, i) => ({ text: texts[i], mediaIds: mediaIds.slice(at, (at += t.n)) }));
+  return { text: threadTexts(thread, first)[0], mediaIds };
 }
-export const xChunks = (list) => Array.from({ length: Math.ceil(list.length / X_PER_POST) }, (_, i) => list.slice(i * X_PER_POST, (i + 1) * X_PER_POST));
+/** The old way, kept as a fallback: the same post as a thread, 4 pictures a tweet ("2/3" on the rest). */
+export function oldThread({ text, mediaIds }) {
+  const groups = Array.from({ length: Math.ceil(mediaIds.length / X_OLD_PER_POST) }, (_, i) => mediaIds.slice(i * X_OLD_PER_POST, (i + 1) * X_OLD_PER_POST));
+  return groups.map((ids, i) => ({ text: i === 0 ? text : `${i + 1}/${groups.length}`, mediaIds: ids }));
+}
 
 /**
  * One step of a carousel post. Uploading happens at 'start' (before the slot) and posting at the
  * slot ('check'), so no single run needs more than Cloudflare's 50 outside calls.
  *   Instagram  the short cut (10 at most) as a carousel
  *   LinkedIn   the PDF as a swipeable document
- *   X          every slide as a thread: his split and words (xthread:<id>), else Claude's, else 4 a post
+ *   X          every slide in one post: his words (xthread:<id>), else Claude's, else the caption.
+ *              If X refuses that many pictures in one post, it goes as the old thread of 4s instead.
  *   YouTube    not posted (he posts the square copies by hand); an old record's waiting post is skipped
  */
 async function carouselStep(env, rec, p, kind, post, st, now, posting) {
@@ -287,14 +285,26 @@ async function carouselStep(env, rec, p, kind, post, st, now, posting) {
       return { state: 'staged', stage: { mediaIds, ready: true, checked: now } };
     }
     if (now < rec.at) return { ...post, stage: { ...st, checked: now } };
-    const parts = threadParts(await readJsonKey(env, threadKey(rec.id), null), a, st.mediaIds || [], c.x);
+    const post = xPost(await readJsonKey(env, threadKey(rec.id), null), a, st.mediaIds || [], c.x);
+    const send = async (parts, mode) => {
+      try {
+        const ids = await xapi.postPictureThread(env, login, parts, { progress: st.posted || [] });
+        return { state: 'posted', url: xapi.postUrl(login, ids[0]), at: now, stage: { ...st, ...(mode ? { mode } : {}), posted: ids } };
+      } catch (e) {
+        // Keep the posts that did go out (and how), so a Retry carries the thread on instead of starting again.
+        if (e.posted?.length) e.stageWith = { ...(mode ? { mode } : {}), posted: e.posted };
+        throw e;
+      }
+    };
     posting();
+    // A Retry of a thread that already fell back carries on the same way.
+    if (st.mode === 'thread4') return send(oldThread(post), 'thread4');
     try {
-      const ids = await xapi.postPictureThread(env, login, parts, { progress: st.posted || [] });
-      return { state: 'posted', url: xapi.postUrl(login, ids[0]), at: now, stage: { ...st, posted: ids } };
+      return await send([post]);
     } catch (e) {
-      // Keep the posts that did go out, so a Retry carries the thread on instead of starting again.
-      if (e.posted?.length) e.stageWith = { posted: e.posted };
+      // X refused the post itself and nothing went out: if it was the number of pictures, the old
+      // thread of 4s gets them out. (Any other refusal just fails again there, still with nothing out.)
+      if (!e.posted?.length && [400, 403].includes(e.xStatus) && post.mediaIds.length > X_OLD_PER_POST) return send(oldThread(post), 'thread4');
       throw e;
     }
   }
@@ -628,14 +638,14 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       // while the posting job writes the record. Only the X words and split change; nothing re-uploads.
       const body = await readJson(request);
       const video = await requireVideo(env, body.id);
-      if (kindOf(video) !== 'carousel') throw new HttpError(409, 'Only a carousel goes to X as a thread.');
+      if (kindOf(video) !== 'carousel') throw new HttpError(409, 'Only a carousel has its own X post here.');
       const work = await getWork(env, body.id);
       const draft = threadDraft(video, work);
       if (!draft?.slides?.length) throw new HttpError(409, 'There are no slides yet.');
       if (Number(body.v) !== draft.v) throw new HttpError(409, `This is for v${draft.v} now. Reload to see it.`);
-      if (video.approved && !threadOpen(video.posts.X)) throw new HttpError(409, 'The thread has started going out on X, so it can no longer change.');
+      if (video.approved && !threadOpen(video.posts.X)) throw new HttpError(409, 'It has started going out on X, so it can no longer change.');
       const thread = readThread(body.thread, draft.slides.length);
-      if (!thread) throw new HttpError(400, `The tweets must cover all ${draft.slides.length} slides in order, 1 to ${X_PER_POST} slides each.`);
+      if (!thread || thread.length !== 1) throw new HttpError(400, `The X post must carry all ${draft.slides.length} slides.`);
       const problems = threadProblems(thread, video.approved ? video.captions.x : fitX(video.caption || draft.caption || ''));
       if (problems.length) throw new HttpError(400, problems.join(' '));
       await kv(env).put(threadKey(video.id), JSON.stringify({ v: draft.v, thread, at: now }));
@@ -740,10 +750,10 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       for (const [platform, post] of failed) {
         // A YouTube upload that went up but stayed private is still on the channel: don't upload twice.
         const keepYt = platform === 'YouTube' && post.stage?.id && !/deleted/.test(post.error || '');
-        // A carousel thread on X that broke midway carries on from the last post that went out.
+        // A carousel thread on X that broke midway carries on from the last post that went out (the same way).
         const keepX = platform === 'X' && kindOf(video) === 'carousel' && post.stage?.posted?.length && post.stage?.mediaIds?.length;
         video.posts[platform] = keepYt ? { state: 'staged', url: post.url, stage: { id: post.stage.id }, retry: now }
-          : keepX ? { state: 'staged', stage: { mediaIds: post.stage.mediaIds, posted: post.stage.posted, ready: true }, retry: now }
+          : keepX ? { state: 'staged', stage: { mediaIds: post.stage.mediaIds, posted: post.stage.posted, ready: true, ...(post.stage.mode ? { mode: post.stage.mode } : {}) }, retry: now }
           : { state: 'waiting', retry: now };
       }
       await putRecord(env, id, video);

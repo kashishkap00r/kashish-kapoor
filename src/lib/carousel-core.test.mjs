@@ -90,19 +90,20 @@ test('a carousel needs no YouTube title; a video does', () => {
 /* ─── X threads ─── */
 const tw = (...ns) => ns.map((n, i) => ({ n, text: `tweet ${i + 1}` }));
 
-test('a thread covers every slide in order, 1 to 4 slides a tweet; anything else is no thread', () => {
+test('a thread covers every slide in order, 1 to 20 slides a tweet; anything else is no thread', () => {
   assert.deepEqual(readThread(tw(3, 4, 4), 11), tw(3, 4, 4));
   assert.deepEqual(readThread([{ n: 1, text: '  hi\r\n ' }, ...tw(4, 3, 3)], 11)[0], { n: 1, text: 'hi' });
   assert.equal(readThread(tw(4, 4, 4), 11), null, 'more slides than there are');
   assert.equal(readThread(tw(4, 4, 2), 11), null, 'fewer slides than there are');
-  assert.equal(readThread(tw(5, 3, 3), 11), null, 'X takes 4 pictures a tweet');
+  assert.deepEqual(readThread(tw(11), 11), tw(11), 'X takes 20 pictures a post: every slide in one');
+  assert.equal(readThread(tw(21), 21), null, 'but not 21');
   assert.equal(readThread(tw(0, 4, 4, 3), 11), null);
   assert.deepEqual(readThread([{ n: '4', text: 'a' }, ...tw(4, 3)], 11)[0], { n: 4, text: 'a' }, 'a number sent as text still counts');
   assert.equal(readThread([{ n: 2.5, text: 'a' }, ...tw(4, 4.5)], 11), null);
   assert.equal(readThread('nope', 11), null);
   assert.equal(readThread([], 11), null);
-  assert.deepEqual(defaultThread(11), [{ n: 4, text: '' }, { n: 4, text: '' }, { n: 3, text: '' }]);
-  assert.deepEqual(defaultThread(8).map((t) => t.n), [4, 4]);
+  assert.deepEqual(defaultThread(11), [{ n: 11, text: '' }]);
+  assert.deepEqual(defaultThread(8), [{ n: 8, text: '' }]);
 });
 
 test('the laptop\'s thread rides on the draft; a bad one is dropped, never a refusal', () => {
@@ -114,11 +115,14 @@ test('the laptop\'s thread rides on the draft; a bad one is dropped, never a ref
   assert.deepEqual(approve(readRecord({ id: 'c1', kind: 'carousel', day: '2026-12-15' }), work, 1, new Set(), NOW).approved.x, tw(3, 4, 4));
 });
 
-test('whose thread: his saved one for this version, else Claude\'s, else 4 a tweet', () => {
-  const draft = { v: 2, slides: ids(11), x: tw(3, 4, 4) };
-  const mine = { v: 2, thread: tw(2, 4, 4, 1) };
-  assert.deepEqual(threadFor(mine, draft), { thread: tw(2, 4, 4, 1), by: 'you' });
-  assert.deepEqual(threadFor({ ...mine, v: 1 }, draft), { thread: tw(3, 4, 4), by: 'claude' }, 'his v1 thread is not for v2');
+test('whose X post: his saved one for this version, else Claude\'s, else the caption; always one post', () => {
+  const draft = { v: 2, slides: ids(11), x: tw(11) };
+  const mine = { v: 2, thread: [{ n: 11, text: 'mine' }] };
+  assert.deepEqual(threadFor(mine, draft), { thread: [{ n: 11, text: 'mine' }], by: 'you' });
+  assert.deepEqual(threadFor({ ...mine, v: 1 }, draft), { thread: tw(11), by: 'claude' }, 'his v1 words are not for v2');
+  // An older thread (saved or Claude's) goes out as one post with its first tweet's words.
+  assert.deepEqual(threadFor({ v: 2, thread: tw(2, 4, 4, 1) }, draft), { thread: [{ n: 11, text: 'tweet 1' }], by: 'you' });
+  assert.deepEqual(threadFor(null, { ...draft, x: tw(3, 4, 4) }), { thread: [{ n: 11, text: 'tweet 1' }], by: 'claude' });
   assert.deepEqual(threadFor({ v: 2, thread: tw(4, 4) }, draft).by, 'claude', 'a saved split that no longer fits is ignored');
   assert.deepEqual(threadFor(null, { ...draft, x: null }), { thread: defaultThread(11), by: 'auto' });
   assert.deepEqual(threadFor(null, null).thread, []);

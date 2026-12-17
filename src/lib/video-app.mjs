@@ -440,16 +440,15 @@ function slidesHTML(d, v) {
   return html;
 }
 
-/* ─── A carousel's X thread: which slides go in each tweet, and its words (until X posts) ─── */
-/** The server's thread, unless he has unsaved changes to the same version. */
+/* ─── A carousel's X post: every slide in one post (X takes 20 pictures a post), and its words (until X posts) ─── */
+/** The server's post, unless he has unsaved changes to the same version. */
 function takeThread(x) {
   if (!x) { W.x = null; return; }
   if (W.x?.dirty && W.x.v === x.v && x.open) { Object.assign(W.x, { first: x.first, open: x.open }); return; }
   W.x = { ...x, thread: x.thread.map((t) => ({ ...t })), dirty: false };
 }
-const THREAD_BY = { you: 'Your version', claude: 'Written by Claude', auto: 'Split 4 a tweet' };
-const emptyTweet = (i, n) => (i === 0 ? 'Empty: posts the caption, cut to fit X' : `Empty: posts as ${i + 1}/${n}`);
-/** Tall enough to show the whole tweet on a phone (about 40 characters a line). */
+const THREAD_BY = { you: 'Your words', claude: 'Written by Claude', auto: 'The caption, cut to fit' };
+/** Tall enough to show the whole post on a phone (about 40 characters a line). */
 const tweetRows = (s) => Math.max(3, String(s || '').split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 40)), 0));
 function tweetCount(i) {
   const t = W.x.thread[i];
@@ -457,60 +456,20 @@ function tweetCount(i) {
   return t.text ? `<span class="vx-cnt${len > X_LIMIT ? ' over' : ''}">${len}/${X_LIMIT}</span>` : '<span class="vx-cnt">empty</span>';
 }
 
-/** The slides boxed by tweet: tap between two slides to start a new tweet there, or join two tweets. */
+/** Every slide in a row, then the one post's words. */
 function threadHTML() {
   const x = W.x;
-  if (!x) return '';
+  if (!x?.thread.length) return '';
   const src = (i) => `${API}video/file?id=${enc(W.id)}&amp;v=${enc(x.v)}&amp;slide=${i}`;
-  const n = x.thread.length;
-  let at = 0;
-  const groups = x.thread.map((t, k) => {
-    const from = at + 1;
-    at += t.n;
-    const thumbs = Array.from({ length: t.n }, (_, j) => {
-      const s = from + j;
-      const gap = j < t.n - 1 && x.open ? `<button type="button" class="vx-gap" data-act="xgap" data-i="${s}" aria-label="Start a new tweet at slide ${s + 1}"><i></i></button>` : '';
-      return `<img src="${src(s)}" width="54" height="68" alt="Slide ${s}" loading="lazy" decoding="async">${gap}`;
-    }).join('');
-    const join = k < n - 1 && x.open ? `<button type="button" class="vx-gap on" data-act="xgap" data-i="${at}" aria-label="Join tweets ${k + 1} and ${k + 2}"><i></i></button>` : '';
-    return `<div class="vx-tg"><b>${k + 1}</b>${thumbs}</div>${join}`;
-  }).join('');
-  at = 0;
-  const tweets = x.thread.map((t, k) => {
-    const from = at + 1;
-    at += t.n;
-    const range = t.n > 1 ? `slides ${from}–${at}` : `slide ${from}`;
-    const box = x.open
-      ? `<textarea class="vx-ta vx-tweet" data-xt="${k}" rows="${tweetRows(t.text)}" aria-label="Tweet ${k + 1}" placeholder="${esc(emptyTweet(k, n))}">${esc(t.text)}</textarea>`
-      : `<p class="vx-tweet-ro">${esc(t.text || (k === 0 ? x.first : `${k + 1}/${n}`))}</p>`;
-    return `<div class="vx-tw"><div class="vx-twh"><b>Tweet ${k + 1}</b><span class="k">${range}</span><span data-xc="${k}">${x.open ? tweetCount(k) : ''}</span></div>${box}</div>`;
-  }).join('');
-  const word = W.d?.word;
+  const t = x.thread[0];
+  const thumbs = Array.from({ length: t.n }, (_, j) => `<img src="${src(j + 1)}" width="54" height="68" alt="Slide ${j + 1}" loading="lazy" decoding="async">`).join('');
+  const box = x.open
+    ? `<textarea class="vx-ta vx-tweet" data-xt="0" rows="${tweetRows(t.text)}" aria-label="The X post" placeholder="Empty: posts the caption, cut to fit X">${esc(t.text)}</textarea>`
+    : `<p class="vx-tweet-ro">${esc(t.text || x.first)}</p>`;
   const note = !x.open ? 'It has started going out on X, so it stays as it is.'
-    : word === 'approve' ? `Tap between two slides to start a new tweet there, or on a bar to join two. Up to ${X_PER_POST} slides a tweet.`
-      : 'You can change these until X posts. Nothing else is sent again.';
-  const save = x.open ? `<div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="xsave" ${x.dirty ? '' : 'disabled'}>Save tweets</button></div>` : '';
-  return `<div class="vx-xt"><div class="vx-sl"><span class="k">X thread · ${n} tweet${n > 1 ? 's' : ''}</span><small>${esc(x.dirty ? 'Not saved yet' : THREAD_BY[x.by] || '')}</small></div><p class="k">${esc(note)}</p><div class="vx-xsplit">${groups}</div>${tweets}${save}</div>`;
-}
-
-/** Split after slide i (from 1), or join the two tweets that meet there. */
-function threadGap(i) {
-  const t = W.x?.thread;
-  if (!t || !W.x.open) return;
-  let at = 0;
-  for (let k = 0; k < t.length; k++) {
-    const from = at + 1;
-    const end = at + t[k].n;
-    if (end === i && k < t.length - 1) {
-      if (t[k].n + t[k + 1].n > X_PER_POST) { W.err = `X takes ${X_PER_POST} pictures a tweet. Start a new tweet inside one of these first.`; paintSheet(); return; }
-      t.splice(k, 2, { n: t[k].n + t[k + 1].n, text: [t[k].text, t[k + 1].text].filter(Boolean).join('\n\n') });
-      break;
-    }
-    if (i >= from && i < end) { t.splice(k, 1, { n: i - from + 1, text: t[k].text }, { n: end - i, text: '' }); break; }
-    at = end;
-  }
-  W.x.dirty = true; W.err = '';
-  paintSheet();
+    : `All ${t.n} slides go in one post (X takes up to ${X_PER_POST}). You can change the words until X posts. Nothing else is sent again.`;
+  const save = x.open ? `<div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="xsave" ${x.dirty ? '' : 'disabled'}>Save X post</button></div>` : '';
+  return `<div class="vx-xt"><div class="vx-sl"><span class="k">X post · ${t.n} slides</span><small>${esc(x.dirty ? 'Not saved yet' : THREAD_BY[x.by] || '')}</small></div><p class="k">${esc(note)}</p><div class="vx-xsplit"><div class="vx-tg">${thumbs}</div></div><div class="vx-tw"><div class="vx-twh"><b>Words</b><span class="k"></span><span data-xc="0">${x.open ? tweetCount(0) : ''}</span></div>${box}</div>${save}</div>`;
 }
 
 function threadInput(el) {
@@ -527,7 +486,7 @@ function threadInput(el) {
 const saveThreadNow = () => api('video/xthread', { id: W.id, v: W.x.v, thread: W.x.thread.map(({ n, text }) => ({ n, text })) });
 async function saveThread() {
   if (!W.x?.dirty) return;
-  await watchAct(async () => { await saveThreadNow(); W.x.dirty = false; W.msg = 'Tweets saved.'; });
+  await watchAct(async () => { await saveThreadNow(); W.x.dirty = false; W.msg = 'X post saved.'; });
 }
 
 /* ─── Footage: what is in Drive Raw/ for this day, right now ─── */
@@ -735,7 +694,6 @@ function onClick(e) {
     notyetcancel: () => { W.notyet = false; paintSheet(); },
     notyetsend: sendNotYet,
     cap: saveCaption,
-    xgap: () => threadGap(Number(el.dataset.i)),
     xsave: saveThread,
     takeback: takeBack,
     clear: () => { W.clear = true; paintSheet(); },

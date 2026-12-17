@@ -21,7 +21,8 @@ const SCOPES = 'tweet.read tweet.write users.read media.write offline.access';
 export const REDIRECT_URI = `${ADMIN_ORIGIN}/admin/api/x/callback`;
 const LOGIN_KEY = 'x:login';
 export const progressKey = (slug) => `x:posted:${slug}`;
-export const MAX_X_PICTURES = 4;
+export const MAX_X_MEDIA = 20; // X takes 20 pictures a post since 12 Nov 2026 (it was 4)
+export const MAX_X_PICTURES = MAX_X_MEDIA; // a note's pictures, all on its first post
 
 export const isSetUp = (env) => !!(env.X_CLIENT_ID && env.X_CLIENT_SECRET && env.ADMIN_KV);
 function needSetup(env) {
@@ -114,11 +115,16 @@ async function call(env, login, method, path, body, form) {
   if (r.ok) return r;
   const j = await r.json().catch(() => ({}));
   const msg = j.detail || j.title || j.errors?.[0]?.message || r.statusText;
-  if (r.status === 401) throw new HttpError(409, 'X no longer accepts the login. Press Reconnect X, then post again.', RECONNECT);
-  if (r.status === 402) throw new HttpError(402, 'Your X API credits ran out. Add credits in the X developer console, then post again.');
-  if (r.status === 429) throw new HttpError(503, 'X says too many posts for now. Try again in 15 minutes.');
-  if (r.status === 403) throw new HttpError(502, `X refused: ${msg}. (Is the app set to "Read and write"? Is this text already posted?)`);
-  throw new HttpError(502, `X error ${r.status}: ${msg}`);
+  const e = xError(r.status, msg);
+  e.xStatus = r.status; // X's own answer, so a caller can tell "X refused this post" (400/403) from the rest
+  throw e;
+}
+function xError(status, msg) {
+  if (status === 401) return new HttpError(409, 'X no longer accepts the login. Press Reconnect X, then post again.', RECONNECT);
+  if (status === 402) return new HttpError(402, 'Your X API credits ran out. Add credits in the X developer console, then post again.');
+  if (status === 429) return new HttpError(503, 'X says too many posts for now. Try again in 15 minutes.');
+  if (status === 403) return new HttpError(502, `X refused: ${msg}. (Is the app set to "Read and write"? Is this text already posted?)`);
+  return new HttpError(502, `X error ${status}: ${msg}`);
 }
 
 /** Upload one JPEG; X returns a media id to attach to a post. */
@@ -173,7 +179,7 @@ export async function postPictureThread(env, login, parts, { progress = [] } = {
   try {
     for (let i = ids.length; i < parts.length; i++) {
       const body = { text: parts[i].text };
-      if (parts[i].mediaIds?.length) body.media = { media_ids: parts[i].mediaIds.slice(0, MAX_X_PICTURES) };
+      if (parts[i].mediaIds?.length) body.media = { media_ids: parts[i].mediaIds.slice(0, MAX_X_MEDIA) };
       if (i > 0) body.reply = { in_reply_to_tweet_id: ids[i - 1] };
       const j = await (await call(env, login, 'POST', '/2/tweets', body)).json().catch(() => ({}));
       if (!j?.data?.id) throw new HttpError(502, 'X took the post but did not say where it is. Check your profile before posting again.');
