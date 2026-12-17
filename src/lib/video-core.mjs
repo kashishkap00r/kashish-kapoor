@@ -111,7 +111,7 @@ export function captionProblems(c, platforms) {
 /** Cloudflare sends at most 100 MB in one request: a bigger file can't reach YouTube, Instagram, LinkedIn or X. */
 export const POST_MAX_BYTES = 95_000_000;
 export const BRIEF_MAX = 6000; // the owner's angle for a video: links + how he is thinking about it
-export const emptyRecord = () => ({ id: '', kind: 'video', day: '', noteSlug: '', title: '', brief: '', caption: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], rawPick: null, retryEdit: 0, created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
+export const emptyRecord = () => ({ id: '', kind: 'video', day: '', noteSlug: '', title: '', brief: '', caption: '', xPost: '', scriptEdit: '', scriptFinal: false, approved: null, notYet: [], rawPick: null, retryEdit: 0, created: 0, file: null, time: DEFAULT_TIME, captions: cleanCaptions(), at: 0, scheduledAt: 0, posts: {} });
 export function readRecord(raw) {
   if (!raw) return emptyRecord();
   try {
@@ -125,6 +125,8 @@ export function readRecord(raw) {
       title: oneLine(r.title, 200),
       brief: text(r.brief, BRIEF_MAX),
       caption: text(r.caption, 3000),
+      // A video's X and LinkedIn post (empty: the caption, cut to fit X). A carousel's lives in xthread:<id>.
+      xPost: text(r.xPost, 1000),
       scriptEdit: text(r.scriptEdit, 20000),
       scriptFinal: r.scriptFinal === true,
       // His notes to Claude on the script (Scripts page): each one asks for a rewrite (see pendingAsk).

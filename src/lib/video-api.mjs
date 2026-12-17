@@ -17,7 +17,7 @@
 //   POST video/approve        your yes for one exact draft: it goes out at 6 pm on its day
 //   POST video/takeback       takes the yes back, while nothing has gone out
 //   POST video/notyet         sends a fix note to the laptop
-//   POST video/caption        the one caption used everywhere (a carousel's: Instagram only, one line)
+//   POST video/caption        caption = Instagram and YouTube, one line; xpost = a video's X and LinkedIn post
 //   POST video/xthread        a carousel's X post: its words, which LinkedIn posts too (until either posts)
 //   POST video/script         your edits to the script (until a draft exists)
 //   POST video/footage        looks in his Drive Raw folder for this day's footage now, and wakes the laptop
@@ -415,12 +415,19 @@ const longText = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
-/** The posting job's per-platform captions, all from the one caption (PRD: one caption everywhere). */
-export const captionsFor = (video) => cleanCaptions({
-  youtubeTitle: oneLine(video.title, LIMITS.youtubeTitle).replace(/[<>]/g, ''),
-  youtube: String(video.caption || '').replace(/[<>]/g, ''),
-  instagram: video.caption, linkedin: video.caption, x: fitX(video.caption),
-});
+/**
+ * The posting job's per-platform captions (his call, 17 Dec 2026): Instagram and YouTube get the one-line
+ * caption; X and LinkedIn get the same post: his X post, else the caption cut to fit X. (A carousel's X
+ * words live in xthread:<id> and LinkedIn reads them there when it posts.)
+ */
+export const captionsFor = (video) => {
+  const x = video.xPost || fitX(video.caption);
+  return cleanCaptions({
+    youtubeTitle: oneLine(video.title, LIMITS.youtubeTitle).replace(/[<>]/g, ''),
+    youtube: String(video.caption || '').replace(/[<>]/g, ''),
+    instagram: video.caption, linkedin: x, x,
+  });
+};
 
 /** What the calendar shows for one video (no planning data beyond what the admin needs). */
 function shape(video, work) {
@@ -430,6 +437,7 @@ function shape(video, work) {
     id: video.id, kind, day: video.day, title: video.title, noteSlug: video.noteSlug, brief: video.brief || '',
     // A carousel's caption starts as the one Claude wrote with the slides, until he edits it.
     caption: video.caption || (kind === 'carousel' ? newest?.caption || '' : ''),
+    xPost: kind === 'carousel' ? '' : video.xPost || '',
     word: dayWord(video, work), approved: video.approved, at: video.at || 0,
     posts: Object.fromEntries(Object.entries(video.posts || {}).map(([p, s]) => [p, { state: s.state, url: s.url || '', error: s.error || '' }])),
     // A carousel version: how many slides, how many in the Instagram cut, which slides the cut drops (from 1),
@@ -630,7 +638,9 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const body = await readJson(request);
       const video = await requireVideo(env, body.id);
       if (video.approved) throw new HttpError(409, 'It is approved. Take it back first to change the caption.');
-      video.caption = longText(body.caption, 3000);
+      if (body.caption !== undefined) video.caption = longText(body.caption, 3000);
+      // A video's X and LinkedIn post (a carousel's is its X post, POST video/xthread). Over 280 is kept; Approve says so.
+      if (body.xpost !== undefined && kindOf(video) !== 'carousel') video.xPost = longText(body.xpost, 1000);
       await putRecord(env, body.id, video);
       return json({ video: shape(video, await getWork(env, body.id)) });
     }

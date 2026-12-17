@@ -665,6 +665,36 @@ test('the job: everything goes out at its time, and the video is marked posted',
   assert.match((await api('POST', 'video/takeback', { id })).body.error, /started going out/);
 });
 
+test('captions: Instagram and YouTube get the one line; X and LinkedIn get the same post', async () => {
+  const id = await readyVideo();
+  const POST = 'Foxconn builds a fifth of the world\'s AI servers now.\n\nIt used to be the iPhone company.';
+  let r = await api('POST', 'video/caption', { id, xpost: POST });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.video.xPost, POST);
+  assert.equal(r.body.video.caption, CAPTION, 'saving the post leaves the caption alone');
+  // Over 280 is kept (nothing lost), and Approve says so.
+  assert.equal((await api('POST', 'video/caption', { id, xpost: 'y'.repeat(300) })).status, 200);
+  r = await api('POST', 'video/approve', { id, v: 1 });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /X caption is over 280/);
+  assert.equal((await api('POST', 'video/caption', { id, xpost: POST })).status, 200);
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  Object.assign(platform, { igReady: true, liReady: true, xReady: true, ytPublic: true });
+  await runUntilQuiet(SLOT - PREP_MS + 60e3);
+  await runUntilQuiet(SLOT + 60e3);
+  assert.equal(platform.xPost.text, POST);
+  assert.equal(platform.liPost.commentary, POST);
+  assert.equal(platform.igBody.caption, CAPTION);
+  assert.equal(platform.ytMeta.snippet.description, CAPTION);
+});
+
+test('captions: with no X post of his own, X and LinkedIn both get the caption cut to fit', async () => {
+  const id = await approvedVideo();
+  const c = raw(id).captions;
+  assert.equal(c.x, CAPTION);
+  assert.equal(c.linkedin, c.x);
+});
+
 test('the job: YouTube kept private after its time is reported, and Retry does not upload twice', async () => {
   const id = await approvedVideo();
   await runTick(env, { now: SLOT - 5 * 3600e3 });

@@ -367,7 +367,9 @@ function watchHTML() {
     : '';
   const posts = postsOf(v.posts);
   const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state !== 'skipped' ? 'You post this one yourself' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
-  const caption = `<label class="k" for="vx-cap">Caption · ${car ? 'Instagram, one line (copy it for your YouTube post)' : 'goes out everywhere'}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="${car ? 2 : 4}" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>`;
+  // Instagram and YouTube get the one line; X and LinkedIn share one post (a carousel's is under its slides).
+  const xpost = car ? '' : `<label class="k" for="vx-xp">X and LinkedIn post · the same words on both</label><textarea id="vx-xp" class="vx-ta" data-field="xp" data-orig="${esc(v.xPost || '')}" rows="${tweetRows(v.xPost)}" aria-label="The X and LinkedIn post" placeholder="Empty: posts the caption, cut to fit X">${esc(v.xPost || '')}</textarea><div class="vx-row"><span data-xpc>${xpCount(v.xPost)}</span><button type="button" class="vx-alt" data-act="xp" data-go="xp" disabled>Save post</button></div>`;
+  const caption = `<label class="k" for="vx-cap">Caption · Instagram and YouTube, one line${car ? ' (copy it for your YouTube post)' : ''}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="2" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>${xpost}`;
   let body = '';
   if (word === 'approve') {
     // Too late for its own day (the same rule as the server's canFill): it moves to the next free day.
@@ -526,8 +528,10 @@ async function approveYes() {
   if (!latest) return;
   const t = sheetEl.querySelector('[data-field="cap"]');
   const typed = t && t.value !== (t.dataset.orig ?? '') ? t.value : null;
+  const xp = sheetEl.querySelector('[data-field="xp"]');
+  const typedX = xp && xp.value !== (xp.dataset.orig ?? '') ? xp.value : null;
   await watchAct(async () => {
-    if (typed !== null) await api('video/caption', { id: W.id, caption: typed });
+    if (typed !== null || typedX !== null) await api('video/caption', { id: W.id, ...(typed !== null ? { caption: typed } : {}), ...(typedX !== null ? { xpost: typedX } : {}) });
     if (W.x?.dirty) { await saveThreadNow(); W.x.dirty = false; }
     const r = await api('video/approve', { id: W.id, v: latest.v });
     W.ask = false;
@@ -541,6 +545,14 @@ async function saveCaption() {
   const caption = t.value;
   await watchAct(async () => { await api('video/caption', { id: W.id, caption }); W.msg = 'Caption saved.'; });
 }
+async function saveXPost() {
+  const t = sheetEl.querySelector('[data-field="xp"]');
+  if (!t) return;
+  const xpost = t.value;
+  await watchAct(async () => { await api('video/caption', { id: W.id, xpost }); W.msg = 'X and LinkedIn post saved.'; });
+}
+/** A video's X post length, as X counts it. */
+const xpCount = (s) => (s ? `<span class="vx-cnt${xLength(s) > X_LIMIT ? ' over' : ''}">${xLength(s)}/${X_LIMIT}</span>` : '<span class="vx-cnt">empty</span>');
 
 async function sendNotYet() {
   const note = (sheetEl.querySelector('[data-field="note"]')?.value || '').trim();
@@ -694,6 +706,7 @@ function onClick(e) {
     notyetcancel: () => { W.notyet = false; paintSheet(); },
     notyetsend: sendNotYet,
     cap: saveCaption,
+    xp: saveXPost,
     xsave: saveThread,
     takeback: takeBack,
     clear: () => { W.clear = true; paintSheet(); },
@@ -733,6 +746,7 @@ function onInput(e) {
   const f = t.dataset?.field;
   if (!f) return;
   if (f === 'own' || f === 'angle') { ownReady(); return; }
+  if (f === 'xp') { const c = root.querySelector('[data-xpc]'); if (c) c.innerHTML = xpCount(t.value); }
   const b = [...root.querySelectorAll('[data-go]')].find((x) => x.dataset.go === f);
   if (b) b.disabled = f === 'note' || f.startsWith('snote-') ? !t.value.trim() : t.value === (t.dataset.orig ?? '');
   const fin = root.querySelector(`[data-final="${f}"]`);
