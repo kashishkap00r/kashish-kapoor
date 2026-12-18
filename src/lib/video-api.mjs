@@ -435,9 +435,10 @@ function shape(video, work) {
   const newest = latestDraft(work);
   const out = {
     id: video.id, kind, day: video.day, title: video.title, noteSlug: video.noteSlug, brief: video.brief || '',
-    // A carousel's caption starts as the one Claude wrote with the slides, until he edits it.
-    caption: video.caption || (kind === 'carousel' ? newest?.caption || '' : ''),
-    xPost: kind === 'carousel' ? '' : video.xPost || '',
+    // The caption (and a video's X post) start as the ones Claude wrote with the newest cut or slides,
+    // until he edits them.
+    caption: video.caption || newest?.caption || '',
+    xPost: kind === 'carousel' ? '' : video.xPost || newest?.xPost || '',
     word: dayWord(video, work), approved: video.approved, at: video.at || 0,
     posts: Object.fromEntries(Object.entries(video.posts || {}).map(([p, s]) => [p, { state: s.state, url: s.url || '', error: s.error || '' }])),
     // A carousel version: how many slides, how many in the Instagram cut, which slides the cut drops (from 1),
@@ -576,8 +577,10 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       try { next = approve(video, work, v, takenDays(await readIndex(env), id), now); } catch (e) { refuse(e); }
       if (!env.VIDEO_SECRET) throw new HttpError(503, 'The posting job is not set up yet: add VIDEO_SECRET in Cloudflare and GitHub (docs/notes-admin.md).');
       const kind = kindOf(next);
-      // A carousel with no caption of his own goes out with the one Claude wrote for it.
-      if (!next.caption && kind === 'carousel') next.caption = longText((work.drafts || []).find((d) => d.v === next.approved.v)?.caption, 3000);
+      // A caption (or a video's X post) he left empty goes out as the one Claude wrote with the approved version.
+      const made = (work.drafts || []).find((d) => d.v === next.approved.v);
+      if (!next.caption) next.caption = longText(made?.caption, 3000);
+      if (!next.xPost && kind !== 'carousel') next.xPost = longText(made?.xPost, 1000);
       next.captions = captionsFor(next);
       const problems = captionProblems(next.captions, PLATFORMS[kind]);
       if (kind === 'carousel') problems.push(...threadProblems(threadFor(await readJsonKey(env, threadKey(id), null), next.approved).thread, next.captions.x));

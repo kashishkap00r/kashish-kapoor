@@ -986,3 +986,50 @@ test('retryedit: refused with no footage, with nothing failed, and for a carouse
   const c = await api('POST', 'video/fill', { day: DAY2, noteSlug: 'gold', title: 'Gold', kind: 'carousel' });
   assert.equal((await api('POST', 'video/retryedit', { id: c.body.video.id })).status, 409);
 });
+
+/* ─── Claude's post captions with each cut (his ask, 18 Dec 2026) ─── */
+
+const CLAUDE_LINE = 'India opened nuclear power to private companies, but who runs the plants?';
+const CLAUDE_POST = 'India wants 100 GW of nuclear by 2047.\n\nIt has 8.8 GW today.';
+
+test('captions: a video shows the caption and X post Claude wrote with its newest cut until he writes his own', async () => {
+  const id = await readyVideo({ caption: '' });
+  setWork(id, [{ v: 1, driveId: workOf(id).drafts[0].driveId, at: Date.now(), caption: CLAUDE_LINE, xPost: CLAUDE_POST }]);
+  const shown = async () => (await api('GET', 'video/calendar')).body.videos.find((v) => v.id === id);
+  let v = await shown();
+  assert.equal(v.caption, CLAUDE_LINE);
+  assert.equal(v.xPost, CLAUDE_POST);
+  assert.equal((await api('POST', 'video/caption', { id, caption: CAPTION })).status, 200);
+  v = await shown();
+  assert.equal(v.caption, CAPTION, 'his own caption wins');
+  assert.equal(v.xPost, CLAUDE_POST, 'the post he did not touch stays Claude\'s');
+});
+
+test('captions: approve sends Claude\'s caption and X post when he left the boxes empty', async () => {
+  const id = await readyVideo({ caption: '' });
+  setWork(id, [{ v: 1, driveId: workOf(id).drafts[0].driveId, at: Date.now(), caption: CLAUDE_LINE, xPost: CLAUDE_POST }]);
+  const r = await api('POST', 'video/approve', { id, v: 1 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const c = raw(id).captions;
+  assert.equal(c.instagram, CLAUDE_LINE);
+  assert.equal(c.youtube, CLAUDE_LINE);
+  assert.equal(c.x, CLAUDE_POST);
+  assert.equal(c.linkedin, CLAUDE_POST, 'X and LinkedIn share the post');
+});
+
+test('captions: his own caption and post beat Claude\'s at approve', async () => {
+  const id = await readyVideo();
+  assert.equal((await api('POST', 'video/caption', { id, xpost: 'My own post.' })).status, 200);
+  setWork(id, [{ v: 1, driveId: workOf(id).drafts[0].driveId, at: Date.now(), caption: CLAUDE_LINE, xPost: CLAUDE_POST }]);
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  const c = raw(id).captions;
+  assert.equal(c.instagram, CAPTION);
+  assert.equal(c.x, 'My own post.');
+});
+
+test('captions: a cut with no captions from Claude still needs his caption to approve', async () => {
+  const id = await readyVideo({ caption: '' });
+  const r = await api('POST', 'video/approve', { id, v: 1 });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /Write the caption first/);
+});

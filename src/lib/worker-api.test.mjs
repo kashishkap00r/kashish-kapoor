@@ -648,3 +648,18 @@ test('nudges: a rewritten script sends one "Script rewritten" email', async () =
   await runNudges(env, NOW + 1000);
   assert.equal(sent.filter((m) => /Script rewritten/.test(m.subject)).length, 1);
 });
+
+test('draft: Claude\'s caption (one line) and X post (line breaks kept) are stored with the cut; none sent, none stored', async () => {
+  const kv = fakeKV();
+  const { env } = fakeEnv(kv);
+  await seedVideo(kv, 'capt1111');
+  const post = (body) => call(env, 'draft', { method: 'POST', body: { id: 'capt1111', ...body } });
+  let r = await post({ v: 1, driveId: 'driveFileOne01', caption: ' India opened\nnuclear power. ', xPost: ' 100 GW by 2047.\n\n8.8 GW today. ' });
+  assert.deepEqual(await r.json(), { ok: true });
+  r = await post({ v: 2, driveId: 'driveFileTwo01' });
+  assert.deepEqual(await r.json(), { ok: true });
+  const [d1, d2] = JSON.parse(kv.m.get('work:capt1111')).drafts;
+  assert.equal(d1.caption, 'India opened nuclear power.');
+  assert.equal(d1.xPost, '100 GW by 2047.\n\n8.8 GW today.');
+  assert.ok(!('caption' in d2) && !('xPost' in d2), 'an older laptop sends none, and none are made up');
+});

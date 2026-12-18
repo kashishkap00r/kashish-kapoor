@@ -1,13 +1,13 @@
 // The laptop worker's side of the video calendar (see the contract in the private notes).
 // The laptop polls the queue, writes ideas, scripts, drafts and a heartbeat. It can never change
-// a video whose cut is approved, and it never sees captions.
+// a video whose cut is approved, and it never sees his captions (it sends Claude's with each cut).
 //
 // Worker routes (public path, no Google login; "Authorization: Bearer <WORKER_SECRET>"):
 //   GET  queue            what the laptop should do next
 //   PUT  ideas            the newest ideas from the site's notes (at most 10)
 //   PUT  script           the script for one video (askAt: the newest script note it answers)
 //   POST raw              the raw footage is in
-//   POST draft            a new cut, with its Google Drive file id
+//   POST draft            a new cut, with its Google Drive file id (+ Claude's caption and X post)
 //   POST carousel         a new carousel version: slide, Instagram-cut and PDF Drive ids + caption
 //   POST problem          the laptop could not make something: a plain reason (final = gave up)
 //   POST heartbeat        the laptop is alive (written at most once per 30 minutes)
@@ -304,8 +304,13 @@ async function addDraft(request, env, now) {
   const work = await readWork(env, id);
   const expected = (latestDraft(work)?.v || 0) + 1;
   if (v !== expected) throw new HttpError(409, `The next cut is v${expected}.`);
+  // Claude's post captions for this cut (his ask, 18 Dec 2026): the one Instagram/YouTube line and the
+  // X/LinkedIn post. /admin starts from them until he writes his own; Approve uses them when he hasn't.
+  const caption = line(body.caption, 3000);
+  const xPost = text(body.xPost, 1000);
+  const draft = { v, driveId, at: now, ...(caption && { caption }), ...(xPost && { xPost }) };
   const { problem, ...rest } = work; // a new cut clears any "could not make it" note
-  await kv(env).put(`work:${id}`, JSON.stringify({ ...rest, drafts: [...work.drafts, { v, driveId, at: now }] }));
+  await kv(env).put(`work:${id}`, JSON.stringify({ ...rest, drafts: [...work.drafts, draft] }));
   return { ok: true };
 }
 
