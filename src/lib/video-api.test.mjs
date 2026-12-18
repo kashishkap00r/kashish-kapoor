@@ -86,7 +86,7 @@ async function fakeFetch(url, init = {}) {
   if (line === 'GET www.googleapis.com/youtube/v3/videos') return res({ items: platform.ytGone ? [] : [{ status: { privacyStatus: platform.ytPublic ? 'public' : 'private' } }] });
   if (line === 'PUT www.googleapis.com/youtube/v3/videos') { platform.ytUnscheduled = JSON.parse(init.body); return res({}); }
   // Instagram
-  if (line === 'POST graph.facebook.com/v23.0/1789/media') { platform.igBody = JSON.parse(init.body); return res({ id: 'cont1' }); }
+  if (line === 'POST graph.facebook.com/v23.0/1789/media') { platform.igBody = JSON.parse(init.body); (platform.igBodies ||= []).push(platform.igBody); return res({ id: 'cont1' }); }
   if (line === 'GET graph.facebook.com/v23.0/cont1') return res({ status_code: platform.igReady ? 'FINISHED' : 'IN_PROGRESS' });
   if (line === 'POST graph.facebook.com/v23.0/1789/media_publish') return res({ id: 'media9' });
   if (line === 'GET graph.facebook.com/v23.0/media9') return res({ permalink: 'https://www.instagram.com/reel/abc/' });
@@ -312,7 +312,8 @@ test('approve stores the exact cut, the 18:00 IST slot, the captions and the fil
   assert.equal(v.captions.youtubeTitle, TITLE, 'the title is the YouTube title');
   assert.equal(v.captions.instagram, CAPTION);
   assert.ok(v.captions.x.length <= 280);
-  assert.deepEqual(Object.values(v.posts).map((p) => p.state), ['waiting', 'waiting', 'waiting', 'waiting']);
+  assert.deepEqual(Object.keys(v.posts), ['YouTube', 'Instagram', 'LinkedIn', 'X', 'Instagram trial'], 'a video also goes to Instagram as a trial Reel');
+  assert.deepEqual(Object.values(v.posts).map((p) => p.state), ['waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
 });
 
 test('approve refuses an older cut once a newer one is there', async () => {
@@ -632,10 +633,17 @@ test('the job: everything goes out at its time, and the video is marked posted',
   // PREP_MS (16 h) before: the others upload; nothing is public yet.
   const prep = at - PREP_MS + 60e3;
   did = await runUntilQuiet(prep);
-  assert.deepEqual(did, ['Instagram:start:staged', 'LinkedIn:start:staged', 'X:start:staged']);
-  assert.match(platform.igBody.video_url, /^https:\/\/kashish-kapoor\.pages\.dev\/api\/video-file\?k=1File/);
-  assert.equal(platform.igBody.caption, CAPTION);
-  assert.deepEqual(platform.igBody.trial_params, { graduation_strategy: 'SS_PERFORMANCE' }, 'every Reel is a trial reel that graduates by itself if it does well');
+  assert.deepEqual(did, ['Instagram:start:staged', 'LinkedIn:start:staged', 'X:start:staged', 'Instagram trial:start:staged']);
+  const [normal, trial] = platform.igBodies;
+  assert.match(normal.video_url, /^https:\/\/kashish-kapoor\.pages\.dev\/api\/video-file\?k=1File/);
+  assert.equal(normal.caption, CAPTION);
+  assert.equal(normal.trial_params, undefined, 'the first Reel is a normal one, for his followers');
+  assert.equal(normal.share_to_feed, true);
+  assert.equal(trial.media_type, 'REELS');
+  assert.equal(trial.caption, CAPTION, 'the trial Reel has the same caption');
+  assert.match(trial.video_url, /api\/video-file\?k=1File/, 'and the same video');
+  assert.deepEqual(trial.trial_params, { graduation_strategy: 'MANUAL' }, 'the trial never graduates by itself, so followers never get it twice');
+  assert.equal(platform.igBodies.length, 2);
   // The signed link Instagram got really serves the file (and only until it runs out).
   const link = new URL(platform.igBody.video_url);
   const served = await fileRequest(new Request(link), env);
@@ -644,23 +652,26 @@ test('the job: everything goes out at its time, and the video is marked posted',
   // Processing finishes, but nothing posts before the slot.
   Object.assign(platform, { igReady: true, liReady: true, xReady: true });
   did = await runUntilQuiet(prep + 60e3);
-  assert.deepEqual(did, ['Instagram:check:staged', 'LinkedIn:check:staged', 'X:check:staged']);
+  assert.deepEqual(did, ['Instagram:check:staged', 'LinkedIn:check:staged', 'X:check:staged', 'Instagram trial:check:staged']);
   assert.ok(!calls.some((c) => /media_publish|rest\/posts|2\/tweets/.test(c)));
   // At the slot: each posts once.
   platform.ytPublic = true;
   did = await runUntilQuiet(at + 60e3);
-  assert.deepEqual(did.sort(), ['Instagram:check:posted', 'LinkedIn:check:posted', 'X:check:posted', 'YouTube:check:posted'].sort());
+  assert.deepEqual(did.sort(), ['Instagram:check:posted', 'Instagram trial:check:posted', 'LinkedIn:check:posted', 'X:check:posted', 'YouTube:check:posted'].sort());
+  assert.equal(calls.filter((c) => c === 'POST graph.facebook.com/v23.0/1789/media_publish').length, 2, 'two Instagram posts: the normal Reel and the trial');
   assert.equal(platform.xPost.text, 'Foxconn now builds a fifth of the AI servers. Here is how.');
   assert.deepEqual(platform.xPost.media, { media_ids: ['m1'] });
   assert.equal(platform.liPost.content.media.id, 'urn:li:video:7');
   const v = raw(id);
   assert.equal(v.posts.Instagram.url, 'https://www.instagram.com/reel/abc/');
+  assert.equal(v.posts['Instagram trial'].state, 'posted');
   assert.equal(v.posts.YouTube.url, 'https://www.youtube.com/shorts/yt123');
   assert.match(v.posts.X.url, /x\.com\/me\/status\/999/);
   assert.equal((await api('GET', `video?id=${id}`)).body.word, 'posted');
   // Nothing more to do, and nothing posts twice.
   assert.deepEqual(await runUntilQuiet(at + 3600e3), []);
   assert.equal(calls.filter((c) => c === 'POST api.x.com/2/tweets').length, 1);
+  assert.equal(calls.filter((c) => c === 'POST graph.facebook.com/v23.0/1789/media_publish').length, 2);
   // Takeback after it went out is refused.
   assert.match((await api('POST', 'video/takeback', { id })).body.error, /started going out/);
 });
@@ -1033,3 +1044,25 @@ test('captions: a cut with no captions from Claude still needs his caption to ap
   assert.equal(r.status, 400);
   assert.match(r.body.error, /Write the caption first/);
 });
+
+test('the trial Reel: a failed one retries on its own and never sends the normal Reel again', async () => {
+  const id = await approvedVideo();
+  Object.assign(platform, { igReady: true, liReady: true, xReady: true, ytPublic: true });
+  await runUntilQuiet(SLOT - PREP_MS + 60e3);
+  await runUntilQuiet(SLOT + 60e3);
+  const published = () => calls.filter((c) => c === 'POST graph.facebook.com/v23.0/1789/media_publish').length;
+  assert.equal(published(), 2);
+  // Say the trial failed (Instagram refused it); everything else went out.
+  const rec = raw(id);
+  rec.posts['Instagram trial'] = { state: 'failed', error: 'Instagram error 400' };
+  env.ADMIN_KV.m.set(`video:${id}`, JSON.stringify(rec));
+  const r = await api('POST', 'video/retry', { id });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(raw(id).posts['Instagram trial'].state, 'waiting');
+  assert.equal(raw(id).posts.Instagram.state, 'posted', 'the normal Reel stays posted');
+  const did = [...await runUntilQuiet(SLOT + 120e3), ...await runUntilQuiet(SLOT + 15 * 60e3)];
+  assert.deepEqual(did, ['Instagram trial:start:staged', 'Instagram trial:check:posted'], 'only the trial runs again');
+  assert.equal(published(), 3, 'one more post: the trial, not the normal Reel');
+  assert.equal(platform.igBodies.at(-1).trial_params.graduation_strategy, 'MANUAL');
+});
+

@@ -168,12 +168,14 @@ async function call(env, login, method, path, body) {
 }
 
 /** Step 1: Instagram starts fetching the video. Returns the container id.
- * Every Reel goes out as a trial reel (owner's choice, 2026-12-14): shown to non-followers first,
- * and Instagram shares it with followers by itself if it does well (SS_PERFORMANCE). */
-export const TRIAL = { graduation_strategy: 'SS_PERFORMANCE' };
-export async function startReel(env, login, { videoUrl, caption }) {
-  const j = await (await call(env, login, 'POST', `/${login.id}/media`, { media_type: 'REELS', video_url: videoUrl, caption, share_to_feed: true, trial_params: TRIAL })).json().catch(() => ({}));
-  if (!j?.id) throw new HttpError(502, 'Instagram did not take the Reel.');
+ * Every video goes out twice (owner's choice, 2026-12-18): a normal Reel, and a trial Reel (trial: true)
+ * shown to non-followers first. The trial never graduates by itself (MANUAL), so followers never get the
+ * same video twice; he can still graduate it by hand in the Instagram app. */
+export const TRIAL = { graduation_strategy: 'MANUAL' };
+export async function startReel(env, login, { videoUrl, caption, trial = false }) {
+  const body = { media_type: 'REELS', video_url: videoUrl, caption, share_to_feed: true, ...(trial ? { trial_params: TRIAL } : {}) };
+  const j = await (await call(env, login, 'POST', `/${login.id}/media`, body)).json().catch(() => ({}));
+  if (!j?.id) throw new HttpError(502, `Instagram did not take the ${trial ? 'trial ' : ''}Reel.`);
   return String(j.id);
 }
 

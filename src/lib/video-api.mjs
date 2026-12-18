@@ -40,7 +40,7 @@
 import { HttpError } from './http-error.mjs';
 import { ADMIN_ORIGIN } from './notes-core.mjs';
 import {
-  VIDEO_PLATFORMS, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
+  VIDEO_PLATFORMS, IG_TRIAL, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
   readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, pendingAsks, SCRIPT_NOTE_MAX, approve, takeBack, dayWord, VideoError,
@@ -163,19 +163,20 @@ async function step(env, id, rec, p, kind, now) {
       }
       return { ...post, stage: { ...st, checked: now } };
     }
-    if (p === 'Instagram') {
+    if (p === 'Instagram' || p === IG_TRIAL) {
+      // The normal Reel and the trial Reel: the same video and caption, each its own container and post.
       const login = await instagram.requireLogin(env);
       if (kind === 'start') {
         if (!env.VIDEO_SECRET) throw new HttpError(503, 'Instagram needs VIDEO_SECRET in Cloudflare, to make a private link to the video.');
         const exp = now + FILE_LINK_MS;
         const link = `${ADMIN_ORIGIN}/api/video-file?${new URLSearchParams({ k: rec.file.drive, e: String(exp), s: await signFile(env.VIDEO_SECRET, rec.file.drive, exp) })}`;
-        const container = await instagram.startReel(env, login, { videoUrl: link, caption: c.instagram });
+        const container = await instagram.startReel(env, login, { videoUrl: link, caption: c.instagram, trial: p === IG_TRIAL });
         return { state: 'staged', stage: { container, checked: now } };
       }
       const ready = (await instagram.reelState(env, login, st.container)) === 'ready';
       if (!ready || now < rec.at) return { ...post, stage: { ...st, ready, checked: now } };
       posting = true;
-      return { state: 'posted', url: await instagram.publishReel(env, login, st.container), at: now };
+      return { state: 'posted', url: await instagram.publishReel(env, login, st.container, p === IG_TRIAL ? 'trial Reel' : 'Reel'), at: now };
     }
     if (p === 'LinkedIn') {
       const login = await linkedin.requireLogin(env);
@@ -603,6 +604,8 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       next.file = { drive: info.id, name: info.name, size: Number(info.size), type: kind === 'carousel' ? 'application/pdf' : typeOf(info.name, info.mimeType) };
       next.scheduledAt = now;
       next.posts = Object.fromEntries(PLATFORMS[kind].map((p) => [p, !conn[p]?.connected ? { state: 'skipped', error: `${p} is not connected, so it was left out.` } : { state: 'waiting' }]));
+      // A video also goes to Instagram as a trial Reel (its own line, after the normal one).
+      if (kind === 'video' && conn.Instagram?.connected) next.posts[IG_TRIAL] = { state: 'waiting' };
       await putRecord(env, id, next);
       return json({ video: shape(next, work) });
     }

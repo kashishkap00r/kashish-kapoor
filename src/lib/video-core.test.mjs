@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   slotAt, ist, captionProblems, cleanCaptions, nextStep, dueWork, parseRange, signFile, checkFileSig,
-  sameSecret, summary, allDone, anyGoneOut, readRecord, findNotes, PREP_MS, STUCK_MS, LATE_MS, LIMITS,
+  sameSecret, summary, allDone, anyGoneOut, readRecord, findNotes, PREP_MS, STUCK_MS, LATE_MS, LIMITS, IG_TRIAL,
 } from './video-core.mjs';
 
 test('slot times are India time', () => {
@@ -117,3 +117,18 @@ test('find any note: every word, title or address, newest first, at most the lim
   assert.deepEqual(findNotes(null, 'india'), []);
   assert.deepEqual(findNotes(notes, 'zebra'), []);
 });
+
+test('the job runs a video\'s trial Reel after its normal one, and a carousel never has one', () => {
+  const at = slotAt('2026-12-21', '18:00');
+  const waiting = { state: 'waiting' };
+  const records = {
+    vid: { at, posts: { YouTube: { state: 'posted' }, [IG_TRIAL]: waiting, Instagram: waiting, LinkedIn: waiting, X: waiting } },
+    car: { at, kind: 'carousel', posts: { Instagram: waiting, LinkedIn: waiting, X: waiting } },
+  };
+  const work = dueWork({ vid: 1, car: 1 }, records, at - 60e3);
+  const vid = work.filter((w) => w.id === 'vid').map((w) => w.platform);
+  assert.deepEqual(vid, ['Instagram', 'LinkedIn', 'X', IG_TRIAL], 'the trial goes last, after the normal Reel');
+  assert.ok(!work.some((w) => w.id === 'car' && w.platform === IG_TRIAL));
+  assert.equal(IG_TRIAL, 'Instagram trial');
+});
+

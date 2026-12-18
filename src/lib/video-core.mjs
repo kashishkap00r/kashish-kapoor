@@ -30,6 +30,12 @@ export const KINDS = ['video', 'carousel'];
 export const kindOf = (rec) => (rec?.kind === 'carousel' ? 'carousel' : 'video');
 export const CAROUSEL_PLATFORMS = ['Instagram', 'LinkedIn', 'X'];
 export const PLATFORMS = { video: VIDEO_PLATFORMS, carousel: CAROUSEL_PLATFORMS };
+/** His call (18 Dec 2026): every video Reel goes to Instagram twice, a normal Reel and a trial Reel
+ * that never graduates by itself. The trial is its own line in the posting job, so it retries on its
+ * own and a hiccup there can never send the normal Reel twice. It rides on the Instagram login. */
+export const IG_TRIAL = 'Instagram trial';
+/** Every line the posting job runs, in the order it runs them for one slot (the normal Reel before the trial). */
+export const JOB_PLATFORMS = [...VIDEO_PLATFORMS, IG_TRIAL];
 export const SLIDES_MIN = 7;
 export const SLIDES_MAX = 15;
 export const IG_MAX = 10; // Instagram's API takes at most 10 pictures in one carousel
@@ -235,12 +241,12 @@ export function dueWork(index, records, now) {
   for (const id of Object.keys(index || {})) {
     const rec = records[id];
     if (!rec?.at) continue;
-    for (const p of VIDEO_PLATFORMS) {
+    for (const p of JOB_PLATFORMS) {
       const step = nextStep(p, rec.posts[p], rec.at, now);
       if (step) out.push({ id, platform: p, step, at: rec.at });
     }
   }
-  return out.sort((a, b) => a.at - b.at || VIDEO_PLATFORMS.indexOf(a.platform) - VIDEO_PLATFORMS.indexOf(b.platform));
+  return out.sort((a, b) => a.at - b.at || JOB_PLATFORMS.indexOf(a.platform) - JOB_PLATFORMS.indexOf(b.platform));
 }
 
 /* ─── Signed links to the file (Instagram fetches the video itself) ─── */

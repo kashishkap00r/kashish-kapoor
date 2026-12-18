@@ -15,7 +15,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const enc = encodeURIComponent;
 const HOUR = 3600e3;
 const pad = (n) => String(n).padStart(2, '0');
-const PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
+// The day's post lines: a video's trial Reel shows right under its normal Instagram Reel.
+const PLATFORMS = ['YouTube', 'Instagram', 'Instagram trial', 'LinkedIn', 'X'];
 const WORDS = { script: 'Script', shoot: 'Shoot', editing: 'Editing', making: 'Making', approve: 'Approve', ready: 'Ready', posted: 'Posted', retry: '! Retry', stuck: '! Stuck' };
 // Carousels approved before 16 Dec 2026 still list YouTube: until the job lets it go, it says he posts it himself (watchHTML).
 const STATE = { waiting: 'Waiting', working: 'Sending…', staged: 'Uploaded, goes public at the slot', posted: 'Posted', failed: 'Failed', skipped: 'Left out' };
