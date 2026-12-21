@@ -1,6 +1,6 @@
 {
   "The Daily Brief": {
-    "lastScannedDate": "2026-12-14T01:43:27.429Z",
+    "lastScannedDate": "2026-12-21T02:07:21.693Z",
     "posts": {
       "https://thedailybrief.zerodha.com/p/the-price-of-a-wavin-flag": {
         "title": "The price of a Wavin’ Flag",
@@ -7681,6 +7681,66 @@
         "matched": false,
         "matchKind": "none",
         "scannedAt": "2026-12-15T01:19:24.280Z"
+      },
+      "https://thedailybrief.zerodha.com/p/in-india-pretty-is-pretty-bad-business": {
+        "title": "In India, pretty is pretty bad business",
+        "subtitle": "Plus: India’s electric truck problem beyond range",
+        "post_date": "2026-12-21T02:07:21.693Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/9276b31a-49be-4fe1-8377-8fe151c33441_1536x1024.jpeg",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/in-india-pretty-is-pretty-bad-business",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-21T14:52:13.442Z"
+      },
+      "https://thedailybrief.zerodha.com/p/weekly-tidbits-18": {
+        "title": "Weekly Tidbits #18",
+        "subtitle": "On Japan's rising interest rates, America's Chinese car ban, Meta's $300 million fine, India's cash-strapped banks, Battery Aadhaar, ixigo's big acquisition & much more.",
+        "post_date": "2026-12-19T05:01:06.889Z",
+        "cover_image": "https://substackcdn.com/image/fetch/$s_!7l31!,f_auto,q_auto:good,fl_progressive:steep/https%3A%2F%2Fsubstack-post-media.s3.amazonaws.com%2Fpublic%2Fimages%2F4709c5f7-1967-4835-bf87-42eb83340c02_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/weekly-tidbits-18",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-21T14:52:13.647Z"
+      },
+      "https://thedailybrief.zerodha.com/p/why-does-indias-biggest-state-discom": {
+        "title": "Why does India’s biggest state discom want to go public?",
+        "subtitle": "Plus: Why India isn’t a gold digger?",
+        "post_date": "2026-12-18T02:04:51.688Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/ebf2cf3d-b4b9-407a-a460-31249f2e8832_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/why-does-indias-biggest-state-discom",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-21T14:52:13.863Z"
+      },
+      "https://thedailybrief.zerodha.com/p/indias-crops-have-an-unbalanced-diet": {
+        "title": "India’s crops have an unbalanced diet",
+        "subtitle": "Plus: The world learns to hoard its critical minerals",
+        "post_date": "2026-12-17T02:05:39.995Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/35c1eef6-8579-4192-b2b9-bf958da4fb36_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/indias-crops-have-an-unbalanced-diet",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-21T14:52:14.139Z"
+      },
+      "https://thedailybrief.zerodha.com/p/indias-tyre-makers-arent-ready-to": {
+        "title": "India's tyre makers aren't ready to give up imported rubber",
+        "subtitle": "Plus: Why couldn't Indian banks just sell a bond?",
+        "post_date": "2026-12-16T01:42:11.784Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/2c6782b9-b327-45b4-a073-bf32b4d8920e_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/indias-tyre-makers-arent-ready-to",
+        "matched": true,
+        "matchKind": "written-by",
+        "scannedAt": "2026-12-21T14:52:14.352Z"
+      },
+      "https://thedailybrief.zerodha.com/p/do-ftas-deliver-what-they-promise": {
+        "title": "Do FTAs deliver what they promise?",
+        "subtitle": "Plus: Who’s responsible when a bank’s AI agents get it wrong?",
+        "post_date": "2026-12-15T02:04:42.415Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/efb20b84-1901-4749-84d8-ae181c9f923b_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/do-ftas-deliver-what-they-promise",
+        "matched": true,
+        "matchKind": "written-by",
+        "scannedAt": "2026-12-21T14:52:14.568Z"
       }
     }
   }
