@@ -97,7 +97,7 @@ an exact cut.
    **Take back** undoes it until uploads start.
 
 **Changing days.** Drag a day onto another and the two swap; drop it on an empty day
-and it moves. On a phone, press and hold the day first. The date box under *Move to
+and it moves. On a phone, hold the day for a moment first to go up or down. The date box under *Move to
 another day* does the same, and reaches other months. An approved day stays where it
 is until you take it back.
 

@@ -328,7 +328,7 @@ import '../../styles/global.css';
   .vx-c.fail { border: 2px solid var(--fail); }
   .vx-c.fail .w { color: var(--fail); }
   .vx-c.today .n { background: var(--text); color: var(--bg); border-radius: 3px; padding: 0 4px; }
-  .vx-c.drag { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .vx-c.drag { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   @media (hover: hover) { .vx-c.drag { cursor: grab; } }
   #videos.vx-dragging, #videos.vx-dragging .vx-c { cursor: grabbing; user-select: none; -webkit-user-select: none; }
   .vx-c.from { opacity: .35; }

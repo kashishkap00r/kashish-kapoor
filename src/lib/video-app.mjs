@@ -2,7 +2,7 @@
 // out at 6:00 pm India time. Home: the next job on top, the laptop line when it has gone quiet,
 // the month grid, and the to-do list. A tap opens a sheet: the ideas (an empty day), or the
 // watch sheet (a draft: Approve in two taps, Not yet, Take back, Retry). Scripts is its own page.
-// Drag a day onto another to swap them, or onto an empty day to move it (phones: press and hold).
+// Drag a day onto another to swap them, or onto an empty day to move it (phones: hold a moment to go up or down).
 // Talks only to the admin routes in the contract (/admin/api/video/*, /admin/api/ideas/*).
 // Pure calendar rules come from video-core.mjs; the server decides every refusal and sends a
 // plain sentence in { error }, which is shown as it is.
@@ -140,24 +140,30 @@ function drawMonth() {
     const tick = v?.word === 'posted' ? '<span class="tk">✓ </span>' : '';
     const aria = `${dayShort(day)}, ${v ? `${isCar(v) ? 'carousel, ' : ''}${(WORDS[v.word] || v.word).replace('! ', '')}${v.title ? `: ${v.title}` : ''}` : 'empty'}${past ? ', passed' : ''}`;
     const dot = isCar(v) ? '<span class="dot" aria-hidden="true" title="Carousel">C</span>' : '';
-    return `<button type="button" class="vx-c${tone ? ` ${tone}` : ''}${past ? ' past' : ''}${today ? ' today' : ''}${canDrag(v) ? ' drag' : ''}" data-act="day" data-day="${esc(day)}" aria-label="${esc(aria)}"><span class="n">${Number(day.slice(8))}${dot}</span><span class="w">${tick}${esc(word)}</span>${v ? `<span class="t">${esc(v.title)}</span>` : ''}</button>`;
+    return `<button type="button" class="vx-c${tone ? ` ${tone}` : ''}${past ? ' past' : ''}${today ? ' today' : ''}${canLift(v) ? ' drag' : ''}" data-act="day" data-day="${esc(day)}" aria-label="${esc(aria)}"><span class="n">${Number(day.slice(8))}${dot}</span><span class="w">${tick}${esc(word)}</span>${v ? `<span class="t">${esc(v.title)}</span>` : ''}</button>`;
   }).join('');
   const hint = S.videos.some((v) => v.day.startsWith(`${ym.y}-${pad(ym.m)}`) && canDrag(v))
-    ? '<p class="vx-draghint">Drag a day onto another to swap them. On a phone, press and hold first.</p>' : '';
+    ? '<p class="vx-draghint">Drag a day onto another to swap them. To drag up or down on a phone, hold it for a moment first. Approved days are locked.</p>' : '';
   calEl.innerHTML = `${head}<div class="vx-dows">${dows}</div><div class="vx-days">${cells}</div>${hint}`;
 }
 
 /* ─── Drag and drop: a day onto another swaps them; onto an empty day, it moves ───
  * Pointer events, because the browser's own drag never starts from a finger. A mouse drags after
- * 6px; a finger holds for HOLD_MS first, so a normal swipe still scrolls the page. */
-const HOLD_MS = 350;
-const DG = { id: '', from: '', over: '', x: 0, y: 0, on: false, touch: false, timer: 0, ghost: null, endedAt: 0, saving: false, changes: 0 };
+ * 6px. A finger drags at once going sideways, and after HOLD_MS in any direction. The days that can
+ * be dragged have touch-action: none (the browser otherwise takes the touch for scrolling and cancels
+ * the drag the moment the finger drifts), so a quick up or down swipe on one scrolls the page here. */
+const HOLD_MS = 220;
+const DRIFT = 12; // px a resting finger wanders
+const DG = { id: '', from: '', over: '', x: 0, y: 0, on: false, touch: false, scroll: false, timer: 0, ghost: null, endedAt: 0, saving: false, changes: 0 };
 const openDay = (day) => canFill(day, new Set());
 /** Approved days stay put: that yes was for that day (Take back first). */
 function canDrag(v) { return !!v && !v.approved; }
+/** An approved day still lifts, only to say why it can't move (a drag that does nothing looks broken). */
+const canLift = (v) => canDrag(v) || v?.word === 'ready';
+const LOCKED = 'It’s approved, so it’s locked. Open it and press Take back to move it.';
 /** What dropping `v` on `day` does: 'swap', 'move', or '' (not allowed). The server checks again. */
 function dropKind(v, day) {
-  if (!v || !day || day === v.day || !openDay(day)) return '';
+  if (!canDrag(v) || !day || day === v.day || !openDay(day)) return '';
   const there = S.videos.find((x) => x.day === day);
   if (!there) return 'move';
   return canDrag(there) && openDay(v.day) ? 'swap' : '';
@@ -169,12 +175,13 @@ function dragDown(e) {
   const cell = e.target.closest?.('.vx-c.drag');
   if (!cell || !e.isPrimary || e.button !== 0 || DG.saving || DG.id) return;
   const v = S.videos.find((x) => x.day === cell.dataset.day);
-  if (!canDrag(v)) return;
-  Object.assign(DG, { id: v.id, from: v.day, over: '', x: e.clientX, y: e.clientY, on: false, touch: e.pointerType !== 'mouse' });
+  if (!canLift(v)) return;
+  Object.assign(DG, { id: v.id, from: v.day, over: '', x: e.clientX, y: e.clientY, on: false, scroll: false, touch: e.pointerType !== 'mouse' });
   if (DG.touch) DG.timer = setTimeout(dragStart, HOLD_MS);
 }
 
 function dragStart() {
+  clearTimeout(DG.timer);
   const v = dragged();
   if (!v) return dragEnd();
   DG.on = true;
@@ -201,7 +208,8 @@ function dragPaint() {
   calEl.querySelectorAll('.vx-c.over').forEach((c) => c.classList.remove('over'));
   if (kind) calEl.querySelector(`.vx-c[data-day="${day}"]`)?.classList.add('over');
   DG.ghost.firstChild.textContent = v.title;
-  DG.ghost.lastChild.textContent = kind === 'swap' ? `Swap with ${dayShort(day)}` : kind === 'move' ? `Move to ${dayShort(day)}` : day && day !== v.day ? 'Can’t go here' : 'Drop on another day';
+  DG.ghost.lastChild.textContent = kind === 'swap' ? `Swap with ${dayShort(day)}` : kind === 'move' ? `Move to ${dayShort(day)}` : !canDrag(v) ? LOCKED
+    : S.videos.some((x) => x.day === day && x.id !== v.id && x.approved) ? 'That day is approved, so it’s locked' : day && day !== v.day ? 'Can’t go here' : 'Drop on another day';
   // Above the finger, and never off the screen's edges.
   const { offsetWidth: w, offsetHeight: h } = DG.ghost;
   const left = Math.max(8, Math.min(DG.x - w / 2, innerWidth - w - 8));
@@ -214,8 +222,13 @@ function dragMove(e) {
   if (!DG.touch && !(e.buttons & 1)) return dragEnd(); // the mouse was let go outside the page
   const far = Math.hypot(e.clientX - DG.x, e.clientY - DG.y);
   if (!DG.on) {
-    if (DG.touch) { if (far > 10) dragEnd(); return; } // a swipe, not a hold
-    if (far < 6) return;
+    if (DG.scroll) { scrollBy(0, DG.y - e.clientY); DG.y = e.clientY; return; }
+    if (far < (DG.touch ? DRIFT : 6)) return;
+    if (DG.touch && Math.abs(e.clientY - DG.y) > Math.abs(e.clientX - DG.x)) { // a swipe up or down
+      clearTimeout(DG.timer);
+      DG.scroll = true; DG.y = e.clientY;
+      return;
+    }
     dragStart();
     if (!DG.on) return;
   }
@@ -225,11 +238,11 @@ function dragMove(e) {
 
 function dragEnd() {
   clearTimeout(DG.timer);
-  if (DG.on) DG.endedAt = Date.now();
+  if (DG.on || DG.scroll) DG.endedAt = Date.now();
   DG.ghost?.remove();
   root.classList.remove('vx-dragging');
   calEl.querySelectorAll('.from, .over, .nodrop').forEach((c) => c.classList.remove('from', 'over', 'nodrop'));
-  Object.assign(DG, { id: '', from: '', over: '', on: false, ghost: null });
+  Object.assign(DG, { id: '', from: '', over: '', on: false, scroll: false, ghost: null });
 }
 
 async function dragDrop(e) {
@@ -237,7 +250,9 @@ async function dragDrop(e) {
   const v = dragged();
   if (DG.on) { DG.x = e.clientX; DG.y = e.clientY; dragPaint(); } // the day under the drop, not the last one hovered
   const day = DG.on ? DG.over : '';
+  const locked = DG.on && v && !canDrag(v);
   dragEnd();
+  if (locked) say(`“${v.title}”: ${LOCKED}`, true);
   if (!v || !day) return;
   await putOnDay(v, day);
 }
@@ -920,7 +935,7 @@ export function startVideos() {
   addEventListener('pointermove', dragMove);
   addEventListener('pointerup', dragDrop);
   addEventListener('pointercancel', dragEnd);
-  addEventListener('blur', () => { if (DG.id) dragEnd(); });
+  addEventListener('blur', () => { if (DG.id && !DG.touch) dragEnd(); });
   // Once a day is lifted, the finger moves it, not the page; and a long press opens no menu.
   calEl.addEventListener('touchmove', (e) => { if (DG.on) e.preventDefault(); }, { passive: false });
   calEl.addEventListener('contextmenu', (e) => { if (DG.id && DG.touch) e.preventDefault(); });
