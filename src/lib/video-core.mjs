@@ -328,6 +328,18 @@ export const todayIST = (now = Date.now()) => new Date(now + 5.5 * 3600e3).toISO
 /** A day can take a new video when its slot is at least MIN_LEAD_MS away and no video has it. taken: Set of days. */
 export const canFill = (day, taken, now = Date.now()) => isDay(day) && !taken.has(day) && slotAt(day) >= now + MIN_LEAD_MS;
 
+/**
+ * Two days trade places (drag and drop in /admin). Returns both records with their days swapped.
+ * Neither may be approved (his yes was for that day), and both days must still be open: a post
+ * can't be handed a day that has passed or is under MIN_LEAD_MS away.
+ */
+export function swapDays(a, b, now = Date.now()) {
+  if (a.approved || b.approved) throw new VideoError('One of them is approved. Take it back first, then swap them.');
+  const none = new Set();
+  if (!canFill(a.day, none, now) || !canFill(b.day, none, now)) throw new VideoError('One of those days has passed, or it is too close to 6 pm. Nothing was moved.');
+  return [{ ...a, day: b.day }, { ...b, day: a.day }];
+}
+
 /** The first day from `day` on that can take a video (looks ahead up to a year). */
 export function nextFreeDay(day, taken, now = Date.now()) {
   let d = isDay(day) && day > todayIST(now) ? day : todayIST(now);

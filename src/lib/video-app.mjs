@@ -2,11 +2,12 @@
 // out at 6:00 pm India time. Home: the next job on top, the laptop line when it has gone quiet,
 // the month grid, and the to-do list. A tap opens a sheet: the ideas (an empty day), or the
 // watch sheet (a draft: Approve in two taps, Not yet, Take back, Retry). Scripts is its own page.
+// Drag a day onto another to swap them, or onto an empty day to move it (phones: press and hold).
 // Talks only to the admin routes in the contract (/admin/api/video/*, /admin/api/ideas/*).
 // Pure calendar rules come from video-core.mjs; the server decides every refusal and sends a
 // plain sentence in { error }, which is shown as it is.
 
-import { DEFAULT_TIME, MIN_LEAD_MS, todayIST, findNotes, X_PER_POST } from './video-core.mjs';
+import { DEFAULT_TIME, MIN_LEAD_MS, todayIST, canFill, findNotes, X_PER_POST } from './video-core.mjs';
 import { xLength, X_LIMIT } from './notes-core.mjs';
 
 const API = '/admin/api/';
@@ -80,8 +81,11 @@ const isOn = () => document.body.classList.contains('videos-on');
 
 /* ─── Calendar: load and draw ─── */
 async function loadCal() {
+  const { changes } = DG;
   try {
     const r = await api('video/calendar');
+    // A day is in his hand, or was dropped since this was asked: it is old news. The next look catches up.
+    if (DG.id || changes !== DG.changes) return;
     Object.assign(S, { today: r.today || todayIST(), time: r.time || DEFAULT_TIME, videos: r.videos || [], ideas: r.ideas || [], laptopSeen: Number(r.laptopSeen) || 0, loaded: true });
   } catch (e) { say(e.message, true); return; }
   drawCal();
@@ -136,9 +140,124 @@ function drawMonth() {
     const tick = v?.word === 'posted' ? '<span class="tk">✓ </span>' : '';
     const aria = `${dayShort(day)}, ${v ? `${isCar(v) ? 'carousel, ' : ''}${(WORDS[v.word] || v.word).replace('! ', '')}${v.title ? `: ${v.title}` : ''}` : 'empty'}${past ? ', passed' : ''}`;
     const dot = isCar(v) ? '<span class="dot" aria-hidden="true" title="Carousel">C</span>' : '';
-    return `<button type="button" class="vx-c${tone ? ` ${tone}` : ''}${past ? ' past' : ''}${today ? ' today' : ''}" data-act="day" data-day="${esc(day)}" aria-label="${esc(aria)}"><span class="n">${Number(day.slice(8))}${dot}</span><span class="w">${tick}${esc(word)}</span>${v ? `<span class="t">${esc(v.title)}</span>` : ''}</button>`;
+    return `<button type="button" class="vx-c${tone ? ` ${tone}` : ''}${past ? ' past' : ''}${today ? ' today' : ''}${canDrag(v) ? ' drag' : ''}" data-act="day" data-day="${esc(day)}" aria-label="${esc(aria)}"><span class="n">${Number(day.slice(8))}${dot}</span><span class="w">${tick}${esc(word)}</span>${v ? `<span class="t">${esc(v.title)}</span>` : ''}</button>`;
   }).join('');
-  calEl.innerHTML = `${head}<div class="vx-dows">${dows}</div><div class="vx-days">${cells}</div>`;
+  const hint = S.videos.some((v) => v.day.startsWith(`${ym.y}-${pad(ym.m)}`) && canDrag(v))
+    ? '<p class="vx-draghint">Drag a day onto another to swap them. On a phone, press and hold first.</p>' : '';
+  calEl.innerHTML = `${head}<div class="vx-dows">${dows}</div><div class="vx-days">${cells}</div>${hint}`;
+}
+
+/* ─── Drag and drop: a day onto another swaps them; onto an empty day, it moves ───
+ * Pointer events, because the browser's own drag never starts from a finger. A mouse drags after
+ * 6px; a finger holds for HOLD_MS first, so a normal swipe still scrolls the page. */
+const HOLD_MS = 350;
+const DG = { id: '', from: '', over: '', x: 0, y: 0, on: false, touch: false, timer: 0, ghost: null, endedAt: 0, saving: false, changes: 0 };
+const openDay = (day) => canFill(day, new Set());
+/** Approved days stay put: that yes was for that day (Take back first). */
+function canDrag(v) { return !!v && !v.approved; }
+/** What dropping `v` on `day` does: 'swap', 'move', or '' (not allowed). The server checks again. */
+function dropKind(v, day) {
+  if (!v || !day || day === v.day || !openDay(day)) return '';
+  const there = S.videos.find((x) => x.day === day);
+  if (!there) return 'move';
+  return canDrag(there) && openDay(v.day) ? 'swap' : '';
+}
+const cellAt = (x, y) => document.elementFromPoint(x, y)?.closest('.vx-c[data-day]') || null;
+const dragged = () => S.videos.find((v) => v.id === DG.id);
+
+function dragDown(e) {
+  const cell = e.target.closest?.('.vx-c.drag');
+  if (!cell || !e.isPrimary || e.button !== 0 || DG.saving || DG.id) return;
+  const v = S.videos.find((x) => x.day === cell.dataset.day);
+  if (!canDrag(v)) return;
+  Object.assign(DG, { id: v.id, from: v.day, over: '', x: e.clientX, y: e.clientY, on: false, touch: e.pointerType !== 'mouse' });
+  if (DG.touch) DG.timer = setTimeout(dragStart, HOLD_MS);
+}
+
+function dragStart() {
+  const v = dragged();
+  if (!v) return dragEnd();
+  DG.on = true;
+  root.classList.add('vx-dragging');
+  calEl.querySelectorAll('.vx-c[data-day]').forEach((c) => {
+    c.classList.toggle('from', c.dataset.day === v.day);
+    c.classList.toggle('nodrop', c.dataset.day !== v.day && !dropKind(v, c.dataset.day));
+  });
+  DG.ghost = document.createElement('div');
+  DG.ghost.className = 'vx-ghostday';
+  DG.ghost.setAttribute('aria-hidden', 'true');
+  DG.ghost.innerHTML = '<b></b><span></span>';
+  document.body.append(DG.ghost);
+  if (DG.touch) navigator.vibrate?.(12);
+  dragPaint();
+}
+
+function dragPaint() {
+  const v = dragged();
+  if (!v) return;
+  const day = cellAt(DG.x, DG.y)?.dataset.day || '';
+  const kind = dropKind(v, day);
+  DG.over = kind ? day : '';
+  calEl.querySelectorAll('.vx-c.over').forEach((c) => c.classList.remove('over'));
+  if (kind) calEl.querySelector(`.vx-c[data-day="${day}"]`)?.classList.add('over');
+  DG.ghost.firstChild.textContent = v.title;
+  DG.ghost.lastChild.textContent = kind === 'swap' ? `Swap with ${dayShort(day)}` : kind === 'move' ? `Move to ${dayShort(day)}` : day && day !== v.day ? 'Can’t go here' : 'Drop on another day';
+  // Above the finger, and never off the screen's edges.
+  const { offsetWidth: w, offsetHeight: h } = DG.ghost;
+  const left = Math.max(8, Math.min(DG.x - w / 2, innerWidth - w - 8));
+  const above = DG.y - h - (DG.touch ? 34 : 14);
+  DG.ghost.style.transform = `translate(${left}px, ${above > 8 ? above : DG.y + 28}px)`;
+}
+
+function dragMove(e) {
+  if (!DG.id || !e.isPrimary) return;
+  if (!DG.touch && !(e.buttons & 1)) return dragEnd(); // the mouse was let go outside the page
+  const far = Math.hypot(e.clientX - DG.x, e.clientY - DG.y);
+  if (!DG.on) {
+    if (DG.touch) { if (far > 10) dragEnd(); return; } // a swipe, not a hold
+    if (far < 6) return;
+    dragStart();
+    if (!DG.on) return;
+  }
+  DG.x = e.clientX; DG.y = e.clientY;
+  dragPaint();
+}
+
+function dragEnd() {
+  clearTimeout(DG.timer);
+  if (DG.on) DG.endedAt = Date.now();
+  DG.ghost?.remove();
+  root.classList.remove('vx-dragging');
+  calEl.querySelectorAll('.from, .over, .nodrop').forEach((c) => c.classList.remove('from', 'over', 'nodrop'));
+  Object.assign(DG, { id: '', from: '', over: '', on: false, ghost: null });
+}
+
+async function dragDrop(e) {
+  if (!DG.id || !e.isPrimary) return;
+  const v = dragged();
+  if (DG.on) { DG.x = e.clientX; DG.y = e.clientY; dragPaint(); } // the day under the drop, not the last one hovered
+  const day = DG.on ? DG.over : '';
+  dragEnd();
+  if (!v || !day) return;
+  await putOnDay(v, day);
+}
+
+/** Moves a post to `day`, or swaps it with the one already there. Throws nothing: says what happened. */
+async function putOnDay(v, day) {
+  const there = S.videos.find((x) => x.day === day);
+  const from = v.day;
+  DG.saving = true; DG.changes += 1;
+  say(there ? 'Swapping…' : 'Moving…');
+  try {
+    const r = there ? await api('video/swap', { id: v.id, from, withId: there.id, day }) : await api('video/move', { id: v.id, day });
+    for (const x of r.videos || [r.video]) { const i = S.videos.findIndex((y) => y.id === x.id); if (i >= 0) S.videos[i] = x; }
+    drawCal();
+    say(there ? `Swapped: “${v.title}” is now ${dayShort(day)}, and “${there.title}” is ${dayShort(from)}.` : `“${v.title}” is now ${dayShort(day)}.`);
+    if (S.sheet === 'watch' && (W.id === v.id || W.id === there?.id)) reloadWatch();
+  } catch (e) {
+    await loadCal();
+    say(e.message, true);
+  } finally { DG.saving = false; }
 }
 
 /** The to-do list: what needs you, then the scripts page (DR2). */
@@ -419,7 +538,7 @@ function watchHTML() {
     : '<button type="button" class="vx-ghost vx-wide" data-act="clear">Empty this day</button>';
   const angle = v.brief ? `<details class="vx-brief"><summary class="k">Your angle</summary><p>${esc(v.brief)}</p></details>` : '';
   const move = !canClear ? '' : W.move
-    ? `<div class="vx-confirm"><label class="k" for="vx-moveday">Move to</label><input id="vx-moveday" type="date" data-field="moveday" min="${esc(S.today)}" value="${esc(v.day)}"><div class="vx-row2"><button type="button" class="vx-btn" data-act="moveyes">Move</button><button type="button" class="vx-ghost" data-act="moveno">Cancel</button></div></div>`
+    ? `<div class="vx-confirm"><label class="k" for="vx-moveday">Move to (a taken day swaps with this one)</label><input id="vx-moveday" type="date" data-field="moveday" min="${esc(S.today)}" value="${esc(v.day)}"><div class="vx-row2"><button type="button" class="vx-btn" data-act="moveyes">Move</button><button type="button" class="vx-ghost" data-act="moveno">Cancel</button></div></div>`
     : '<button type="button" class="vx-ghost vx-wide" data-act="move">Move to another day</button>';
   const tag = car ? ' <span class="dot">CAROUSEL</span>' : '';
   return `${sheetHead(`${dayShort(v.day)} · ${timeLabel(time)}${shown ? ` · draft v${shown}` : ''}`, v.title || '').replace('</p>', `${tag}</p>`)}${flash}<fieldset class="vx-fs" ${W.busy ? 'disabled' : ''}>${problem}${media}${body}${angle}${move}${clear}</fieldset>`;
@@ -585,9 +704,11 @@ async function moveDay() {
   const day = fieldVal('moveday');
   if (!day || !W.d) return;
   await watchAct(async () => {
-    const r = await api('video/move', { id: W.id, day });
+    const there = S.videos.find((x) => x.day === day && x.id !== W.id);
+    if (there) await api('video/swap', { id: W.id, from: W.d.video.day, withId: there.id, day });
+    else await api('video/move', { id: W.id, day });
     W.move = false;
-    W.msg = `Moved to ${dayShort(r.video?.day || day)}.`;
+    W.msg = there ? `Swapped with “${there.title}”. This one is now ${dayShort(day)}.` : `Moved to ${dayShort(day)}.`;
   });
 }
 
@@ -795,9 +916,19 @@ export function startVideos() {
   msgEl = $('#vx-msg', root); quietEl = $('#vx-quiet', root); nextEl = $('#vx-next', root);
   calEl = $('#vx-cal', root); todoEl = $('#vx-todo', root); accEl = $('#vx-acc', root); sheetEl = $('#vx-sheet', root); scrEl = $('#vx-scripts', root);
   S.view = ymOf(todayIST());
+  calEl.addEventListener('pointerdown', dragDown);
+  addEventListener('pointermove', dragMove);
+  addEventListener('pointerup', dragDrop);
+  addEventListener('pointercancel', dragEnd);
+  addEventListener('blur', () => { if (DG.id) dragEnd(); });
+  // Once a day is lifted, the finger moves it, not the page; and a long press opens no menu.
+  calEl.addEventListener('touchmove', (e) => { if (DG.on) e.preventDefault(); }, { passive: false });
+  calEl.addEventListener('contextmenu', (e) => { if (DG.id && DG.touch) e.preventDefault(); });
+  // The click that follows a drop must not open the day.
+  root.addEventListener('click', (e) => { if (Date.now() - DG.endedAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);
   root.addEventListener('click', onClick);
   root.addEventListener('input', onInput);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.sheet) closeSheet(); });
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (DG.id) dragEnd(); else if (S.sheet) closeSheet(); });
   document.getElementById('nav-videos')?.addEventListener('click', () => show(true));
   document.getElementById('nav-new')?.addEventListener('click', () => { if (isOn()) show(false); });
   addEventListener('hashchange', sync);

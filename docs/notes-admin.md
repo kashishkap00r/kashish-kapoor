@@ -96,6 +96,11 @@ an exact cut.
    to fit). If the day is too close (or taken), it slides to the next free day.
    **Take back** undoes it until uploads start.
 
+**Changing days.** Drag a day onto another and the two swap; drop it on an empty day
+and it moves. On a phone, press and hold the day first. The date box under *Move to
+another day* does the same, and reaches other months. An approved day stays where it
+is until you take it back.
+
 **Nudges.** One email per event: a script is ready, a new cut is ready, a post
 failed, the laptop has been quiet for 2 hours while work waits, and on Thursday
 after 9 am if next week has nothing. The calendar is also a private feed for

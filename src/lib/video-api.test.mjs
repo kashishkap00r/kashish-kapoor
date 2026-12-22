@@ -425,6 +425,70 @@ test('move refuses a taken day, a past day and a day that is not a day', async (
   assert.equal(raw(id).day, DAY);
 });
 
+test('swap: two days trade places, records and index together', async () => {
+  const a = await readyVideo();
+  const b = await filled(DAY2, 'Other', 'tcs');
+  const before = Object.keys(index()).length;
+  const r = await api('POST', 'video/swap', { id: a, from: DAY, withId: b, day: DAY2 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.videos.map((v) => [v.id, v.day]), [[a, DAY2], [b, DAY]]);
+  assert.deepEqual([raw(a).day, raw(b).day], [DAY2, DAY]);
+  assert.deepEqual([index()[a].day, index()[b].day], [DAY2, DAY]);
+  assert.equal(index()[b].noteSlug, 'tcs', 'each keeps its own note');
+  assert.equal(Object.keys(index()).length, before);
+  // It is approved for its new day.
+  assert.equal((await api('POST', 'video/approve', { id: a, v: 1 })).status, 200);
+  assert.equal(raw(a).at, slotAt(DAY2, DEFAULT_TIME));
+});
+
+test('swap refuses an approved post, itself, an unknown one and a passed day, and moves nothing', async () => {
+  const a = await approvedVideo();
+  const b = await filled(DAY2, 'Other', 'tcs');
+  for (const [id, from, withId, day] of [[a, DAY, b, DAY2], [b, DAY2, a, DAY]]) {
+    const r = await api('POST', 'video/swap', { id, from, withId, day });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /Take it back first/);
+  }
+  assert.equal((await api('POST', 'video/swap', { id: b, withId: b })).status, 400);
+  assert.equal((await api('POST', 'video/swap', { id: b, withId: 'ffffffffffffffff' })).status, 404);
+  assert.equal((await api('POST', 'video/swap', { id: b })).status, 400);
+  await api('POST', 'video/takeback', { id: a });
+  const past = addDays(todayIST(), -2);
+  await env.ADMIN_KV.put(`video:${a}`, JSON.stringify({ ...raw(a), day: past }));
+  const r = await api('POST', 'video/swap', { id: b, from: DAY2, withId: a, day: past });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /has passed/);
+  assert.deepEqual([raw(a).day, raw(b).day, index()[b].day], [past, DAY2, DAY2]);
+});
+
+test('swap from an old screen (a post moved on another device) moves nothing', async () => {
+  const a = await filled(DAY);
+  const b = await filled(DAY2, 'Other', 'tcs');
+  const DAY3 = addDays(DAY2, 1);
+  assert.equal((await api('POST', 'video/move', { id: b, day: DAY3 })).status, 200);
+  const r = await api('POST', 'video/swap', { id: a, from: DAY, withId: b, day: DAY2 });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /had changed/);
+  assert.deepEqual([raw(a).day, raw(b).day], [DAY, DAY3]);
+  // The same swap sent twice does not undo itself.
+  const twice = { id: a, from: DAY, withId: b, day: DAY3 };
+  assert.equal((await api('POST', 'video/swap', twice)).status, 200);
+  assert.equal((await api('POST', 'video/swap', twice)).status, 409);
+  assert.deepEqual([raw(a).day, raw(b).day], [DAY3, DAY]);
+});
+
+test('swap: if the second save fails, the first is put back', async () => {
+  const a = await filled(DAY);
+  const b = await filled(DAY2, 'Other', 'tcs');
+  const put = env.ADMIN_KV.put;
+  env.ADMIN_KV.put = function (key, ...rest) { if (key === `video:${b}`) throw new Error('KV is down'); return put.call(this, key, ...rest); };
+  let status = 500;
+  try { status = (await api('POST', 'video/swap', { id: a, from: DAY, withId: b, day: DAY2 })).status; } catch { /* the route may throw through */ }
+  env.ADMIN_KV.put = put;
+  assert.ok(status >= 500);
+  assert.deepEqual([raw(a).day, raw(b).day, index()[a].day], [DAY, DAY2, DAY]);
+});
+
 test('takeback is refused once a post has gone out', async () => {
   const id = await approvedVideo();
   platform.ytPublic = true;

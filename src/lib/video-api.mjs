@@ -24,6 +24,8 @@
 //   POST video/footage/use    this Raw/ file is the day's footage (when its name doesn't say the day)
 //   POST video/retryedit      Retry now: the laptop makes the failed cut again at once (even after giving up)
 //   POST video/clear          empties a day (not once approved)
+//   POST video/move           puts a post on another free day (not once approved)
+//   POST video/swap           two posts trade days (drag and drop on the calendar; neither approved)
 //   POST video/retry          puts failed posts back in line
 //   POST ideas/dismiss, ideas/undo
 //   GET  drive/*, youtube/*, instagram/*   connect once (LinkedIn and X use the notes' logins)
@@ -41,7 +43,7 @@ import { HttpError } from './http-error.mjs';
 import { ADMIN_ORIGIN } from './notes-core.mjs';
 import {
   VIDEO_PLATFORMS, IG_TRIAL, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
-  readRecord, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
+  readRecord, swapDays, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, pendingAsks, SCRIPT_NOTE_MAX, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, shortSlides, X_OLD_PER_POST,
@@ -82,10 +84,11 @@ async function readIndex(env) {
   const idx = await readJsonKey(env, INDEX_KEY, {});
   return idx && typeof idx === 'object' ? idx : {};
 }
+const indexRow = (rec) => ({ day: rec.day, at: rec.at || 0, noteSlug: rec.noteSlug || '' });
 async function putRecord(env, id, rec) {
   await kv(env).put(recKey(id), JSON.stringify(rec));
   const index = await readIndex(env);
-  index[id] = { day: rec.day, at: rec.at || 0, noteSlug: rec.noteSlug || '' };
+  index[id] = indexRow(rec);
   await kv(env).put(INDEX_KEY, JSON.stringify(index));
 }
 async function dropRecord(env, id) {
@@ -715,6 +718,25 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const next = { ...video, day };
       await putRecord(env, video.id, next);
       return json({ video: shape(next, await getWork(env, video.id)) });
+    }
+    case 'POST video/swap': {
+      // Drag one day onto another: both checked first, then both written, then the index once.
+      // from + day = the two days he saw. If either post has moved since (his other device), nothing is swapped.
+      const { id, from, withId, day } = await readJson(request);
+      if (id === withId) throw new HttpError(400, 'Pick two different days to swap.');
+      const [a, b] = [await requireVideo(env, id), await requireVideo(env, withId)];
+      if (a.day !== from || b.day !== day) throw new HttpError(409, 'The calendar had changed since you opened it, so nothing was moved. This is how it looks now.');
+      let pair;
+      try { pair = swapDays(a, b, now); } catch (e) { refuse(e); }
+      await kv(env).put(recKey(a.id), JSON.stringify(pair[0]));
+      try { await kv(env).put(recKey(b.id), JSON.stringify(pair[1])); } catch (e) {
+        await kv(env).put(recKey(a.id), JSON.stringify(a)); // never two posts on one day
+        throw e;
+      }
+      const index = await readIndex(env);
+      for (const rec of pair) index[rec.id] = indexRow(rec);
+      await kv(env).put(INDEX_KEY, JSON.stringify(index));
+      return json({ videos: await Promise.all(pair.map(async (rec) => shape(rec, await getWork(env, rec.id)))) });
     }
     case 'POST video/footage':
     case 'POST video/footage/use': {
