@@ -41,8 +41,10 @@ export const SLIDES_MAX = 15;
 export const IG_MAX = 10; // Instagram's API takes at most 10 pictures in one carousel
 export const X_PER_POST = 20; // X takes 20 pictures a post since 12 Nov 2026 (it was 4)
 export const X_OLD_PER_POST = 4; // the old limit: if X ever refuses a big post, the carousel goes as a thread of 4s
-/** Every day is a slot: one video a day, out at 6 pm India time (content machine PRD, 2026-12-13). */
-export const DEFAULT_TIME = '18:00';
+/** Every day is a slot: one post a day, out at 11 am India time (his call, 24 Dec 2026; it was 6 pm). */
+export const DEFAULT_TIME = '11:00';
+/** The slot before 24 Dec 2026. Posts approved for 6 pm move to 11 am (see toNewSlot). */
+export const OLD_TIME = '18:00';
 export const MAX_VIDEO_BYTES = 300 * 1024 * 1024; // Instagram takes Reels up to 300 MB through its API
 export const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
 /**
@@ -146,7 +148,8 @@ export function readRecord(raw) {
       created: Number(r.created) || 0,
       // The posting job's fields.
       file: r.file && typeof r.file === 'object' ? r.file : null,
-      time: isTime(r.time) ? r.time : DEFAULT_TIME,
+      // The time it goes out: the scheduled slot's own time, else today's slot time.
+      time: Number(r.at) > 0 && isTime(r.time) && slotAt(oneLine(r.day, 10), r.time) === Number(r.at) ? r.time : DEFAULT_TIME,
       captions: cleanCaptions(r.captions || {}),
       at: Number(r.at) || 0,
       scheduledAt: Number(r.scheduledAt) || 0,
@@ -336,7 +339,7 @@ export const canFill = (day, taken, now = Date.now()) => isDay(day) && !taken.ha
 export function swapDays(a, b, now = Date.now()) {
   if (a.approved || b.approved) throw new VideoError('One of them is approved. Take it back first, then swap them.');
   const none = new Set();
-  if (!canFill(a.day, none, now) || !canFill(b.day, none, now)) throw new VideoError('One of those days has passed, or it is too close to 6 pm. Nothing was moved.');
+  if (!canFill(a.day, none, now) || !canFill(b.day, none, now)) throw new VideoError('One of those days has passed, or it is too close to its 11 am slot. Nothing was moved.');
   return [{ ...a, day: b.day }, { ...b, day: a.day }];
 }
 
@@ -479,6 +482,20 @@ export function approve(video, work, v, taken, now = Date.now()) {
   const approved = { v: draft.v, driveId: draft.driveId, at: now };
   if (kindOf(video) === 'carousel') Object.assign(approved, { slides: draft.slides || [], ig: draft.ig || null, yt: draft.yt || null, x: draft.x || null });
   return { ...video, day, approved, at: slotAt(day) };
+}
+
+/**
+ * Moving to the 11 am slot (24 Dec 2026): a post approved for its day's old 6 pm slot moves to
+ * 11 am that day, when nothing of it has gone out or is mid-step and 11 am is still at least
+ * MIN_LEAD_MS away. Otherwise it keeps 6 pm, so nothing goes out early or twice.
+ * Returns the moved record, or null when it stays as it is.
+ */
+export function toNewSlot(rec, now = Date.now()) {
+  if (!rec?.at || !isDay(rec.day) || rec.at !== slotAt(rec.day, OLD_TIME)) return null;
+  if (anyGoneOut(rec)) return null;
+  const at = slotAt(rec.day, DEFAULT_TIME);
+  if (at === rec.at || at < now + MIN_LEAD_MS) return null;
+  return { ...rec, time: DEFAULT_TIME, at };
 }
 
 /** Taking an approval back (design DR7): only while nothing has gone out or is mid-step. */

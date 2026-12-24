@@ -1,5 +1,5 @@
 // The admin's Videos tab (content machine). One calendar: every day is a slot for one video,
-// out at 6:00 pm India time. Home: the next job on top, the laptop line when it has gone quiet,
+// out at 11:00 am India time. Home: the next job on top, the laptop line when it has gone quiet,
 // the month grid, and the to-do list. A tap opens a sheet: the ideas (an empty day), or the
 // watch sheet (a draft: Approve in two taps, Not yet, Take back, Retry). Scripts is its own page.
 // Drag a day onto another to swap them, or onto an empty day to move it (phones: hold a moment to go up or down).

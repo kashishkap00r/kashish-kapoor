@@ -10,9 +10,9 @@ import {
 const NOW = Date.parse('2026-12-13T12:00:00+05:30');
 const none = new Set();
 
-test('every day is a slot at 6 pm India time', () => {
-  assert.equal(DEFAULT_TIME, '18:00');
-  assert.equal(new Date(slotAt('2026-12-15')).toISOString(), '2026-12-15T12:30:00.000Z');
+test('every day is a slot at 11 am India time', () => {
+  assert.equal(DEFAULT_TIME, '11:00');
+  assert.equal(new Date(slotAt('2026-12-15')).toISOString(), '2026-12-15T05:30:00.000Z');
   assert.ok(isDay('2026-12-14') && isDay('2026-12-19'), 'a Monday and a Saturday are both days');
   assert.ok(!isDay('2026-02-30') && !isDay('14-12-2026') && !isDay(''));
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
@@ -20,12 +20,13 @@ test('every day is a slot at 6 pm India time', () => {
 });
 
 test('a day takes one video, only while its slot is at least 15 minutes away', () => {
-  assert.ok(canFill('2026-12-13', none, NOW), 'today before 5:45 pm');
-  assert.ok(!canFill('2026-12-13', none, Date.parse('2026-12-13T17:50:00+05:30')), 'today at 5:50 pm is too late');
+  assert.ok(canFill('2026-12-13', none, Date.parse('2026-12-13T10:40:00+05:30')), 'today before 10:45 am');
+  assert.ok(!canFill('2026-12-13', none, Date.parse('2026-12-13T10:50:00+05:30')), 'today at 10:50 am is too late');
+  assert.ok(!canFill('2026-12-13', none, NOW), 'today at noon is past the slot');
   assert.ok(!canFill('2026-12-12', none, NOW), 'yesterday');
   assert.ok(!canFill('2026-12-14', new Set(['2026-12-14']), NOW), 'a filled day');
   assert.equal(nextFreeDay('2026-12-14', new Set(['2026-12-14', '2026-12-15']), NOW), '2026-12-16');
-  assert.equal(nextFreeDay('2026-12-01', none, Date.parse('2026-12-13T18:30:00+05:30')), '2026-12-14', 'a past day slides to tomorrow after 6 pm');
+  assert.equal(nextFreeDay('2026-12-01', none, Date.parse('2026-12-13T11:30:00+05:30')), '2026-12-14', 'a past day slides to tomorrow after 11 am');
 });
 
 test('a script is ready only when every number in it has a source', () => {
@@ -39,7 +40,7 @@ test('a script is ready only when every number in it has a source', () => {
 const video = { id: 'v1aa', day: '2026-12-15', title: 'MDR on UPI', approved: null, notYet: [], posts: {} };
 const work = { raw: 'in', drafts: [{ v: 1, driveId: 'drive-file-v1-xxxxx', at: 1 }, { v: 2, driveId: 'drive-file-v2-xxxxx', at: 2 }] };
 
-test('approve stores the exact draft you watched and its 6 pm slot', () => {
+test('approve stores the exact draft you watched and its 11 am slot', () => {
   const a = approve(video, work, 2, none, NOW);
   assert.deepEqual(a.approved, { v: 2, driveId: 'drive-file-v2-xxxxx', at: NOW });
   assert.equal(a.day, '2026-12-15');
@@ -53,7 +54,7 @@ test('approve refuses an older cut, a missing cut and a second approval', () => 
   assert.throws(() => approve(a, work, 2, none, NOW), /Already approved/);
 });
 
-test('a late approval slides to the next free day at 6 pm', () => {
+test('a late approval slides to the next free day at 11 am', () => {
   const late = Date.parse('2026-12-15T17:50:00+05:30');
   const a = approve(video, work, 2, new Set(['2026-12-16']), late);
   assert.equal(a.day, '2026-12-17', 'Tue 15 is too close, Wed 16 is taken');

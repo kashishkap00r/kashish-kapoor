@@ -50,3 +50,32 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: b2dfdac02cef3faa89aec67a542c52cd
           command: pages deploy dist --project-name=kashish-kapoor --branch=${{ github.ref_name }}
+
+      # The posting timer (workers/tick): knocks on the posting job every 5 minutes so approved
+      # posts go out at their 11 am slot even with the laptop asleep. Main only. It never blocks
+      # the site's deploy: if the Cloudflare token can't edit Workers, the site still goes live
+      # and this step shows the error.
+      - name: Deploy the posting timer (Cloudflare Worker)
+        id: timer
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: b2dfdac02cef3faa89aec67a542c52cd
+          workingDirectory: workers/tick
+          command: deploy
+
+      - name: Give the posting timer its secret
+        if: github.ref == 'refs/heads/main' && steps.timer.outcome == 'success'
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: b2dfdac02cef3faa89aec67a542c52cd
+          workingDirectory: workers/tick
+          secrets: |
+            VIDEO_SECRET
+          command: deployments list
+        env:
+          VIDEO_SECRET: ${{ secrets.VIDEO_SECRET }}

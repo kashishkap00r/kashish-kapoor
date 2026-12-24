@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  slotAt, ist, captionProblems, cleanCaptions, nextStep, dueWork, parseRange, signFile, checkFileSig,
+  slotAt, ist, toNewSlot, DEFAULT_TIME, OLD_TIME, captionProblems, cleanCaptions, nextStep, dueWork, parseRange, signFile, checkFileSig,
   sameSecret, summary, allDone, anyGoneOut, readRecord, findNotes, PREP_MS, STUCK_MS, LATE_MS, LIMITS, IG_TRIAL,
 } from './video-core.mjs';
 
@@ -29,7 +29,7 @@ test('captions: problems are plain sentences, per place', () => {
 test('records read safely and sum up for the calendar', () => {
   assert.deepEqual(readRecord('not json').posts, {});
   const rec = { ...readRecord(null), file: { key: 'k' }, at: 5, posts: { YouTube: { state: 'posted' }, X: { state: 'staged' } } };
-  assert.deepEqual(summary(rec), { file: true, at: 5, time: '18:00', posts: { YouTube: 'posted', X: 'staged' } }); // every day at 6 pm (PRD 2026-12-13)
+  assert.deepEqual(summary(rec), { file: true, at: 5, time: '11:00', posts: { YouTube: 'posted', X: 'staged' } }); // every day at 11 am (his call, 24 Dec 2026)
   assert.equal(allDone(rec), false);
   assert.equal(anyGoneOut(rec), true);
   assert.equal(allDone({ ...rec, posts: { YouTube: { state: 'posted' } } }), true);
@@ -132,3 +132,22 @@ test('the job runs a video\'s trial Reel after its normal one, and a carousel ne
   assert.equal(IG_TRIAL, 'Instagram trial');
 });
 
+
+test('a post approved for 6 pm moves to 11 am only while nothing has gone out and 11 am is still ahead', () => {
+  const day = '2026-12-28';
+  const rec = { ...readRecord(null), day, approved: { v: 1 }, at: slotAt(day, OLD_TIME), time: OLD_TIME, posts: { YouTube: { state: 'waiting' }, X: { state: 'staged' } } };
+  const early = Date.parse('2026-12-27T20:00:00+05:30');
+  assert.equal(DEFAULT_TIME, '11:00');
+  const moved = toNewSlot(rec, early);
+  assert.equal(moved.at, slotAt(day, '11:00'));
+  assert.equal(moved.time, '11:00');
+  assert.deepEqual(moved.posts, rec.posts, 'no post is touched');
+  assert.equal(toNewSlot(rec, Date.parse('2026-12-28T10:50:00+05:30')), null, 'under 15 minutes to 11 am: stays at 6 pm');
+  assert.equal(toNewSlot(rec, Date.parse('2026-12-28T13:00:00+05:30')), null, 'past 11 am: stays at 6 pm, never sent at once');
+  assert.equal(toNewSlot({ ...rec, posts: { ...rec.posts, LinkedIn: { state: 'posted' } } }, early), null, 'something is out');
+  assert.equal(toNewSlot({ ...rec, posts: { LinkedIn: { state: 'working' } } }, early), null, 'something is mid-step');
+  assert.equal(toNewSlot({ ...rec, at: slotAt(day, '11:00') }, early), null, 'already at 11 am');
+  assert.equal(toNewSlot({ ...rec, at: 0 }, early), null, 'not scheduled');
+  assert.equal(readRecord(JSON.stringify(rec)).time, '18:00', 'a 6 pm post still says 6 pm');
+  assert.equal(readRecord(JSON.stringify({ ...rec, at: 0 })).time, '11:00', 'an unscheduled day shows the 11 am slot');
+});

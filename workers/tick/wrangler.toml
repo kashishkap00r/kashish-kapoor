@@ -1,0 +1,11 @@
+# The posting timer: a tiny Cloudflare Worker that knocks on the site's posting job every
+# 5 minutes, so approved posts go out at their 11 am slot even when the laptop is asleep
+# (GitHub's */5 schedule really fires only every few hours). Deployed by deploy.yml from main.
+# Its one secret, VIDEO_SECRET, is the same value as the Pages project's and GitHub's.
+name = "kashish-kapoor-tick"
+main = "index.mjs"
+compatibility_date = "2025-06-01"
+workers_dev = false
+
+[triggers]
+crons = ["*/5 * * * *"]

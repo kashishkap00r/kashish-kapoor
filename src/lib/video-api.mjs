@@ -1,5 +1,5 @@
 // The Videos tab's server side (content machine): the calendar where every day is a slot for
-// one video at 6 pm India time, your yes, and the posting job that sends each video out.
+// one video at 11 am India time, your yes, and the posting job that sends each video out.
 //
 // Two records per video, each with one writer (PRD eng review D4):
 //   video:<id>  written here (the admin) and, for its `posts`, by the posting job
@@ -14,7 +14,7 @@
 //   POST video/script         saves your script; final: true also has the laptop learn from your edit
 //   POST video/scriptnote     a note to Claude on the script: the laptop rewrites it with the note (and learns from it)
 //   POST video/fill           puts an idea on a free day
-//   POST video/approve        your yes for one exact draft: it goes out at 6 pm on its day
+//   POST video/approve        your yes for one exact draft: it goes out at 11 am on its day
 //   POST video/takeback       takes the yes back, while nothing has gone out
 //   POST video/notyet         sends a fix note to the laptop
 //   POST video/caption        caption = Instagram and YouTube, one line; xpost = a video's X and LinkedIn post
@@ -43,7 +43,7 @@ import { HttpError } from './http-error.mjs';
 import { ADMIN_ORIGIN } from './notes-core.mjs';
 import {
   VIDEO_PLATFORMS, IG_TRIAL, VIDEO_TYPES, DEFAULT_TIME, LATE_MS, LIMITS, FILE_KEY, recentIds,
-  readRecord, swapDays, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
+  readRecord, swapDays, toNewSlot, BRIEF_MAX, POST_MAX_BYTES, cleanCaptions, captionProblems, captionKey, isId, ist,
   anyGoneOut, allDone, dueWork, signFile, checkFileSig, sameSecret, parseRange, typeOf,
   todayIST, canFill, footageMatches, retriedSince, latestDraft, scriptReady, pendingAsks, SCRIPT_NOTE_MAX, approve, takeBack, dayWord, VideoError,
   kindOf, PLATFORMS, shortSlides, X_OLD_PER_POST,
@@ -329,6 +329,19 @@ export async function runTick(env, { now = Date.now(), only = '' } = {}) {
   const ids = Object.keys(index).filter((id) => index[id]?.at && (only ? id === only : live.has(id)));
   const records = {};
   for (const id of ids) records[id] = await getRecord(env, id);
+  // Posts approved for the old 6 pm slot move to 11 am (24 Dec 2026). YouTube already holds a
+  // staged upload with its own publish time, so that moves first; if it can't, the post keeps 6 pm.
+  for (const id of ids) {
+    const moved = toNewSlot(records[id], now);
+    if (!moved) continue;
+    const yt = moved.posts.YouTube;
+    if (yt?.state === 'staged' && yt.stage?.id) {
+      try { await youtube.reschedule(env, await youtube.requireLogin(env), yt.stage.id, moved.at); }
+      catch (e) { console.error('move to 11 am', id, e); continue; }
+    }
+    await putRecord(env, id, moved);
+    records[id] = moved;
+  }
   const work = dueWork(Object.fromEntries(ids.map((id) => [id, 1])), records, now);
   if (!work.length) return { did: null, more: false };
   const { id, platform, step: kind } = work[0];
@@ -350,11 +363,14 @@ export async function runTick(env, { now = Date.now(), only = '' } = {}) {
   return { did: { id, platform, step: kind, state: after.state, error: after.error || '' }, more: left.length > 0 };
 }
 
-// Two callers knock: the laptop (every 5 minutes, its WORKER_SECRET) and GitHub (VIDEO_SECRET;
-// its schedule runs only a few times a day). GitHub steps aside while the laptop is knocking,
-// so the two never run a step at the same time; when the laptop is off, GitHub takes over.
+// Three callers knock: the laptop (every 5 minutes while it is on, its WORKER_SECRET), the
+// Cloudflare timer (workers/tick, every 5 minutes, VIDEO_SECRET + X-Tick-Caller: cloudflare)
+// and GitHub (VIDEO_SECRET; its schedule runs only a few times a day). One at a time: the timer
+// steps aside while the laptop is knocking, and GitHub steps aside while either one is.
 const LAPTOP_TICK_KEY = 'tick:laptop';
+const TIMER_TICK_KEY = 'tick:cloudflare';
 const LAPTOP_TICK_FRESH_MS = 15 * 60 * 1000;
+const isFresh = async (env, key, now) => now - (Number(await kv(env).get(key)) || 0) < LAPTOP_TICK_FRESH_MS;
 
 /** POST /api/video-tick (no login; a shared secret instead). */
 export async function tickRequest(request, env, now = Date.now()) {
@@ -366,8 +382,11 @@ export async function tickRequest(request, env, now = Date.now()) {
   const laptop = !!given && !!env.WORKER_SECRET && env.WORKER_SECRET.length >= 24 && (await sameSecret(given, env.WORKER_SECRET));
   if (!laptop && !(given && (await sameSecret(given, env.VIDEO_SECRET)))) return json({ error: 'Not allowed.' }, 401);
   try {
+    const timer = !laptop && request.headers.get('X-Tick-Caller') === 'cloudflare';
     if (laptop) await kv(env).put(LAPTOP_TICK_KEY, String(now));
-    else if (now - (Number(await kv(env).get(LAPTOP_TICK_KEY)) || 0) < LAPTOP_TICK_FRESH_MS) return json({ did: null, more: false, skipped: 'The laptop is running the posting job.' });
+    else if (await isFresh(env, LAPTOP_TICK_KEY, now)) return json({ did: null, more: false, skipped: 'The laptop is running the posting job.' });
+    else if (timer) await kv(env).put(TIMER_TICK_KEY, String(now));
+    else if (await isFresh(env, TIMER_TICK_KEY, now)) return json({ did: null, more: false, skipped: 'The Cloudflare timer is running the posting job.' });
     return json(await runTick(env, { now }));
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message }, e.status);
@@ -566,7 +585,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const brief = longText(body.brief, BRIEF_MAX);
       if (!noteSlug && !brief) throw new HttpError(400, 'With no note, write your angle: links and how you are thinking about it.');
       const index = await readIndex(env);
-      if (!canFill(day, takenDays(index), now)) throw new HttpError(409, 'That day already has a video, or it is too close to 6 pm. Pick another day.');
+      if (!canFill(day, takenDays(index), now)) throw new HttpError(409, 'That day already has a video, or it is too close to its 11 am slot. Pick another day.');
       const id = newId();
       const kind = body.kind === 'carousel' ? 'carousel' : 'video';
       const video = { ...readRecord(null), id, kind, day, noteSlug, title, brief, created: now };
@@ -714,7 +733,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       if (video.approved) throw new HttpError(409, 'It is approved. Take it back first, then move it.');
       const day = String(body.day || '');
       if (day === video.day) return json({ video: shape(video, await getWork(env, video.id)) });
-      if (!canFill(day, takenDays(await readIndex(env), video.id), now)) throw new HttpError(409, 'That day already has a video, or it is too close to 6 pm. Pick another day.');
+      if (!canFill(day, takenDays(await readIndex(env), video.id), now)) throw new HttpError(409, 'That day already has a video, or it is too close to its 11 am slot. Pick another day.');
       const next = { ...video, day };
       await putRecord(env, video.id, next);
       return json({ video: shape(next, await getWork(env, video.id)) });

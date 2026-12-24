@@ -76,7 +76,8 @@ preview answers "not set up" and can't publish. That is on purpose.
    *Edit* to change one, or *Delete* it under *More options*.
 
 ## Videos (/admin#videos)
-A calendar where every day is a slot for one video, out at 6 pm India time. You
+A calendar where every day is a slot for one video, out at 11 am India time
+(6 pm until 24 Dec 2026). You
 fill only the days you want. Claude on your laptop writes the ideas, the scripts
 and the edits; the site posts. Nothing goes out until you press **Approve** on
 an exact cut.
@@ -91,7 +92,7 @@ an exact cut.
 4. **Watch the cut.** The laptop edits and uploads v1, v2… to Drive → *Drafts/*.
    Watch it big on the day's page. **Not yet** (type or voice-type what to change)
    sends it back; the next cut answers that note.
-5. **Approve.** Two taps. That exact cut is posted at 6 pm on its day to YouTube,
+5. **Approve.** Two taps. That exact cut is posted at 11 am on its day to YouTube,
    Instagram, LinkedIn and X, with the one caption you wrote (the X copy is trimmed
    to fit). If the day is too close (or taken), it slides to the next free day.
    **Take back** undoes it until uploads start.
@@ -113,9 +114,13 @@ its own README). It checks the site every 5 minutes with `WORKER_SECRET`.
 - *YouTube*: uploaded as private with a publish time; YouTube makes it public at
   the slot. Google no longer keeps uploads from unaudited projects private
   (checked December 2026), so no audit is needed within the default quota.
-- *Instagram, LinkedIn, X*: uploaded 90 minutes before, then posted at the slot
-  by the posting job (`.github/workflows/video-tick.yml`, every 5 minutes;
-  GitHub can run it a few minutes late).
+- *Instagram, LinkedIn, X*: uploaded ahead, then posted at the slot by the posting
+  job (`/api/video-tick`). Three things knock on it, one at a time: the laptop
+  (every 5 minutes while it is on), the Cloudflare timer (`workers/tick`, a Worker
+  with a 5-minute cron, deployed by `deploy.yml` from main, with the same
+  `VIDEO_SECRET`), and GitHub (`.github/workflows/video-tick.yml`), which only
+  fires every few hours and is a last fallback. So a post goes out within about
+  5 minutes of its slot.
 - *If a post fails*, the day says **retry** and the page says why. A post that
   failed *while posting* is never retried by itself, since it may have gone out:
   check the platform first. A post still not out 6 hours after its slot stops.

@@ -134,7 +134,7 @@ test('queue: toScript, toEdit, fixes, dismissed and ideasWanted', async () => {
   assert.deepEqual(body.feedback, [{ id: 'cccc3333', day: '2026-12-22', noteSlug: 'note-cccc3333', title: 'Title cccc3333', v: 1, note: 'Shorter intro', at: 5 }]);
   assert.deepEqual(body.dismissed, ['note-x1']);
   assert.equal(body.ideasWanted, 8);
-  assert.equal(body.time, '18:00');
+  assert.equal(body.time, '11:00');
   assert.ok(body.toEdit.every((v) => v.id !== 'eeee5555'));
   assert.ok(body.toScript.every((v) => v.id !== 'eeee5555'));
 });
@@ -378,8 +378,8 @@ test('ics: wrong or missing key is a 404; right key lists one event per video', 
   assert.ok(text.startsWith('BEGIN:VCALENDAR\r\n'));
   assert.ok(text.endsWith('END:VCALENDAR\r\n'));
   assert.ok(!text.replace(/\r\n/g, '').includes('\n'), 'every line ends with CRLF');
-  assert.ok(text.includes('DTSTART:20261220T123000Z'), '18:00 IST is 12:30 UTC');
-  assert.ok(text.includes('DTEND:20261220T124500Z'), '15 minutes later');
+  assert.ok(text.includes('DTSTART:20261220T053000Z'), '11:00 IST is 05:30 UTC');
+  assert.ok(text.includes('DTEND:20261220T054500Z'), '15 minutes later');
   assert.ok(text.includes('SUMMARY:script: Tea\\, sugar\\; rates'), 'commas and semicolons escaped');
   assert.ok(text.includes('SUMMARY:editing: Plain'), 'the second video shows its own word');
   assert.ok(text.includes('UID:icsA1111@kashishkapoor.com'));

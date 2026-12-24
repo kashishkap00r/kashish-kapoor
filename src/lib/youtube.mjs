@@ -149,6 +149,11 @@ export async function unschedule(env, login, id) {
   await call(env, login, 'PUT', `${API}/videos?part=status`, { body: { id, status: { privacyStatus: 'private', selfDeclaredMadeForKids: false } } });
 }
 
+/** Moves a scheduled upload's publish time (it stays private until then). */
+export async function reschedule(env, login, id, at) {
+  await call(env, login, 'PUT', `${API}/videos?part=status`, { body: { id, status: { privacyStatus: 'private', publishAt: new Date(at).toISOString(), selfDeclaredMadeForKids: false } } });
+}
+
 /** Is it public yet? 'public' | 'private' | 'gone' */
 export async function privacy(env, login, id) {
   const r = await call(env, login, 'GET', `${API}/videos?part=status&id=${encodeURIComponent(id)}`);

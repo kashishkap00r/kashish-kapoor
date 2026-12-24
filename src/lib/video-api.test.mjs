@@ -183,7 +183,7 @@ async function readyVideo({ day = DAY, drafts = 1, caption = CAPTION } = {}) {
   setWork(id, list);
   return id;
 }
-/** A video approved on its newest cut (v1 unless said), out at its 18:00 slot. */
+/** A video approved on its newest cut (v1 unless said), out at its 11:00 slot. */
 async function approvedVideo(opts = {}) {
   const id = await readyVideo(opts);
   const r = await api('POST', 'video/approve', { id, v: 1 });
@@ -216,7 +216,7 @@ test('the calendar lists videos by day with their word, the ideas still to pick,
   setWork(sooner, [], { raw: 'none' }); // script ready, no footage yet: 'shoot'
   const r = await api('GET', 'video/calendar');
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.time, '18:00');
+  assert.equal(r.body.time, '11:00');
   assert.equal(r.body.today, todayIST());
   assert.deepEqual(r.body.videos.map((v) => v.day), [DAY, DAY2], 'sorted by day');
   assert.equal(r.body.videos[0].id, sooner);
@@ -293,7 +293,7 @@ test('fill refuses a taken day, a past day, a day that is not a day, and a missi
 });
 
 /* ─── Approving ─── */
-test('approve stores the exact cut, the 18:00 IST slot, the captions and the file', async () => {
+test('approve stores the exact cut, the 11:00 IST slot, the captions and the file', async () => {
   const id = await readyVideo({ drafts: 2 });
   const d2 = workOf(id).drafts[1].driveId;
   const r = await api('POST', 'video/approve', { id, v: 2 });
@@ -304,7 +304,7 @@ test('approve stores the exact cut, the 18:00 IST slot, the captions and the fil
   assert.equal(v.approved.driveId, d2);
   assert.ok(Math.abs(v.approved.at - Date.now()) < 60e3, 'approved now');
   assert.equal(v.day, DAY);
-  assert.equal(v.at, SLOT, '18:00 India time on its day');
+  assert.equal(v.at, SLOT, '11:00 India time on its day');
   assert.equal(index()[id].at, SLOT);
   assert.equal(v.file.drive, d2);
   assert.equal(v.file.name, `${id}-v2.mp4`);
@@ -851,6 +851,50 @@ test('the laptop can run the job with its own secret, and GitHub steps aside whi
   const later = await (await tickRequest(req(SECRET), e, t0 + 16 * 60e3)).json();
   assert.deepEqual(later, { did: null, more: false }, 'laptop quiet for 15 minutes: GitHub runs it');
   assert.equal((await tickRequest(req(LAPTOP), { ...env, WORKER_SECRET: '' })).status, 401, 'no laptop secret set: refused');
+});
+
+test('the Cloudflare timer runs the job; it steps aside for the laptop, and GitHub steps aside for it', async () => {
+  const LAPTOP = 'w'.repeat(40);
+  const e = { ...env, WORKER_SECRET: LAPTOP };
+  const req = (secret, timer = false) => new Request(`${ORIGIN}/api/video-tick`, { method: 'POST', headers: { Authorization: `Bearer ${secret}`, ...(timer ? { 'X-Tick-Caller': 'cloudflare' } : {}) } });
+  const t0 = Date.now();
+  assert.deepEqual(await (await tickRequest(req(SECRET, true), e, t0)).json(), { did: null, more: false }, 'the timer runs it');
+  assert.match((await (await tickRequest(req(SECRET), e, t0 + 5 * 60e3)).json()).skipped, /Cloudflare timer is running/, 'GitHub steps aside');
+  assert.deepEqual(await (await tickRequest(req(SECRET), e, t0 + 16 * 60e3)).json(), { did: null, more: false }, 'timer quiet for 15 minutes: GitHub runs it');
+  await tickRequest(req(LAPTOP), e, t0 + 20 * 60e3);
+  assert.match((await (await tickRequest(req(SECRET, true), e, t0 + 25 * 60e3)).json()).skipped, /laptop is running/, 'the timer steps aside for the laptop');
+  assert.equal((await tickRequest(req('wrong', true), e, t0)).status, 401, 'the header alone opens nothing');
+});
+
+test('a post approved for the old 6 pm slot moves to 11 am, YouTube publish time included', async () => {
+  const id = await approvedVideo();
+  const old = slotAt(DAY, '18:00');
+  const rec = raw(id);
+  rec.at = old;
+  rec.time = '18:00';
+  rec.posts.YouTube = { state: 'staged', url: 'https://www.youtube.com/shorts/yt123', stage: { id: 'yt123', checked: Date.now() } };
+  env.ADMIN_KV.m.set(`video:${id}`, JSON.stringify(rec));
+  const index = JSON.parse(env.ADMIN_KV.m.get('video:index'));
+  index[id].at = old;
+  env.ADMIN_KV.m.set('video:index', JSON.stringify(index));
+  await runTick(env, { now: Date.now() });
+  assert.equal(raw(id).at, SLOT, '11 am on its day');
+  assert.equal(raw(id).time, '11:00');
+  assert.equal(JSON.parse(env.ADMIN_KV.m.get('video:index'))[id].at, SLOT, 'the calendar index moves too');
+  assert.equal(platform.ytUnscheduled.status.publishAt, new Date(SLOT).toISOString(), 'YouTube publishes at 11 am too');
+  assert.equal(raw(id).posts.YouTube.state, 'staged', 'YouTube is not uploaded again');
+});
+
+test('a 6 pm post stays at 6 pm when YouTube will not move', async () => {
+  const id = await approvedVideo();
+  const old = slotAt(DAY, '18:00');
+  const rec = raw(id);
+  rec.at = old;
+  rec.posts.YouTube = { state: 'staged', stage: { id: 'yt123', checked: Date.now() } };
+  env.ADMIN_KV.m.set(`video:${id}`, JSON.stringify(rec));
+  platform.down = /PUT www\.googleapis\.com\/youtube\/v3\/videos/;
+  await runTick(env, { now: Date.now() });
+  assert.equal(raw(id).at, old, 'kept at 6 pm, so YouTube and the rest still go out together');
 });
 
 test('the public file link needs a valid signature', async () => {

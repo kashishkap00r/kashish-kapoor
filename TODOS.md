@@ -13,10 +13,10 @@
 - **Repro:** `curl -s -o /dev/null -w '%{http_code}' https://kashishkapoor.com/nope-xyz/` prints 200.
 - **Fix:** add a small 404 page in the site's style; Pages then serves it with status 404. Teach `scripts/check-site.mjs` to require `dist/404.html`.
 
-## NEXT: a Cloudflare timer for the 6 pm posts (agreed 2026-12-15, do after the 15 Dec post)
-- **Why:** Instagram, LinkedIn and X can't be scheduled by an app, so something must publish them at the slot. Today that is the laptop timer (`video-studio/worker/content-machine-tick.timer`, every 5 min); GitHub's `*/5` schedule actually fires about twice a day, so with the laptop asleep a post goes out late or fails. Also covers the 22-28 Dec break.
-- **Build:** a tiny Cloudflare Worker with a cron trigger (`*/5 * * * *`) that POSTs `/api/video-tick` with its own secret, with a long enough wait (a step can upload a whole video; hanging up early cancels it). Make the site treat it like the laptop (`tickRequest` in `src/lib/video-api.mjs`: one caller at a time, GitHub steps aside), then retire the laptop timer or keep it as a second fallback.
-- **Owner step:** one `wrangler secret put` command, pasted by Kashish so the secret never passes through chat.
+## DONE 2026-12-24: the Cloudflare posting timer, and the slot moved to 11 am
+- `workers/tick` (cron every 5 minutes) knocks on `/api/video-tick` with `VIDEO_SECRET` and `X-Tick-Caller: cloudflare`; deployed by `deploy.yml` from main, which also copies the GitHub secret `VIDEO_SECRET` into it. The site keeps one caller at a time: the timer steps aside for the laptop, GitHub steps aside for both.
+- If the deploy step fails because the Cloudflare token can't edit Workers, give `CLOUDFLARE_API_TOKEN` the *Workers Scripts: Edit* permission and re-run the deploy.
+- Later: retire the laptop timer, or keep it as a second fallback.
 
 ## Content machine v1.1 (decided in the eng review, 2026-12-13)
 - **FinanceRadar ideas:** add FinanceRadar stories to the idea list next to the notes (decision D1: deferred from v1). The laptop worker builds ideas in `video-studio/worker/worker.py` (`parse_notes`); a second feed goes in there, and the site's `PUT /api/worker/ideas` already takes any idea with a key and title.
