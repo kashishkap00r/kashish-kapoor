@@ -1,6 +1,6 @@
 {
   "The Daily Brief": {
-    "lastScannedDate": "2026-12-21T02:07:21.693Z",
+    "lastScannedDate": "2026-12-28T01:30:37.076Z",
     "posts": {
       "https://thedailybrief.zerodha.com/p/the-price-of-a-wavin-flag": {
         "title": "The price of a Wavin’ Flag",
@@ -7741,6 +7741,56 @@
         "matched": true,
         "matchKind": "written-by",
         "scannedAt": "2026-12-21T14:52:14.568Z"
+      },
+      "https://thedailybrief.zerodha.com/p/meet-the-writer-ftsahithi": {
+        "title": "Meet the writer ft.Sahithi",
+        "subtitle": "",
+        "post_date": "2026-12-28T01:30:37.076Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/43c3b6b6-cc95-4eae-ac31-e2198ef86553_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/meet-the-writer-ftsahithi",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-28T16:12:09.137Z"
+      },
+      "https://thedailybrief.zerodha.com/p/weekly-tidbits-19": {
+        "title": "Weekly Tidbits #19",
+        "subtitle": "On America’s chip curbs, Europe’s EV and medicine rules, foreign money in government banks, rooftop solar, airport slots, Policybazaar’s hospitals & much more.",
+        "post_date": "2026-12-26T05:00:58.483Z",
+        "cover_image": "https://substackcdn.com/image/fetch/$s_!7l31!,f_auto,q_auto:good,fl_progressive:steep/https%3A%2F%2Fsubstack-post-media.s3.amazonaws.com%2Fpublic%2Fimages%2F4709c5f7-1967-4835-bf87-42eb83340c02_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/weekly-tidbits-19",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-28T16:12:09.359Z"
+      },
+      "https://thedailybrief.zerodha.com/p/meet-the-writer-ftkulsum": {
+        "title": "Meet the writer ft.Kulsum",
+        "subtitle": "",
+        "post_date": "2026-12-24T01:30:31.086Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/735fcbeb-0d62-495d-be21-a1696f34e741_1536x1024.jpeg",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/meet-the-writer-ftkulsum",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-28T16:12:09.601Z"
+      },
+      "https://thedailybrief.zerodha.com/p/meet-the-writer-ftvignesh": {
+        "title": "Meet the writer ft.Vignesh",
+        "subtitle": "",
+        "post_date": "2026-12-23T01:49:22.755Z",
+        "cover_image": "https://substack-post-media.s3.amazonaws.com/public/images/7caa7d98-6d24-4236-aefe-ca36498b71f4_1536x1024.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/meet-the-writer-ftvignesh",
+        "matched": false,
+        "matchKind": "none",
+        "scannedAt": "2026-12-28T16:12:09.819Z"
+      },
+      "https://thedailybrief.zerodha.com/p/meet-the-writer-ftmridula": {
+        "title": "Meet the writer ft.Mridula",
+        "subtitle": "",
+        "post_date": "2026-12-22T02:17:32.770Z",
+        "cover_image": "https://substack-video.s3.amazonaws.com/video_upload/post/230319665/1b65b148-e8c9-486b-800d-cc8140d1f1ce/transcoded-1797941773.png",
+        "canonical_url": "https://thedailybrief.zerodha.com/p/meet-the-writer-ftmridula",
+        "matched": false,
+        "matchKind": "name-only",
+        "scannedAt": "2026-12-28T16:12:10.041Z"
       }
     }
   }
