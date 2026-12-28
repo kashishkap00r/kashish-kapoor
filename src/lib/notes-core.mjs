@@ -32,7 +32,11 @@ export const KIND_LABEL = { note: 'Note', link: 'Link', quote: 'Quote', image: '
 export const KIND_PLURAL = { note: 'Notes', link: 'Links', quote: 'Quotes', image: 'Images', video: 'Videos' };
 export const SEED_TOPICS = ['Markets', 'Business', 'Energy', 'Pharma', 'Policy', 'Tech', 'Life'];
 export const MAX_TOPICS = 5;
-export const X_LIMIT = 280;
+export const X_LIMIT = 280; // one post of a thread, and X's limit without a subscription
+/** One post on X with a subscription: Kashish has X Premium since 28 Dec 2026 (his call: notes go as one long post, not a thread). */
+export const X_LONG_LIMIT = 25000;
+/** The longest a set of X parts may be, post by post: one post is a long post, a thread keeps 280 a post. */
+export const xPartLimit = (count) => (count > 1 ? X_LIMIT : X_LONG_LIMIT);
 export const X_URL_LEN = 23; // X counts every link as 23 characters
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+){0,11}$/;
@@ -348,18 +352,12 @@ function takeAfterTitle(title, take) {
 }
 
 /**
- * The X version: title + take + link when it fits in 280, otherwise the title
- * alone (cut at a word with "…" if even that is too long), then the link.
+ * The X version: one long post (X Premium, 28 Dec 2026), the whole note as LinkedIn gets it.
+ * Only a note past X's 25,000 is cut, at a word, with "…".
  */
 export function xText({ title, body, quote }) {
   const full = xFullText({ title, body, quote });
-  if (xLength(full) <= X_LIMIT) return full;
-  const t = withoutLinks(String(title ?? '').trim());
-  // Heading, then as much of the rest as fits, ending on a word with "…".
-  const rest = full.slice(t.length).trim();
-  const room = X_LIMIT - xLength(t) - 2;
-  if (rest && room > 40) return `${t}\n\n${clipWords(rest, room)}`;
-  return xLength(t) <= X_LIMIT ? t : clipWords(t, X_LIMIT);
+  return xLength(full) <= X_LONG_LIMIT ? full : clipWords(full, X_LONG_LIMIT);
 }
 
 /** The whole note as X text: heading, quote, take; never a link (X shows those less and bills them more). */

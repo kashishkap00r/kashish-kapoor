@@ -22,7 +22,7 @@
 import {
   NOTES_DIR, MEDIA_DIR, slugError, fileNameError, notePath, parseNoteFile,
   validateNote, toMarkdown, parseMarkdown, mediaUrl, cleanFrontmatter, MAX_IMAGES, pickPictures, youtubeId, MAX_PDF,
-  xLength, X_LIMIT, noteUrl,
+  xLength, xPartLimit, noteUrl,
 } from './notes-core.mjs';
 import { HttpError } from './http-error.mjs';
 import * as linkedin from './linkedin.mjs';
@@ -483,7 +483,7 @@ function jpegs(pictures, want) {
 }
 
 /**
- * Post a published note to X as one post or a thread (parts), pictures on the
+ * Post a published note to X as one long post or a thread (parts), pictures on the
  * first post, then save the first post's link on the note. A retry carries on
  * from the last post that went up, so nothing is posted twice.
  */
@@ -492,8 +492,10 @@ export async function shareOnX(env, { slug, parts, pictures = [], show = '' } = 
   if (se) throw new HttpError(400, se);
   if (!Array.isArray(parts) || !parts.length || parts.some((p) => typeof p !== 'string' || !p.trim())) throw new HttpError(400, 'The X post is empty.');
   if (parts.length > 25) throw new HttpError(400, 'That thread is over 25 posts. Shorten it, or post one summary instead.');
-  const long = parts.findIndex((p) => xLength(p) > X_LIMIT);
-  if (long >= 0) throw new HttpError(400, `Post ${long + 1} is ${xLength(parts[long])} characters; X stops at ${X_LIMIT}.`);
+  // One post is a long post (X Premium, 28 Dec 2026); a thread keeps 280 a post.
+  const max = xPartLimit(parts.length);
+  const long = parts.findIndex((p) => xLength(p) > max);
+  if (long >= 0) throw new HttpError(400, parts.length > 1 ? `Post ${long + 1} is ${xLength(parts[long])} characters; a thread post stops at ${max}.` : `The post is ${xLength(parts[0])} characters; X stops at ${max.toLocaleString('en-US')}.`);
   const login = await xapi.requireLogin(env);
 
   const gh = github(env);

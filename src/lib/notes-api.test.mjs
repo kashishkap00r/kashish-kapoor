@@ -590,6 +590,7 @@ async function fakeX(url, init = {}) {
     const body = JSON.parse(init.body);
     if (xf.tweets.length === xf.failAt) { xf.failAt = -1; return res({ title: 'Service Unavailable' }, 503); }
     if (xf.credits === 0) return res({ title: 'Payment Required' }, 402);
+    if (xf.short && body.text.length > 280) return res({ detail: 'Your Tweet text is too long.' }, 403);
     xf.tweets.push(body);
     return res({ data: { id: String(++xf.n), text: body.text } }, 201);
   }
@@ -681,12 +682,30 @@ test('X: a quoted post goes at the end of the first post, as written', async () 
   assert.equal(xf.tweets[1].text, 'More.');
 });
 
-test('X refuses posts over 280 and bad pictures before posting anything', async () => {
+test('X: a note goes as one long post (X Premium); without Premium X says why plainly', async () => {
+  const env = XE();
+  await xConnected(env);
+  await call('publish', { method: 'POST', env, body: note() });
+  const long = 'A long take. '.repeat(120).trim();
+  xf.short = true;
+  let r = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: [long] } });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /Long posts need X Premium/);
+  assert.equal(xf.tweets.length, 0);
+  xf.short = false;
+  r = await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: [long] } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.posts, 1);
+  assert.deepEqual(xf.tweets, [{ text: long }]);
+});
+
+test('X refuses posts over its limits and bad pictures before posting anything', async () => {
   const env = XE();
   await xConnected(env);
   await call('publish', { method: 'POST', env, body: note() });
   const bad = async (body) => (await call('x/post', { env, method: 'POST', body: { slug: 'quick-commerce', parts: ['ok'], ...body } }));
-  assert.equal((await bad({ parts: ['x'.repeat(281)] })).status, 400);
+  assert.equal((await bad({ parts: ['x'.repeat(25001)] })).status, 400, 'one post stops at 25,000');
+  assert.equal((await bad({ parts: ['ok', 'x'.repeat(281)] })).status, 400, 'a thread keeps 280 a post');
   assert.equal((await bad({ parts: [] })).status, 400);
   assert.equal((await bad({ parts: Array(26).fill('a') })).status, 400);
   assert.equal((await bad({ pictures: [JPEG_B64] })).status, 400, 'a note with no pictures takes none');

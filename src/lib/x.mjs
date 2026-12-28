@@ -1,5 +1,6 @@
 // X (Twitter) cross-posting for the admin: connect once, then post a note,
-// as one post or a thread, from the "Published" screen.
+// as one long post (X Premium since 28 Dec 2026: up to 25,000 characters) or a thread,
+// from the "Published" screen.
 //
 // Env (Cloudflare Pages → Settings):
 //   X_CLIENT_ID, X_CLIENT_SECRET   from the X developer console (OAuth 2.0, Web App)
@@ -115,15 +116,24 @@ async function call(env, login, method, path, body, form) {
   if (r.ok) return r;
   const j = await r.json().catch(() => ({}));
   const msg = j.detail || j.title || j.errors?.[0]?.message || r.statusText;
-  const e = xError(r.status, msg);
+  const e = xError(r.status, msg, body?.text);
   e.xStatus = r.status; // X's own answer, so a caller can tell "X refused this post" (400/403) from the rest
   throw e;
 }
-function xError(status, msg) {
+/** X turned down a post for its length: the account has no subscription that allows long posts. */
+export const LONG_REFUSED = 'X would not take a post this long. Long posts need X Premium on the account you connected: check it is active there, or switch to a shorter post.';
+const looksTooLong = (msg) => /too long|longer than|more than 280|280 char|exceeds?.{0,20}(length|characters)|character limit/i.test(String(msg || ''));
+function xError(status, msg, text = '') {
+  // A long post refused (any wording X uses) gets a plain reason, so he knows it's the subscription, not the words.
+  if ([400, 403].includes(status) && [...String(text || '')].length > 280 && looksTooLong(msg)) {
+    const e = new HttpError(400, `${LONG_REFUSED} (X said: ${msg})`);
+    e.tooLong = true;
+    return e;
+  }
   if (status === 401) return new HttpError(409, 'X no longer accepts the login. Press Reconnect X, then post again.', RECONNECT);
   if (status === 402) return new HttpError(402, 'Your X API credits ran out. Add credits in the X developer console, then post again.');
   if (status === 429) return new HttpError(503, 'X says too many posts for now. Try again in 15 minutes.');
-  if (status === 403) return new HttpError(502, `X refused: ${msg}. (Is the app set to "Read and write"? Is this text already posted?)`);
+  if (status === 403) return new HttpError(502, `X refused: ${msg}. (Is the app set to "Read and write"? Is this text already posted?${[...String(text || '')].length > 280 ? ' Over 280 characters also needs X Premium active on the connected account.' : ''})`);
   return new HttpError(502, `X error ${status}: ${msg}`);
 }
 

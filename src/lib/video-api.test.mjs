@@ -747,11 +747,12 @@ test('captions: Instagram and YouTube get the one line; X and LinkedIn get the s
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.video.xPost, POST);
   assert.equal(r.body.video.caption, CAPTION, 'saving the post leaves the caption alone');
-  // Over 280 is kept (nothing lost), and Approve says so.
-  assert.equal((await api('POST', 'video/caption', { id, xpost: 'y'.repeat(300) })).status, 200);
+  // Over LinkedIn's 3,000 is kept (nothing lost), and Approve says so. (X takes long posts with X Premium.)
+  assert.equal((await api('POST', 'video/caption', { id, xpost: 'y'.repeat(3100) })).status, 200);
   r = await api('POST', 'video/approve', { id, v: 1 });
   assert.equal(r.status, 400);
-  assert.match(r.body.error, /X caption is over 280/);
+  assert.match(r.body.error, /LinkedIn caption is over 3000/);
+  assert.doesNotMatch(r.body.error, /X caption/);
   assert.equal((await api('POST', 'video/caption', { id, xpost: POST })).status, 200);
   assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
   Object.assign(platform, { igReady: true, liReady: true, xReady: true, ytPublic: true });

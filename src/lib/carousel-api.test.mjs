@@ -61,6 +61,7 @@ async function fakeFetch(url, init = {}) {
     if (platform.xBreakAt && platform.tweets.length + 1 === platform.xBreakAt) { platform.xBreakAt = 0; return res({ title: 'Service Unavailable' }, 503); }
     // An X that still takes only 4 pictures a post (as before 12 Nov 2026).
     if (platform.xMax4 && JSON.parse(init.body).media?.media_ids?.length > 4) return res({ detail: 'Your media IDs are invalid.' }, 400);
+    if (platform.xShort && JSON.parse(init.body).text?.length > 280) return res({ detail: 'Your Tweet text is too long.' }, 403);
     platform.tweets.push(JSON.parse(init.body));
     return res({ data: { id: `t${platform.tweets.length}` } });
   }
@@ -292,6 +293,19 @@ test('the job: if X refuses 11 pictures in one post, the carousel goes as the ol
   assert.equal(calls.filter((c) => c === 'POST api.x.com/2/media/upload').length, 11, 'no second upload');
 });
 
+test('the job: a long X post X turns down (no X Premium) fails with the reason, and no thread of 4s goes out', async () => {
+  const { id } = await carousel({ x: [{ n: 11, text: 'Long words. '.repeat(60).trim() }] });
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
+  platform.igReady = true;
+  platform.xShort = true;
+  await runUntilQuiet(SLOT - PREP_MS + 60e3);
+  await runUntilQuiet(SLOT + 60e3);
+  const v = raw(id);
+  assert.equal(v.posts.X.state, 'failed');
+  assert.match(v.posts.X.error, /Long posts need X Premium/);
+  assert.equal(platform.tweets.length, 0);
+});
+
 test('the job: a fallback thread that breaks midway fails, and Retry carries it on without reposting', async () => {
   const { id } = await carousel();
   assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
@@ -380,15 +394,17 @@ test('his words before Approve: checked, and kept for this version only', async 
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.x.by, 'you');
   assert.deepEqual((await api('GET', `video?id=${id}`)).body.x.thread, mine);
-  // Refusals: a post that misses slides, a thread, over 280, an old version.
+  // Refusals: a post that misses slides, a thread, over LinkedIn's 3,000, an old version. A long post is fine (X Premium).
+  assert.equal((await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 11, text: 'x'.repeat(1500) }] })).status, 200);
   r = await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 8, text: 'a' }] });
   assert.equal(r.status, 400);
   assert.match(r.body.error, /carry all 11 slides/);
   assert.equal((await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 4, text: '' }, { n: 4, text: '' }, { n: 3, text: '' }] })).status, 400);
-  r = await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 11, text: 'x'.repeat(281) }] });
+  r = await api('POST', 'video/xthread', { id, v: 1, thread: [{ n: 11, text: 'x'.repeat(3001) }] });
   assert.equal(r.status, 400);
-  assert.match(r.body.error, /The X post is over 280/);
+  assert.match(r.body.error, /over 3,000 characters \(LinkedIn's limit\)/);
   assert.equal((await api('POST', 'video/xthread', { id, v: 2, thread: mine })).status, 409);
+  assert.equal((await api('POST', 'video/xthread', { id, v: 1, thread: mine })).status, 200);
   assert.deepEqual((await api('GET', `video?id=${id}`)).body.x.thread, mine, 'a refused save changes nothing');
   // A new version from the laptop: his v1 words no longer count; Claude's v2 post shows.
   const work = JSON.parse(env.ADMIN_KV.m.get(`work:${id}`));
@@ -399,11 +415,15 @@ test('his words before Approve: checked, and kept for this version only', async 
   assert.equal(r.body.x.by, 'claude');
 });
 
-test('approve refuses an X post over 280 characters', async () => {
-  const { id } = await carousel({ x: [{ n: 11, text: 'y'.repeat(300) }] });
+test('approve refuses an X and LinkedIn post over LinkedIn\'s 3,000', async () => {
+  const { id } = await carousel({ x: [{ n: 11, text: 'y'.repeat(3001) }] });
   const r = await api('POST', 'video/approve', { id, v: 1 });
   assert.equal(r.status, 400);
-  assert.match(r.body.error, /The X post is over 280/);
+  assert.match(r.body.error, /The X and LinkedIn post is over 3,000/);
+});
+test('approve takes a long X and LinkedIn post (X Premium)', async () => {
+  const { id } = await carousel({ x: [{ n: 11, text: 'y '.repeat(700).trim() }] });
+  assert.equal((await api('POST', 'video/approve', { id, v: 1 })).status, 200);
 });
 
 test('after Approve the words can change until X posts; nothing is uploaded again', async () => {

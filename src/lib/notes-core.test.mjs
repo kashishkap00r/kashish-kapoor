@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   slugify, slugError, fileNameError, ymdIST, notePath, parseNoteFile, urlSlug,
   adminRedirect, deriveKind, validateNote, toMarkdown, parseMarkdown, plainText, firstSentence,
-  xText, xLength, xThread, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pictureOptions, pickPictures, xStatus, withoutLinks, youtubeId, cleanFrontmatter, jsonForScript,
+  xText, xLength, xThread, xPartLimit, splitThread, hasLink, THREAD_BREAK, linkedinText, linkedinPictures, pictureOptions, pickPictures, xStatus, withoutLinks, youtubeId, cleanFrontmatter, jsonForScript,
   proseText, teaser, readMinutes, SHORT_NOTE_WORDS, TEASER_WORDS, noteJsonLd,
 } from './notes-core.mjs';
 
@@ -109,13 +109,14 @@ test('plainText strips markdown for X, LinkedIn and RSS', () => {
   assert.equal(firstSentence('The moat is real estate. More words here.'), 'The moat is real estate');
 });
 
-test('xText: one post of at most 280, never a link', () => {
+test('xText: the whole note as one long post (X Premium), never a link', () => {
   assert.equal(xText({ title: 'Show me the incentive', body: 'Came back to this.' }), 'Show me the incentive\n\nCame back to this.');
   const long = xText({ title: 'A heading', body: 'word '.repeat(80) });
-  assert.ok(xLength(long) <= 280, `length ${xLength(long)}`);
-  assert.match(long, /^A heading\n\nword word .*…$/s);
-  const huge = xText({ title: 'word '.repeat(80), body: '' });
-  assert.ok(xLength(huge) <= 280 && huge.endsWith('…'));
+  assert.equal(long, `A heading\n\n${'word '.repeat(80).trim()}`, 'past 280 it stays whole');
+  const huge = xText({ title: 'A heading', body: 'word '.repeat(6000) });
+  assert.ok(xLength(huge) <= 25000 && huge.endsWith('…'));
+  assert.equal(xPartLimit(1), 25000);
+  assert.equal(xPartLimit(3), 280);
   assert.equal(xText({ title: 'T', body: 'See https://example.com/x now.' }), 'T\n\nSee now.');
   assert.equal(xLength(`a https://example.com/${'x'.repeat(200)}`), 2 + 23);
 });

@@ -5,7 +5,7 @@
 
 import {
   slugify, slugError, isoIST, ymdIST, mediaUrl, noteUrl, firstSentence, clipWords,
-  xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, pictureOptions, pickPictures, xStatus, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT,
+  xText, xLength, xThread, xFullText, splitThread, hasLink, THREAD_BREAK, linkedinText, pictureOptions, pickPictures, xStatus, pdfName, MAX_PDF, KIND_LABEL, SEED_TOPICS, MAX_TOPICS, MAX_TOPIC_LEN, MAX_IMAGES, X_LIMIT, xPartLimit,
 } from './notes-core.mjs';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -554,7 +554,7 @@ function renderPictures() {
   else $('#x-quote').hidden = true;
 }
 
-/* ─── X: one post or a thread, posted from here (server holds the login) ─── */
+/* ─── X: one long post (X Premium, 28 Dec 2026) or a thread, posted from here (server holds the login) ─── */
 let xs = null; // X login status
 let xBusy = false;
 const xDraft = { mode: 'one', one: '', thread: '' };
@@ -563,8 +563,8 @@ function setupX(P) {
   const full = xFullText(src);
   xDraft.one = xText(src);
   xDraft.thread = xThread(full).join(THREAD_BREAK);
-  // Long notes start as a thread; switch to "One post" to write a 280-character version instead.
-  setXMode(xLength(full) > X_LIMIT ? 'thread' : 'one');
+  // His call (28 Dec 2026, X Premium): every note starts as one long post. Thread is still there if he wants it.
+  setXMode('one');
   loadX();
 }
 function setXMode(mode) {
@@ -587,9 +587,10 @@ function countX() {
   xDraft[xDraft.mode] = $('#x-text').value;
   const parts = xParts();
   const longest = Math.max(0, ...parts.map(xLength));
+  const max = xPartLimit(parts.length);
   const el = $('#x-count');
-  el.textContent = xDraft.mode === 'thread' ? `· ${parts.length} post${parts.length === 1 ? '' : 's'} · longest ${longest} / ${X_LIMIT}` : `· ${longest} / ${X_LIMIT}`;
-  el.classList.toggle('over', longest > X_LIMIT);
+  el.textContent = xDraft.mode === 'thread' ? `· ${parts.length} post${parts.length === 1 ? '' : 's'} · longest ${longest} / ${max}` : `· ${longest.toLocaleString('en-US')} / ${max.toLocaleString('en-US')}`;
+  el.classList.toggle('over', longest > max);
   renderX();
 }
 function renderX() {
@@ -606,9 +607,9 @@ function renderX() {
   else if (!xs) msg = 'Checking X…';
   else if (!xs.setup) msg = 'Direct posting is not set up yet. Use Copy &amp; open.';
   else if (!xs.connected) msg = `${connect(xs.username ? 'Reconnect' : 'Connect')}, then come back here to post.`;
-  else if (parts.some((p) => xLength(p) > X_LIMIT)) msg = xDraft.mode === 'thread' ? `A post is over ${X_LIMIT}. Split it with a line holding only ---.` : `Over ${X_LIMIT}: shorten it, or switch to Thread.`;
+  else if (parts.some((p) => xLength(p) > xPartLimit(parts.length))) msg = parts.length > 1 ? `A post is over ${X_LIMIT}. Split it with a line holding only ---.` : `Over ${xPartLimit(1).toLocaleString('en-US')}: shorten it, or switch to Thread.`;
   else {
-    msg = `Posts as @${esc(xs.username || 'you')}${xDraft.mode === 'thread' ? `: a thread of ${parts.length}, split where the --- lines are` : ''}${!siteLive ? ', once the note is live' : ''}.`;
+    msg = `Posts as @${esc(xs.username || 'you')}${xDraft.mode === 'thread' ? `: a thread of ${parts.length}, split where the --- lines are` : xLength(parts[0] || '') > X_LIMIT ? ': one long post (X shows the first lines and a Show more)' : ''}${!siteLive ? ', once the note is live' : ''}.`;
     const q = xQuote();
     if (q) msg += ` Quotes ${q.user ? `@${esc(q.user)}'s` : 'the linked'} post: its link goes at the end of the first post, and X shows it as a quote. X charges $0.20 for a post with a link, instead of $0.015.${pick.x !== 'none' ? ' With a picture too, X may show the quote as a plain link.' : ''}`;
     else if (parts.some(hasLink)) msg += ' Has a link: it goes as you typed it (X shows link posts to fewer people, and charges $0.20 for it instead of $0.015).';

@@ -229,7 +229,7 @@ async function signedLink(env, key, now) {
 }
 /**
  * A carousel's X post: every uploaded picture (in slide order) with its words: his, else Claude's,
- * else the caption cut to fit. -> { text, mediaIds }
+ * else the caption. -> { text, mediaIds }
  */
 export function xPost(saved, approved, mediaIds, first) {
   const { thread } = threadFor(saved, approved);
@@ -309,7 +309,8 @@ async function carouselStep(env, rec, p, kind, post, st, now, posting) {
     } catch (e) {
       // X refused the post itself and nothing went out: if it was the number of pictures, the old
       // thread of 4s gets them out. (Any other refusal just fails again there, still with nothing out.)
-      if (!e.posted?.length && [400, 403].includes(e.xStatus) && post.mediaIds.length > X_OLD_PER_POST) return send(oldThread(post), 'thread4');
+      // A refusal for the post's length (no X Premium) would fail the same way as a thread, so it just fails.
+      if (!e.posted?.length && !e.tooLong && [400, 403].includes(e.xStatus) && post.mediaIds.length > X_OLD_PER_POST) return send(oldThread(post), 'thread4');
       throw e;
     }
   }
@@ -440,7 +441,7 @@ const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 
 /**
  * The posting job's per-platform captions (his call, 17 Dec 2026): Instagram and YouTube get the one-line
- * caption; X and LinkedIn get the same post: his X post, else the caption cut to fit X. (A carousel's X
+ * caption; X and LinkedIn get the same post: his X post, else the caption (cut only past LinkedIn's 3,000). (A carousel's X
  * words live in xthread:<id> and LinkedIn reads them there when it posts.)
  */
 export const captionsFor = (video) => {
@@ -487,7 +488,7 @@ async function threadView(env, video, work) {
   const draft = threadDraft(video, work);
   if (!draft?.slides?.length) return null;
   const { thread, by } = threadFor(await readJsonKey(env, threadKey(video.id), null), draft);
-  // first: what an empty first tweet posts (the caption, cut to fit X).
+  // first: what an empty post posts (the caption).
   const first = video.approved ? video.captions.x : fitX(video.caption || draft.caption || '');
   return { v: draft.v, thread, by, first, open: !video.approved || xWordsOpen(video.posts) };
 }
@@ -603,7 +604,7 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       // A caption (or a video's X post) he left empty goes out as the one Claude wrote with the approved version.
       const made = (work.drafts || []).find((d) => d.v === next.approved.v);
       if (!next.caption) next.caption = longText(made?.caption, 3000);
-      if (!next.xPost && kind !== 'carousel') next.xPost = longText(made?.xPost, 1000);
+      if (!next.xPost && kind !== 'carousel') next.xPost = longText(made?.xPost, LIMITS.x);
       next.captions = captionsFor(next);
       const problems = captionProblems(next.captions, PLATFORMS[kind]);
       if (kind === 'carousel') problems.push(...threadProblems(threadFor(await readJsonKey(env, threadKey(id), null), next.approved).thread, next.captions.x));
@@ -667,8 +668,8 @@ export async function videoRoute(key, request, env, q, { json, readJson, page, e
       const video = await requireVideo(env, body.id);
       if (video.approved) throw new HttpError(409, 'It is approved. Take it back first to change the caption.');
       if (body.caption !== undefined) video.caption = longText(body.caption, 3000);
-      // A video's X and LinkedIn post (a carousel's is its X post, POST video/xthread). Over 280 is kept; Approve says so.
-      if (body.xpost !== undefined && kindOf(video) !== 'carousel') video.xPost = longText(body.xpost, 1000);
+      // A video's X and LinkedIn post (a carousel's is its X post, POST video/xthread). Over LinkedIn's 3,000 is kept; Approve says so.
+      if (body.xpost !== undefined && kindOf(video) !== 'carousel') video.xPost = longText(body.xpost, LIMITS.x);
       await putRecord(env, body.id, video);
       return json({ video: shape(video, await getWork(env, body.id)) });
     }

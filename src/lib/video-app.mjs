@@ -7,8 +7,8 @@
 // Pure calendar rules come from video-core.mjs; the server decides every refusal and sends a
 // plain sentence in { error }, which is shown as it is.
 
-import { DEFAULT_TIME, MIN_LEAD_MS, todayIST, canFill, findNotes, X_PER_POST } from './video-core.mjs';
-import { xLength, X_LIMIT } from './notes-core.mjs';
+import { DEFAULT_TIME, MIN_LEAD_MS, todayIST, canFill, findNotes, X_PER_POST, XLI_POST_MAX } from './video-core.mjs';
+import { xLength } from './notes-core.mjs';
 
 const API = '/admin/api/';
 const $ = (s, el = document) => el.querySelector(s);
@@ -503,7 +503,7 @@ function watchHTML() {
   const posts = postsOf(v.posts);
   const postList = posts.length ? `<ul class="vx-posts">${posts.map(([p, s]) => `<li class="vx-post ${esc(s.state)}"><b>${esc(p)}</b><span>${esc(car && p === 'YouTube' && s.state !== 'skipped' ? 'You post this one yourself' : STATE[s.state] || s.state)}${s.url ? ` · <a href="${esc(s.url)}" target="_blank" rel="noopener">open ↗</a>` : ''}</span>${s.error ? `<small>${esc(s.error)}</small>` : ''}${s.state === 'failed' ? '<button type="button" class="vx-alt" data-act="retry">Retry</button>' : ''}</li>`).join('')}</ul>` : '';
   // Instagram and YouTube get the one line; X and LinkedIn share one post (a carousel's is under its slides).
-  const xpost = car ? '' : `<label class="k" for="vx-xp">X and LinkedIn post · the same words on both</label><textarea id="vx-xp" class="vx-ta" data-field="xp" data-orig="${esc(v.xPost || '')}" rows="${tweetRows(v.xPost)}" aria-label="The X and LinkedIn post" placeholder="Empty: posts the caption, cut to fit X">${esc(v.xPost || '')}</textarea><div class="vx-row"><span data-xpc>${xpCount(v.xPost)}</span><button type="button" class="vx-alt" data-act="xp" data-go="xp" disabled>Save post</button></div>`;
+  const xpost = car ? '' : `<label class="k" for="vx-xp">X and LinkedIn post · the same words on both</label><textarea id="vx-xp" class="vx-ta" data-field="xp" data-orig="${esc(v.xPost || '')}" rows="${tweetRows(v.xPost)}" aria-label="The X and LinkedIn post" placeholder="Empty: posts the caption">${esc(v.xPost || '')}</textarea><div class="vx-row"><span data-xpc>${xpCount(v.xPost)}</span><button type="button" class="vx-alt" data-act="xp" data-go="xp" disabled>Save post</button></div>`;
   const caption = `<label class="k" for="vx-cap">Caption · Instagram and YouTube, one line${car ? ' (copy it for your YouTube post)' : ''}</label><textarea id="vx-cap" class="vx-ta" data-field="cap" data-orig="${esc(v.caption || '')}" rows="2" aria-label="Caption">${esc(v.caption || '')}</textarea><div class="vx-row"><span></span><button type="button" class="vx-alt" data-act="cap" data-go="cap" disabled>Save caption</button></div>${xpost}`;
   let body = '';
   if (word === 'approve') {
@@ -584,14 +584,13 @@ function takeThread(x) {
   if (W.x?.dirty && W.x.v === x.v && x.open) { Object.assign(W.x, { first: x.first, open: x.open }); return; }
   W.x = { ...x, thread: x.thread.map((t) => ({ ...t })), dirty: false };
 }
-const THREAD_BY = { you: 'Your words', claude: 'Written by Claude', auto: 'The caption, cut to fit' };
+const THREAD_BY = { you: 'Your words', claude: 'Written by Claude', auto: 'The caption' };
 /** Tall enough to show the whole post on a phone (about 40 characters a line). */
 const tweetRows = (s) => Math.max(3, String(s || '').split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 40)), 0));
-function tweetCount(i) {
-  const t = W.x.thread[i];
-  const len = xLength(t.text);
-  return t.text ? `<span class="vx-cnt${len > X_LIMIT ? ' over' : ''}">${len}/${X_LIMIT}</span>` : '<span class="vx-cnt">empty</span>';
-}
+/** The X and LinkedIn post's length against LinkedIn's 3,000 (X takes long posts with X Premium). */
+const postLen = (s) => Math.max(xLength(s), [...String(s || '')].length);
+const postCount = (s) => (s ? `<span class="vx-cnt${postLen(s) > XLI_POST_MAX ? ' over' : ''}">${postLen(s)}/${XLI_POST_MAX}</span>` : '<span class="vx-cnt">empty</span>');
+const tweetCount = (i) => postCount(W.x.thread[i].text);
 
 /** Every slide in a row, then the one post's words. */
 function threadHTML() {
@@ -601,7 +600,7 @@ function threadHTML() {
   const t = x.thread[0];
   const thumbs = Array.from({ length: t.n }, (_, j) => `<img src="${src(j + 1)}" width="54" height="68" alt="Slide ${j + 1}" loading="lazy" decoding="async">`).join('');
   const box = x.open
-    ? `<textarea class="vx-ta vx-tweet" data-xt="0" rows="${tweetRows(t.text)}" aria-label="The X and LinkedIn post" placeholder="Empty: posts the caption, cut to fit X">${esc(t.text)}</textarea>`
+    ? `<textarea class="vx-ta vx-tweet" data-xt="0" rows="${tweetRows(t.text)}" aria-label="The X and LinkedIn post" placeholder="Empty: posts the caption">${esc(t.text)}</textarea>`
     : `<p class="vx-tweet-ro">${esc(t.text || x.first)}</p>`;
   const note = !x.open ? 'It has started going out on X or LinkedIn, so it stays as it is.'
     : `All ${t.n} slides go in one post (X takes up to ${X_PER_POST}). LinkedIn posts the same words. You can change them until X or LinkedIn posts. Nothing else is sent again.`;
@@ -686,8 +685,8 @@ async function saveXPost() {
   const xpost = t.value;
   await watchAct(async () => { await api('video/caption', { id: W.id, xpost }); W.msg = 'X and LinkedIn post saved.'; });
 }
-/** A video's X post length, as X counts it. */
-const xpCount = (s) => (s ? `<span class="vx-cnt${xLength(s) > X_LIMIT ? ' over' : ''}">${xLength(s)}/${X_LIMIT}</span>` : '<span class="vx-cnt">empty</span>');
+/** A video's X and LinkedIn post length (a Reel's stays short by choice; LinkedIn's 3,000 is the limit). */
+const xpCount = postCount;
 
 async function sendNotYet() {
   const note = (sheetEl.querySelector('[data-field="note"]')?.value || '').trim();

@@ -17,7 +17,7 @@
 //   failed   stopped, with the reason; Retry puts it back to waiting
 //   skipped  left out (not connected, or an old carousel's YouTube post); counts as done
 
-import { xLength, X_LIMIT } from './notes-core.mjs';
+import { xLength, X_LIMIT, X_LONG_LIMIT } from './notes-core.mjs';
 
 export const VIDEO_PLATFORMS = ['YouTube', 'Instagram', 'LinkedIn', 'X'];
 /**
@@ -61,7 +61,13 @@ export const LATE_MS = 6 * 3600 * 1000;
 export const CHECK_EVERY_MS = 30 * 1000;
 export const MIN_LEAD_MS = 15 * 60 * 1000; // the job runs every 5 minutes, and GitHub can run it late
 
-export const LIMITS = { youtubeTitle: 100, youtube: 5000, instagram: 2200, linkedin: 3000, x: X_LIMIT };
+export const LIMITS = { youtubeTitle: 100, youtube: 5000, instagram: 2200, linkedin: 3000, x: X_LONG_LIMIT };
+/**
+ * The X and LinkedIn post (the same words on both, his call 17 Dec 2026) can run as long as LinkedIn
+ * takes: X takes 25,000 with X Premium (his since 28 Dec 2026), so LinkedIn's 3,000 is the real limit.
+ * His call, 28 Dec 2026: a carousel's post explains the story, "not merely a tease"; a Reel's stays short.
+ */
+export const XLI_POST_MAX = LIMITS.linkedin;
 const KEY_OF = { YouTube: 'youtube', Instagram: 'instagram', LinkedIn: 'linkedin', X: 'x' };
 export const captionKey = (p) => KEY_OF[p];
 
@@ -93,7 +99,7 @@ export function cleanCaptions(raw = {}) {
     youtube: text(raw.youtube, 6000),
     instagram: text(raw.instagram, 3000),
     linkedin: text(raw.linkedin, 4000),
-    x: text(raw.x, 1000),
+    x: text(raw.x, X_LONG_LIMIT),
   };
 }
 export const captionLength = (key, s) => (key === 'x' ? xLength(s) : [...String(s || '')].length);
@@ -133,8 +139,8 @@ export function readRecord(raw) {
       title: oneLine(r.title, 200),
       brief: text(r.brief, BRIEF_MAX),
       caption: text(r.caption, 3000),
-      // A video's X and LinkedIn post (empty: the caption, cut to fit X). A carousel's lives in xthread:<id>.
-      xPost: text(r.xPost, 1000),
+      // A video's X and LinkedIn post (empty: the caption). A carousel's lives in xthread:<id>.
+      xPost: text(r.xPost, X_LONG_LIMIT),
       scriptEdit: text(r.scriptEdit, 20000),
       scriptFinal: r.scriptFinal === true,
       // His notes to Claude on the script (Scripts page): each one asks for a rewrite (see pendingAsk).
@@ -388,17 +394,18 @@ export function readCarouselDraft(d, isDriveId) {
 /* ─── X (carousels) ───
  * A carousel goes to X as ONE post carrying every slide (X takes 20 pictures a post since 12 Nov 2026;
  * Kashish, 17 Dec 2026: no more threads). It is still stored as a thread of one, [{ n, text }]
- * (n = every slide, text = the post's words, 280 X characters at most), so older records read the same.
+ * (n = every slide, text = the post's words), so older records read the same. The words go to LinkedIn
+ * too, so they stop at LinkedIn's 3,000 (XLI_POST_MAX); X takes long posts with X Premium (28 Dec 2026).
  * Claude writes the words with the slides (the draft's x). He can change them until X posts; his
  * version lives in its own key, xthread:<id> = { v, thread, at }, written only by the admin (so it can
  * change after Approve without racing the posting job's writes to video:<id>), and counts only for
  * the version it was written for. An older thread of several tweets keeps its first tweet's words.
  */
-/** X takes 280 characters: the one caption, cut at the last full sentence (or word) that fits. */
-export function fitX(caption) {
+/** The caption as the X and LinkedIn post: whole, unless it runs past LinkedIn's 3,000 (then cut at the last full sentence, or word, that fits). */
+export function fitX(caption, max = XLI_POST_MAX) {
   const c = String(caption || '').trim();
-  if (xLength(c) <= X_LIMIT) return c;
-  const room = c.slice(0, 270);
+  if (captionLength('x', c) <= max && [...c].length <= max) return c;
+  const room = c.slice(0, max - 10);
   const end = Math.max(room.lastIndexOf('. '), room.lastIndexOf('? '), room.lastIndexOf('! '));
   if (end > 80) return room.slice(0, end + 1);
   return `${room.slice(0, room.lastIndexOf(' ')).trim()}…`;
@@ -406,11 +413,11 @@ export function fitX(caption) {
 /** A clean thread that covers exactly `count` slides, or null. Over-long words are kept (threadProblems reports them). */
 export function readThread(raw, count) {
   if (!Array.isArray(raw) || !raw.length || raw.length > count) return null;
-  const out = raw.map((t) => ({ n: Number(t?.n), text: text(t?.text, 1000) }));
+  const out = raw.map((t) => ({ n: Number(t?.n), text: text(t?.text, X_LONG_LIMIT) }));
   if (!out.every((t) => Number.isInteger(t.n) && t.n >= 1 && t.n <= X_PER_POST)) return null;
   return out.reduce((a, t) => a + t.n, 0) === count ? out : null;
 }
-/** Every slide in one post, its words empty (it then posts the caption, cut to fit). */
+/** Every slide in one post, its words empty (it then posts the caption). */
 export const defaultThread = (count) => (count ? [{ n: count, text: '' }] : []);
 /** Any thread as the one post: every slide, with its first tweet's words. */
 const onePost = (thread, count) => [{ n: count, text: thread[0]?.text || '' }];
@@ -425,11 +432,18 @@ export function threadFor(saved, draft) {
   const claude = readThread(draft?.x, count);
   return claude ? { thread: onePost(claude, count), by: 'claude' } : { thread: defaultThread(count), by: 'auto' };
 }
-/** The words each tweet posts: its own, else (first) the caption cut to fit, else "2/3". */
+/** The words each tweet posts: its own, else (first) the caption, else "2/3". */
 export const threadTexts = (thread, first) => thread.map((t, i) => t.text || (i === 0 ? first : `${i + 1}/${thread.length}`));
-/** What stops a thread from going out: plain sentences. */
+/**
+ * What stops a thread from going out: plain sentences. The one post goes to LinkedIn too, so it stops
+ * at LinkedIn's 3,000; an older thread of several tweets keeps X's 280 a tweet.
+ */
 export function threadProblems(thread, first) {
-  return threadTexts(thread, first).flatMap((t, i) => (xLength(t) > X_LIMIT ? [thread.length > 1 ? `Tweet ${i + 1} on X is over ${X_LIMIT} characters.` : `The X post is over ${X_LIMIT} characters.`] : []));
+  if (thread.length <= 1) {
+    const t = threadTexts(thread, first)[0] || '';
+    return Math.max(captionLength('x', t), [...t].length) > XLI_POST_MAX ? [`The X and LinkedIn post is over ${XLI_POST_MAX.toLocaleString('en-US')} characters (LinkedIn's limit).`] : [];
+  }
+  return threadTexts(thread, first).flatMap((t, i) => (xLength(t) > X_LIMIT ? [`Tweet ${i + 1} on X is over ${X_LIMIT} characters.`] : []));
 }
 /** Can the X thread still change? Not once any of it is sending or out. post: the record's posts.X */
 export const threadOpen = (post) => !post || (['waiting', 'staged', 'failed'].includes(post.state) && !post.stage?.posted?.length);

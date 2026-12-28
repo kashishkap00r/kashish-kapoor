@@ -18,7 +18,8 @@ test('captions: problems are plain sentences, per place', () => {
   assert.deepEqual(captionProblems(ok, ['YouTube', 'Instagram', 'LinkedIn', 'X']), []);
   assert.deepEqual(captionProblems({ ...ok, youtubeTitle: '' }, ['YouTube']), ['YouTube needs a title.']);
   assert.deepEqual(captionProblems({ ...ok, linkedin: '' }, ['YouTube']), [], 'only the chosen places count');
-  assert.match(captionProblems({ ...ok, x: 'a'.repeat(300) }, ['X'])[0], /over 280/);
+  assert.deepEqual(captionProblems({ ...ok, x: 'a'.repeat(300) }, ['X']), [], 'X takes long posts (X Premium)');
+  assert.match(captionProblems({ ...ok, x: 'a'.repeat(25001) }, ['X'])[0], /over 25000/);
   assert.match(captionProblems({ ...ok, youtubeTitle: 'a <b>' }, ['YouTube'])[0], /< or >/);
   assert.match(captionProblems({ ...ok, instagram: Array.from({ length: 31 }, (_, i) => `#t${i}`).join(' ') }, ['Instagram'])[0], /30 hashtags/);
   // Over-long text is kept, not cut, so nothing typed is lost.
