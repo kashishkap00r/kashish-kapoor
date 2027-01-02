@@ -5,7 +5,7 @@ description: "FinanceRadar is the free finance news dashboard Kashish Kapoor bui
 kicker: "Built · FinanceRadar"
 heading: "FinanceRadar."
 headingEm: "One tab instead of forty."
-lead: "I've written over 300 stories for Zerodha, on almost everything under the sun. The only way to do that is to read everything. FinanceRadar is the tool I built so that reading takes ten minutes, not forty tabs."
+lead: "I’ve written over 300 stories for Zerodha, on almost everything under the sun. The only way to do that is to read everything. FinanceRadar is the tool I built so that reading takes ten minutes, not forty tabs."
 video:
   id: "Gsztrb90RoA"
   title: "Why I built FinanceRadar"

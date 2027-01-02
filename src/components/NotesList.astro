@@ -7,7 +7,7 @@ import type { Note } from '../lib/notes';
 import { getNotes, topicCounts, kindCounts, KINDS, KIND_PLURAL, noteDay } from '../lib/notes';
 
 interface Props {
-  notes: Note[];        // this page's notes
+  notes: Note[];        // this page’s notes
   page: number;
   pages: number;
   base: string;         // list root, e.g. /notes/ or /notes/kind/link/
@@ -23,7 +23,7 @@ const pageUrl = (p: number) => (p <= 1 ? base : `${base}${p}/`);
 const heading = topic ? topic.name : kind ? KIND_PLURAL[kind] : null;
 const title = heading ? `${heading} · Notes` : 'Notes';
 const description = topic
-  ? `Kashish Kapoor's notes on ${topic.name.toLowerCase()}: links, quotes and short takes.`
+  ? `Kashish Kapoor’s notes on ${topic.name.toLowerCase()}: links, quotes and short takes.`
   : 'Short notes on business, markets and whatever else Kashish Kapoor is reading: links, quotes, images and quick takes.';
 ---
 <Base title={page > 1 ? `${title} (page ${page})` : title} description={description}>
@@ -44,9 +44,9 @@ const description = topic
         {heading
           ? <h1>{heading}</h1>
           : <h1>Things I read, <em>and what I think of them.</em></h1>}
-        <p>Links, quotes, images and half-formed takes on business, markets and whatever else I'm reading. Written here first, then shared on LinkedIn and X.</p>
+        <p>Links, quotes, images and half-formed takes on business, markets and whatever else I’m reading. Written here first, then shared on LinkedIn and X.</p>
       </header>
-      <div class="cell top panel n-filter span-4">
+      <div class="cell top panel n-filter n-kinds span-4">
         <span class="k">Show</span>
         <nav aria-label="Note kinds">
           <a href="/notes/" aria-current={!kind && !topic ? 'page' : undefined}>Everything <span>{all.length}</span></a>

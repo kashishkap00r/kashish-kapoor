@@ -16,9 +16,9 @@ Truth is that we will never have Tyler coming after us. You have to be your own 
 Answer for yourself what would you have done if you were to die today and do it. Nothing is stopping you.
 
 Here is what I would have done/am doing -  
-# 1 - Build a toned and ripped body
-# 2 - Financially retire my parents
-# 3 - Build my side hustle (kashishkapoor.com)
+## 1 - Build a toned and ripped body
+## 2 - Financially retire my parents
+## 3 - Build my side hustle (kashishkapoor.com)
 
 What would you be doing, if Tyler had you at gunpoint?
 

@@ -5,7 +5,10 @@ description: "1:1 personal finance help from Kashish Kapoor for early and mid-ca
 kicker: "Money help · one on one"
 heading: "Personal finance is more personal"
 headingEm: "than finance."
-lead: "You don't need more financial literacy. You need a simple structure that fits your life, and the push to actually act on it. That's what I do in 1:1 sessions with early to mid-career professionals, salaried or freelance."
+lead: "You don’t need more financial literacy. You need a simple structure that fits your life, and the push to actually act on it. That’s what I do in 1:1 sessions with early to mid-career professionals, salaried or freelance."
+cta:
+  text: "WhatsApp me"
+  href: "https://wa.me/918168511286?text=Hi%20KK%2C%20I%20need%20help%20with%20my%20money%20matters"
 notes:
   - label: "Format"
     text: "One 120-minute session, one on one."
@@ -32,16 +35,16 @@ I bring **structure**, **simplicity**, and a bias towards **doing the next right
 
 ## How this works in 120 minutes
 
-**1) We map your life to your money**
-Income, expenses, goals, responsibilities, timelines — the full picture in a custom & personal notion template.
+**1) We map your life to your money.**
+Income, expenses, goals, responsibilities, timelines — the full picture in a custom, personal Notion template.
 
 ![Notion Template](/Financial-Planning-Notion-Template.png)
 
-**2) We identify the gaps**
-Find where are we lacking withing the 6 pillars of personal finance.
+**2) We identify the gaps.**
+Find where we’re lacking within the 6 pillars of personal finance.
 
-**3) We turn it into action**
-Small moves, clearly sequenced over 2-4 weeks, so you stop overthinking and start executing.
+**3) We turn it into action.**
+Small moves, clearly sequenced over 2–4 weeks, so you stop overthinking and start executing.
 
 The goal is simple: **you should be able to run this without me**.
 

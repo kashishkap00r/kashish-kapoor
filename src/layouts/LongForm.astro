@@ -1,5 +1,5 @@
 ---
-// Long-form pages in the homepage's grid system: ticker, hero cell + tinted
+// Long-form pages in the homepage’s grid system: ticker, hero cell + tinted
 // side panel, numbered section headings, the text in an 8-column cell with a
 // sticky 4-column panel (contents + facts), and a full-width "say hi" block.
 // Used by /about (.astro) and FinanceRadar + Money help (markdown `layout:`).
@@ -29,6 +29,8 @@ interface Props {
   /** A featured video row under the header; the quick facts move beside it. */
   video?: Video;
   heroImage?: { src: string; srcset?: string; alt: string; href?: string; width?: number; height?: number };
+  /** The page’s one main action: a button under the lead, repeated in "say hi". */
+  cta?: { text: string; href: string };
   sayHi?: boolean;
   headings?: Heading[];
   frontmatter?: Omit<Props, 'frontmatter' | 'headings'>;
@@ -52,6 +54,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
         {p.kicker && <div class="k"><b>●</b>&nbsp; {p.kicker}</div>}
         <h1>{p.heading ?? p.title}{p.headingEm && <> <em>{p.headingEm}</em></>}</h1>
         {p.lead && <p class="lf-lead">{p.lead}</p>}
+        {p.cta && <a class="btn solid lf-cta" href={p.cta.href} target="_blank" rel="noopener">{p.cta.text}</a>}
       </header>
       {hasHero && (
         <div class="cell top panel lf-hero span-4">
@@ -79,7 +82,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
                 {notes.map((n) => <div><span>{n.label}</span>{n.href ? <a class="link" href={n.href}>{n.text}</a> : n.text}</div>)}
               </div>
             )}
-            {video.cta && <a class="btn" href={video.cta.href} target="_blank" rel="noopener">{video.cta.text}</a>}
+            {video.cta && <a class="btn solid" href={video.cta.href} target="_blank" rel="noopener">{video.cta.text}</a>}
           </div>
         </>
       )}
@@ -90,7 +93,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
       <aside class="cell panel lf-side span-4">
         <div class="lf-sticky">
           {toc.length > 0 && (
-            <nav aria-label="On this page">
+            <nav class="lf-contents" aria-label="On this page">
               <span class="k">On this page</span>
               <ol class="lf-toc">
                 {toc.map((h, i) => <li><a href={`#${h.slug}`}><span>{pad(i + 1)}</span>{h.text}</a></li>)}
@@ -113,11 +116,12 @@ const pad = (n: number) => String(n).padStart(2, '0');
       {sayHi && (
         <section class="cell hi span-12">
           <span class="k"><b>●</b>&nbsp; Say hi</span>
-          <h2>If you like the vibe,<br />say hi.</h2>
+          <h2>If you like the vibe,<br /> say hi.</h2>
           <p>A story I should chase? Something I can help your business with? Or just want to talk about any of this? Nothing gets me going like a good conversation.</p>
           <div class="btns">
-            <a class="btn" href="https://www.linkedin.com/in/kashishkap00r" target="_blank" rel="noopener">Message me on LinkedIn</a>
-            <a class="btn ghost" href="https://x.com/kashishkap00r" target="_blank" rel="noopener">Find me on X</a>
+            {p.cta && <a class="btn" href={p.cta.href} target="_blank" rel="noopener">{p.cta.text}</a>}
+            <a class={p.cta ? 'btn ghost' : 'btn'} href="https://www.linkedin.com/in/kashishkap00r" target="_blank" rel="noopener">Message me on LinkedIn</a>
+            {!p.cta && <a class="btn ghost" href="https://x.com/kashishkap00r" target="_blank" rel="noopener">Find me on X</a>}
           </div>
         </section>
       )}

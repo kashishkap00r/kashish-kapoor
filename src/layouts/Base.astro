@@ -2,15 +2,18 @@
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 import '../styles/global.css';
+import { SITE } from '../lib/notes-core.mjs';
 
 interface Props {
   title: string;
   description?: string;
   /** Extra font files to preload on pages that show them above the fold. */
   preload?: string[];
+  /** Picture shown when the page is shared; the site card by default. */
+  ogImage?: string;
 }
 
-const { title, description, preload = [] } = Astro.props;
+const { title, description, preload = [], ogImage } = Astro.props;
 const pageTitle = title === 'Kashish Kapoor' ? title : `${title} — Kashish Kapoor`;
 // Fonts every page paints in its first screen. Preloading them lets the real
 // font arrive before first paint on most connections (no visible swap).
@@ -25,6 +28,9 @@ const fonts = ['/fonts/fraunces/fraunces-normal-latin.woff2', '/fonts/nunito-san
   {description && <meta name="description" content={description} />}
   <meta property="og:title" content={pageTitle} />
   {description && <meta property="og:description" content={description} />}
+  <meta property="og:image" content={`${SITE}${ogImage ?? '/images/og.jpg'}`} />
+  {!ogImage && <meta property="og:image:alt" content="Kashish Kapoor. Curious about almost everything. Obsessed with a few things." />}
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="alternate" type="application/rss+xml" title="Kashish Kapoor" href="/rss.xml" />
   {fonts.map((href) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />)}
@@ -40,9 +46,10 @@ const fonts = ['/fonts/fraunces/fraunces-normal-latin.woff2', '/fonts/nunito-san
   </script>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <div class="wrap"><Nav /></div>
   <slot name="ticker" />
-  <main>
+  <main id="main" tabindex="-1">
     <slot />
   </main>
   <Footer />

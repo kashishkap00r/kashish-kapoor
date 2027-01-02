@@ -15,6 +15,7 @@
 //   7. Notes (2026-12-08): every note meets the shared rules in
 //      src/lib/notes-core.mjs, has its page, and is in both RSS feeds;
 //      /admin/ is noindex and blocked in robots.txt.
+//   8. 404.html exists, so unknown addresses get a real 404, not the homepage.
 
 import { readFile, readdir, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -154,6 +155,9 @@ async function main() {
   for (const [file, text] of texts) {
     if (/body\s*\{[^}]*opacity:\s*0/i.test(text)) fail(`${relative(DIST, file)}: body is hidden with opacity:0`);
   }
+
+  // 8: unknown addresses must not fall back to the homepage.
+  if (!(await exists(join(DIST, '404.html')))) fail('missing 404.html (Cloudflare Pages would answer unknown addresses with the homepage)');
 
   if (errors.length) {
     console.error(`check-site: ${errors.length} problem(s)\n  - ${errors.join('\n  - ')}`);

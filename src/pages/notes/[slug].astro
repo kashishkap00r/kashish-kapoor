@@ -20,12 +20,11 @@ const synd = Object.entries(d.syndication ?? {}).filter(([, u]) => u) as [string
 const ogImage = d.images?.[0]?.src ?? d.link?.image;
 const jsonLd = noteJsonLd({ data: d, body: note.entry.body, title: note.title, url: note.url });
 ---
-<Base title={note.title} description={note.excerpt || note.title}>
+<Base title={note.title} description={note.excerpt || note.title} ogImage={ogImage}>
   <link slot="head" rel="canonical" href={`${SITE}${note.url}`} />
   <link slot="head" rel="alternate" type="application/rss+xml" title="Kashish Kapoor · Notes" href="/notes/rss.xml" />
   <meta slot="head" property="og:type" content="article" />
   <meta slot="head" property="og:url" content={`${SITE}${note.url}`} />
-  {ogImage && <meta slot="head" property="og:image" content={`${SITE}${ogImage}`} />}
   <script slot="head" type="application/ld+json" set:html={jsonForScript(jsonLd)} />
   <Ticker slot="ticker" items={[
     { label: 'Note', value: note.kindLabel },
@@ -63,8 +62,8 @@ const jsonLd = noteJsonLd({ data: d, body: note.entry.body, title: note.title, u
         </div>
       </aside>
       <nav class="np-nav span-12" aria-label="More notes">
-        {newer ? <a href={newer.url} rel="prev"><span class="k">← Newer</span><h4>{newer.title}</h4></a> : <span />}
-        {older ? <a href={older.url} rel="next"><span class="k">Older →</span><h4>{older.title}</h4></a> : <span />}
+        {newer ? <a href={newer.url} rel="prev"><span class="k">← Newer</span><h2>{newer.title}</h2></a> : <span />}
+        {older ? <a href={older.url} rel="next"><span class="k">Older →</span><h2>{older.title}</h2></a> : <span />}
       </nav>
     </div>
   </div>
