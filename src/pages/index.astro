@@ -21,13 +21,13 @@ const topics = [
   ['Banks', true], ['Cricket'], ['Climate bets'], ['Building with Claude Code', true],
   ['Insurance'], ['Naval Ravikant'], ['Power and the grid', true], ['Long bike rides'],
   ['Payments'], ['Hinduism and philosophy', true], ['Financial models, for fun'], ['Badminton'],
-  ['Fight Club'], ['Personal finance'], ['Gym and yoga'], ["Other people's viewpoints", true],
+  ['Fight Club'], ['Personal finance'], ['Gym and yoga'], ["Other people’s viewpoints", true],
   ['Debating'], ['Travel'], ['Sleeping in'], ['Weird rabbit holes'],
 ] as [string, boolean?][];
 
 const score = [
   { k: 'Cricket', v: '104*', b: 'Highest score', p: '1,944 runs in 85 leather-ball matches. Two hundreds, eleven fifties.' },
-  { k: 'Badminton', v: "Nat'l", b: 'Level, in school', p: 'Still on court.' },
+  { k: 'Badminton', v: "Nat’l", b: 'Level, in school', p: 'Still on court.' },
   { k: 'Running', v: '21', u: 'K', b: 'Nandi Hills', p: 'Untrained. A full marathon next; an Ironman, maybe.' },
   { k: 'Biking', v: '~500', u: 'km', b: 'Longest ride', p: 'Wayanad, Chikmagalur. A solo south trip next.' },
   { k: 'Rabbit holes', v: '∞', b: 'And counting', p: 'See the list above. It grows weekly.' },
@@ -53,7 +53,7 @@ const path = [
       <section class="cell top hero span-8">
         <div class="k"><b>●</b>&nbsp; Bangalore · researcher, writer, tinkerer</div>
         <h1>Curious about almost everything. <em>Obsessed with a few things.</em></h1>
-        <p>I'm <strong>Kashish Kapoor</strong>, a generalist with one deep specialty: finance. I do research at Zerodha and help Rainmatter think through its bets. Around it, I tinker with code, play a lot of cricket, and go down whatever rabbit hole shows up this week.</p>
+        <p>I’m <strong>Kashish Kapoor</strong>, a generalist with one deep specialty: finance. I do research at Zerodha and help Rainmatter think through its bets. Around it, I tinker with code, play a lot of cricket, and go down whatever rabbit hole shows up this week.</p>
       </section>
       <section class="cell top panel me span-4">
         <div class="portrait">
@@ -69,7 +69,7 @@ const path = [
 
       <section class="cell do span-8">
         <div class="head"><h2><span class="n">01</span>What I do</h2></div>
-        <p class="lead"><strong>I do research at Zerodha.</strong> I read, dig and write about whatever is worth understanding. Three pieces I'm proudest of:</p>
+        <p class="lead"><strong>I do research at Zerodha.</strong> I read, dig and write about whatever is worth understanding. Three pieces I’m proudest of:</p>
         <div class="favs">
           {homePicks.map((p) => {
             const img = coverFor(p);
@@ -84,9 +84,9 @@ const path = [
         </div>
         <div class="more"><span class="k">500+ pieces and counting</span><a class="link" href="/work/#archive">All my writing →</a></div>
         <div class="items">
-          <div><span class="k">Film + talk</span><h4>Interviews and docs</h4><p>Expert interviews, podcasts, Varsity videos, and two documentaries: Asian Paints and India's energy sector.</p></div>
-          <div><span class="k">Investing</span><h4>For Rainmatter</h4><p>Helping Zerodha's investment arm think through bets, especially in climate.</p></div>
-          <a href="/notes/"><span class="k">Think out loud</span><h4>In my notes</h4><p>Short notes on whatever I'm reading. Some grow into full research pieces.</p></a>
+          <div><span class="k">Film + talk</span><h4>Interviews and docs</h4><p>Expert interviews, podcasts, Varsity videos, and two documentaries: Asian Paints and India’s energy sector.</p></div>
+          <div><span class="k">Investing</span><h4>For Rainmatter</h4><p>Helping Zerodha’s investment arm think through bets, especially in climate.</p></div>
+          <a href="/notes/"><span class="k">Think out loud</span><h4>In my notes</h4><p>Short notes on whatever I’m reading. Some grow into full research pieces.</p></a>
         </div>
       </section>
       <section class="cell panel tp span-4">
@@ -134,11 +134,11 @@ const path = [
           <img src="/images/financeradar.jpg" srcset="/images/financeradar.jpg 1x, /images/financeradar@2x.jpg 2x" alt="FinanceRadar homepage" width="1280" height="800" loading="lazy" decoding="async" />
         </a>
         <div>
-          <span class="k"><b>03</b>&nbsp; What I've built</span>
+          <span class="k"><b>03</b>&nbsp; What I’ve built</span>
           <h3>FinanceRadar</h3>
           <p class="d">A bullshit detector for financial news. AI reads the firehose, so only the stories that matter get through. People want good financial content, not noise; this is my bet on that.</p>
           <div class="kv">
-            <div><span>Updates</span>Twice a day</div>
+            <div><span>Updates</span>Every hour</div>
             <div><span>Reads</span>News, reports, Telegram, YouTube, X</div>
           </div>
           <p class="go"><a class="link" href="/finance-radar/">More on FinanceRadar →</a></p>
@@ -148,8 +148,8 @@ const path = [
 
       <section class="cell panel now span-6">
         <div class="head"><h2><span class="n">04</span>Now</h2><span class="k">Nov 2026</span></div>
-        <p class="big">I'm not lost, and I'm not confused. I'm just working out what's next.</p>
-        <p class="rest">I've become far more tolerant of other viewpoints lately. Turns out there are very few rights and wrongs. On the list:</p>
+        <p class="big">I’m not lost, and I’m not confused. I’m just working out what’s next.</p>
+        <p class="rest">I’ve become far more tolerant of other viewpoints lately. Turns out there are very few rights and wrongs. On the list:</p>
         <div class="list">
           <div><span>01</span>CFA Level 2</div><div><span>02</span>An MBA, maybe</div>
           <div><span>03</span>Get more jacked</div><div><span>04</span>A new skill or hobby</div>
@@ -165,14 +165,14 @@ const path = [
       <section class="cell quiet span-5">
         <div class="head"><h2><span class="n">06</span>Quietly, I also</h2></div>
         <ul>
-          <li><a href="/financial-planning/"><b>Help a few people with money</b><span>One on one, by referral. Good advice shouldn't be rare. <em class="link">How it works →</em></span></a></li>
+          <li><a href="/financial-planning/"><b>Help a few people with money</b><span>One on one, by referral. Good advice shouldn’t be rare. <em class="link">How it works →</em></span></a></li>
           <li><b>Take career calls with students</b><span>Free, always.</span></li>
-          <li><b>Give talks on finance</b><span>If you think I have something to say, I'm in.</span></li>
+          <li><b>Give talks on finance</b><span>If you think I have something to say, I’m in.</span></li>
         </ul>
       </section>
       <section class="cell hi span-7">
         <span class="k"><b>07</b>&nbsp; Say hi</span>
-        <h2>If you like the vibe,<br />say hi.</h2>
+        <h2>If you like the vibe,<br /> say hi.</h2>
         <p>A story I should chase? Something I can help your business with? Or just want to talk about any of this? Nothing gets me going like a good conversation.</p>
         <div class="btns">
           <a class="btn" href="https://www.linkedin.com/in/kashishkap00r" target="_blank" rel="noopener">Message me on LinkedIn</a>
@@ -186,7 +186,7 @@ const path = [
 <style>
   /* Hero */
   .hero { padding: 56px 40px 48px; }
-  .hero h1 { font-family: var(--font-serif); font-weight: 350; font-size: 90px; line-height: .95; letter-spacing: -.04em; margin-top: 18px; }
+  .hero h1 { font-family: var(--font-serif); font-weight: 350; font-size: clamp(54px, 7.04vw, 90px); line-height: .95; letter-spacing: -.04em; margin-top: 18px; }
   .hero h1 em { color: var(--accent-display); font-weight: 350; }
   .hero p { margin-top: 26px; font-size: 19px; color: var(--text-2); max-width: 640px; line-height: 1.6; }
   .hero p strong { color: var(--text); font-weight: 600; }
@@ -226,18 +226,18 @@ const path = [
   .sec-k { padding: 16px 36px; display: flex; justify-content: space-between; align-items: baseline; }
   .sec-k h2 { font-family: var(--font-serif); font-weight: 400; font-size: 26px; }
   .sec-k h2 .n { font-family: var(--font-mono); font-size: 13px; color: var(--muted); margin-right: 12px; vertical-align: middle; }
-  .score { display: grid; grid-template-columns: repeat(5, 1fr); padding: 0; }
+  .score { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0; }
   .sc { padding: 28px 26px 26px; border-right: 1px solid var(--rule); }
   .sc:last-child { border-right: 0; }
   .sc .k { display: block; }
-  .sc big { display: block; font-family: var(--font-mono); font-weight: 400; font-size: 56px; line-height: 1; margin-top: 18px; letter-spacing: -.03em; white-space: nowrap; }
+  .sc big { display: block; font-family: var(--font-mono); font-weight: 400; font-size: clamp(34px, 4.38vw, 56px); line-height: 1; margin-top: 18px; letter-spacing: -.03em; white-space: nowrap; }
   .sc big small { font-size: 20px; color: var(--muted); letter-spacing: 0; }
   .sc b { display: block; font-family: var(--font-serif); font-weight: 500; font-size: 20px; margin-top: 16px; }
   .sc p { font-size: 14px; color: var(--text-2); margin-top: 4px; line-height: 1.45; }
 
   /* FinanceRadar */
   .built { display: grid; grid-template-columns: 1.45fr 1fr; gap: 48px; align-items: center; padding: 44px 36px; }
-  .built h3 { font-family: var(--font-serif); font-weight: 350; font-size: 58px; line-height: 1; letter-spacing: -.02em; margin-top: 12px; }
+  .built h3 { font-family: var(--font-serif); font-weight: 350; font-size: clamp(40px, 4.54vw, 58px); line-height: 1; letter-spacing: -.02em; margin-top: 12px; }
   .built .d { font-size: 18px; color: var(--text-2); margin-top: 16px; line-height: 1.55; }
   .built .kv { margin-top: 22px; }
   .built .go { margin-top: 20px; }
@@ -258,6 +258,21 @@ const path = [
   .quiet li a:hover b { color: var(--accent); }
   .quiet li em { font-style: normal; font-weight: 600; }
 
+  /* Tablets: same grid, less padding, smaller portrait. */
+  @media (min-width: 761px) and (max-width: 1023px) {
+    .hero { padding: 36px 24px 32px; }
+    .me { padding: 32px 20px; }
+    .portrait, .portrait img { width: 168px; height: 168px; }
+    .me .kv div { grid-template-columns: 58px 1fr; }
+    .items { gap: 18px; }
+    .hn a { padding: 22px 20px 24px; }
+    .sec-k { padding: 16px 24px; }
+    .sc { padding: 22px 14px 20px; }
+    .sc b { font-size: 18px; }
+    .built { grid-template-columns: 1.1fr 1fr; gap: 28px; padding: 32px 24px; }
+    .now .big { font-size: 27px; }
+  }
+
   @media (max-width: 760px) {
     .hero { padding: 32px 0 28px; }
     .me { padding: 28px 16px; }
@@ -265,7 +280,8 @@ const path = [
     .hero p { font-size: 17.5px; }
     .me { flex-direction: row; gap: 18px; align-items: center; }
     .portrait, .portrait img { width: 96px; height: 96px; flex: none; align-self: auto; }
-      .me .kv { margin-top: 0; flex: 1; }
+    .portrait { margin-left: 8px; }
+    .me .kv { margin-top: 0; flex: 1; }
     .favs { grid-template-columns: 1fr; gap: 18px; }
     .fav { display: grid; grid-template-columns: 112px 1fr; gap: 0 14px; align-items: center; }
     .fav img, .fav .tile-fallback { grid-row: span 2; }
@@ -279,7 +295,8 @@ const path = [
     .score { grid-template-columns: 1fr 1fr; }
     .sc { border-bottom: 1px solid var(--rule); padding: 22px 14px 20px 0; }
     .sc big { font-size: 42px; }
-    .sc:last-child { grid-column: span 2; }
+    .sc:nth-child(even) { border-right: 0; padding-left: 16px; }
+    .sc:last-child { grid-column: span 2; border-bottom: 0; }
     .built { grid-template-columns: 1fr; gap: 24px; padding: 28px 0; }
     .built h3 { font-size: 42px; }
     .now .big { font-size: 26px; }

@@ -1,0 +1,45 @@
+---
+// Shown (with a real 404 status) for any address that doesn't exist. Without
+// this file Cloudflare Pages answers unknown addresses with the homepage.
+import Base from '../layouts/Base.astro';
+import Ticker from '../components/Ticker.astro';
+
+const places = [
+  { name: 'Home', url: '/', note: 'Start over' },
+  { name: 'Notes', url: '/notes/', note: 'Short takes' },
+  { name: 'Work', url: '/work/', note: 'Research + videos' },
+  { name: 'FinanceRadar', url: '/finance-radar/', note: 'Built' },
+  { name: 'About', url: '/about/', note: 'The long version' },
+];
+---
+<Base title="Page not found" description="This page doesn’t exist on kashishkapoor.com.">
+  <meta slot="head" name="robots" content="noindex" />
+  <Ticker slot="ticker" items={[
+    { label: 'Error', value: 404 },
+    { label: 'Page', value: 'Missing' },
+    { label: 'Rabbit holes', value: '∞' },
+  ]} />
+  <div class="wrap ink">
+    <div class="grid">
+      <header class="cell top n-head span-8">
+        <div class="k"><b>●</b>&nbsp; Page not found</div>
+        <h1>Wrong rabbit hole. <em>Nothing down here.</em></h1>
+        <p>This page doesn’t exist, or I moved it. Pick a place to go, or search my notes.</p>
+        <form class="n-search bare" role="search" action="/notes/">
+          <label class="k" for="nf-q">Search notes</label>
+          <input id="nf-q" name="q" type="search" placeholder="Search my notes" autocomplete="off" spellcheck="false" />
+        </form>
+      </header>
+      <div class="cell top panel n-filter span-4">
+        <span class="k">Go to</span>
+        <nav aria-label="Places to go">
+          {places.map((p) => <a href={p.url}>{p.name} <span>{p.note}</span></a>)}
+        </nav>
+      </div>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .bare { margin-top: 30px; max-width: 620px; padding-bottom: 0; border-bottom: 0; }
+</style>

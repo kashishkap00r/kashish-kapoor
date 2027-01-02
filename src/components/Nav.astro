@@ -5,7 +5,7 @@ import Logo from './Logo.astro';
 const pathname = Astro.url.pathname;
 const links = [
   { name: 'notes', url: '/notes/' },
-  { name: 'work', url: '/work/' },
+  { name: 'work', url: '/work/', also: '/finance-radar/' },
   { name: 'money help', url: '/financial-planning/' },
   { name: 'about', url: '/about/' },
 ];
@@ -14,7 +14,7 @@ const links = [
   <a href="/" class="nm" aria-label="Kashish Kapoor, home"><Logo /></a>
   <nav class="r" aria-label="Main">
     {links.map((link) => (
-      <a href={link.url} aria-current={pathname.startsWith(link.url) ? 'page' : undefined}>{link.name}</a>
+      <a href={link.url} aria-current={pathname.startsWith(link.url) ? 'page' : link.also && pathname.startsWith(link.also) ? 'true' : undefined}>{link.name}</a>
     ))}
     <span class="icons">
       <a href="https://x.com/kashishkap00r" aria-label="X (Twitter)" target="_blank" rel="noopener">

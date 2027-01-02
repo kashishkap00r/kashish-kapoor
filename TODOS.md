@@ -8,11 +8,6 @@
 - Replaces the parked "LinkedIn notes on /work" item: branch `linkedin-posts` (commit `447a476`) can be deleted once this ships; its importer now lives in `scripts/import-linkedin.mjs` and writes notes.
 - **Sign-off before main:** on phones the header menu now wraps under the name (adding "notes" made one line too wide at 390px). Found by /qa on `notes`, 2026-12-09. Approve the look on the preview, or pick a tighter one.
 
-## No 404 page (found by /qa, 2026-12-09, Medium, on main too)
-- **What:** there is no `src/pages/404.astro`, so Cloudflare Pages answers any unknown address with the homepage and status 200 (`kashishkapoor.com/nope-xyz/` → 200). Search engines count these as soft 404s, and a broken link looks like it works.
-- **Repro:** `curl -s -o /dev/null -w '%{http_code}' https://kashishkapoor.com/nope-xyz/` prints 200.
-- **Fix:** add a small 404 page in the site's style; Pages then serves it with status 404. Teach `scripts/check-site.mjs` to require `dist/404.html`.
-
 ## DONE 2026-12-24: the Cloudflare posting timer, and the slot moved to 11 am
 - `workers/tick` (cron every 5 minutes) knocks on `/api/video-tick` with `VIDEO_SECRET` and `X-Tick-Caller: cloudflare`; deployed by `deploy.yml` from main, which also copies the GitHub secret `VIDEO_SECRET` into it. The site keeps one caller at a time: the timer steps aside for the laptop, GitHub steps aside for both.
 - If the deploy step fails because the Cloudflare token can't edit Workers, give `CLOUDFLARE_API_TOKEN` the *Workers Scripts: Edit* permission and re-run the deploy.
